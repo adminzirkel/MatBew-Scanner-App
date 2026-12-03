@@ -1,0 +1,257 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parseMaterialCode, qrPayload } from '../shared/qrCode';
+import type { Issue, LoginResult, Material, MaterialDetail, Person, ScanLookup } from '../shared/types';
+import type { ApiResponse } from './api';
+import { decodeBackup, encodeBackup, deriveBackupKey, PasswordRequiredError } from './backup';
+import { Core } from './core';
+
+let dir: string;
+let core: Core;
+
+async function call<T = unknown>(method: string, p: string, body?: unknown, token?: string): Promise<T> {
+  const res: ApiResponse = await core.handle({ method, path: p, body, token, client: 'test' });
+  if (res.status !== 200) throw Object.assign(new Error((res.body as { error: string }).error), { status: res.status });
+  return res.body as T;
+}
+
+async function setup(): Promise<string> {
+  const r = await call<LoginResult>('POST', '/setup', {
+    orgName: 'Testorganisation',
+    admin: { username: 'admin', displayName: 'Admin Test', password: 'Test-Passwort-123' },
+  });
+  return r.token;
+}
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'matbew-test-'));
+  core = Core.open({ dataDir: dir, appVersion: 'test', scheduler: false });
+});
+
+afterEach(async () => {
+  await core.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('Einrichtung und Anmeldung', () => {
+  it('erlaubt die Einrichtung nur einmal', async () => {
+    expect((await call<{ needsSetup: boolean }>('GET', '/hello')).needsSetup).toBe(true);
+    const token = await setup();
+    expect(token).toBeTruthy();
+    expect((await call<{ needsSetup: boolean }>('GET', '/hello')).needsSetup).toBe(false);
+    await expect(setup()).rejects.toThrow(/bereits/);
+  });
+
+  it('verlangt Anmeldung und prüft Rollen', async () => {
+    const admin = await setup();
+    await expect(call('GET', '/materials')).rejects.toMatchObject({ status: 401 });
+    await call('POST', '/users', { username: 'leser', displayName: 'Leser', role: 'viewer', password: 'Lese-Passwort-1', mustChangePassword: false }, admin);
+    const viewer = (await call<LoginResult>('POST', '/auth/login', { username: 'leser', password: 'Lese-Passwort-1' })).token;
+    expect(await call<Material[]>('GET', '/materials', undefined, viewer)).toEqual([]);
+    await expect(call('POST', '/materials', { name: 'Bohrer' }, viewer)).rejects.toMatchObject({ status: 403 });
+    await expect(call('GET', '/users', undefined, viewer)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('erzwingt Passwortwechsel und sperrt nach Fehlversuchen', async () => {
+    const admin = await setup();
+    await call('POST', '/users', { username: 'lager', role: 'staff', password: 'Start-Passwort-1' }, admin);
+    const t = (await call<LoginResult>('POST', '/auth/login', { username: 'lager', password: 'Start-Passwort-1' })).token;
+    await expect(call('GET', '/materials', undefined, t)).rejects.toMatchObject({ status: 403 });
+    await call('POST', '/auth/password', { oldPassword: 'Start-Passwort-1', newPassword: 'Neues-Passwort-2' }, t);
+    await call('GET', '/materials', undefined, t);
+
+    for (let i = 0; i < 5; i++) {
+      await expect(call('POST', '/auth/login', { username: 'lager', password: 'falsch-falsch' })).rejects.toMatchObject({ status: 401 });
+    }
+    await expect(call('POST', '/auth/login', { username: 'lager', password: 'Neues-Passwort-2' })).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('lässt den letzten Administrator nicht deaktivieren', async () => {
+    const admin = await setup();
+    const users = await call<{ id: number }[]>('GET', '/users', undefined, admin);
+    await expect(call('PUT', `/users/${users[0]!.id}`, { active: false }, admin)).rejects.toThrow(/eigene Konto/);
+  });
+});
+
+describe('Material und QR-Codes', () => {
+  it('vergibt fortlaufende Nummern und einmalige Codes', async () => {
+    const t = await setup();
+    const created = await call<Material[]>('POST', '/materials', { material: { name: 'Funkgerät', serialNumber: 'SN-1' }, count: 3 }, t);
+    expect(created.map((m) => m.number)).toEqual(['M-00001', 'M-00002', 'M-00003']);
+    expect(new Set(created.map((m) => m.code)).size).toBe(3);
+    expect(created.map((m) => m.serialNumber)).toEqual(['SN-1', '', '']);
+
+    const scan = await call<ScanLookup>('GET', `/scan?code=${encodeURIComponent(qrPayload(created[1]!.code))}`, undefined, t);
+    expect(scan).toMatchObject({ kind: 'material', via: 'code', material: { number: 'M-00002' } });
+
+    // Neuer Code: alter bleibt bekannt („alter Code“), wird nie neu vergeben
+    const renewed = await call<Material>('POST', `/materials/${created[1]!.id}/new-code`, {}, t);
+    expect(renewed.code).not.toBe(created[1]!.code);
+    const old = await call<ScanLookup>('GET', `/scan?code=${encodeURIComponent(qrPayload(created[1]!.code))}`, undefined, t);
+    expect(old).toMatchObject({ kind: 'material', via: 'old-code' });
+    const codes = core.db.prepare('SELECT COUNT(*) AS n FROM codes').get() as { n: number };
+    expect(codes.n).toBe(4);
+  });
+
+  it('vergibt gelöschte Nummern nicht erneut – auch nicht nach Wiederherstellen einer Sicherung', async () => {
+    const t = await setup();
+    const [a] = await call<Material[]>('POST', '/materials', { name: 'A' }, t);
+    await call('POST', '/backups', {}, t);
+    const name = core.backupStatus().files[0]!.name;
+    await call('POST', '/materials', { name: 'B' }, t);
+    await call('POST', '/backups/restore', { name }, t);
+    const relog = (await call<LoginResult>('POST', '/auth/login', { username: 'admin', password: 'Test-Passwort-123' })).token;
+    const [c] = await call<Material[]>('POST', '/materials', { name: 'C' }, relog);
+    expect(a!.number).toBe('M-00001');
+    expect(c!.number).toBe('M-00003');
+  });
+
+  it('findet Material über Seriennummer, Nummer und Code mit falschem Tastaturlayout', async () => {
+    const t = await setup();
+    const [m] = await call<Material[]>('POST', '/materials', { name: 'Akkuschrauber', serialNumber: 'XY-123' }, t);
+    expect(await call<ScanLookup>('GET', '/scan?code=XY-123', undefined, t)).toMatchObject({ kind: 'material', via: 'serial' });
+    expect(await call<ScanLookup>('GET', '/scan?code=m-00001', undefined, t)).toMatchObject({ kind: 'material', via: 'number' });
+    expect(await call<ScanLookup>('GET', `/scan?code=${encodeURIComponent(`mb1.${m!.code.toLowerCase()}\r`)}`, undefined, t)).toMatchObject({
+      kind: 'material',
+      via: 'code',
+    });
+    expect(await call<ScanLookup>('GET', '/scan?code=gibtsnicht', undefined, t)).toMatchObject({ kind: 'unknown' });
+  });
+});
+
+describe('Ausgabe und Rücknahme', () => {
+  async function prepare() {
+    const t = await setup();
+    const [radio] = await call<Material[]>('POST', '/materials', { name: 'Funkgerät' }, t);
+    const [cable] = await call<Material[]>('POST', '/materials', { name: 'Kabel', kind: 'bulk', quantity: 10, unit: 'Stück' }, t);
+    const [battery] = await call<Material[]>('POST', '/materials', { name: 'Batterie AA', kind: 'bulk', quantity: 50, consumable: true }, t);
+    const person = await call<Person>('POST', '/persons', { rank: 'Hptm', firstName: 'Max', lastName: 'Mustermann', unit: '1./Test', badge: 'AUSWEIS-7' }, t);
+    return { t, radio: radio!, cable: cable!, battery: battery!, person };
+  }
+
+  it('bucht aus und wieder ein, Einzelstück nur einmal', async () => {
+    const { t, radio, cable, battery, person } = await prepare();
+    const issue = await call<Issue>(
+      'POST',
+      '/issues',
+      {
+        personId: person.id,
+        dueAt: '2030-01-31',
+        purpose: 'Übung',
+        lines: [
+          { materialId: radio.id, quantity: 1 },
+          { materialId: cable.id, quantity: 4 },
+          { materialId: battery.id, quantity: 8 },
+        ],
+      },
+      t,
+    );
+    expect(issue.number).toMatch(/^A-\d{4}-0001$/);
+    expect(issue.personName).toBe('Hptm Max Mustermann');
+    expect(issue.closedAt).toBeNull();
+
+    await expect(call('POST', '/issues', { personId: person.id, lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/bereits ausgegeben/);
+    await expect(call('POST', '/issues', { personId: person.id, lines: [{ materialId: cable.id, quantity: 7 }] }, t)).rejects.toThrow(/nur 6/);
+
+    const detail = await call<MaterialDetail>('GET', `/materials/${cable.id}`, undefined, t);
+    expect(detail.material.issuedQty).toBe(4);
+    const bat = await call<MaterialDetail>('GET', `/materials/${battery.id}`, undefined, t);
+    expect(bat.material.quantity).toBe(42);
+    expect(bat.material.issuedQty).toBe(0);
+
+    const radioLine = issue.lines.find((l) => l.materialId === radio.id)!;
+    const cableLine = issue.lines.find((l) => l.materialId === cable.id)!;
+    await call('POST', '/returns', { items: [{ lineId: cableLine.id, quantity: 3 }] }, t);
+    await expect(call('POST', '/returns', { items: [{ lineId: cableLine.id, quantity: 2 }] }, t)).rejects.toThrow(/≤ 1/);
+    const result = await call<{ issues: Issue[] }>(
+      'POST',
+      '/returns',
+      { items: [{ lineId: cableLine.id }, { lineId: radioLine.id, defect: true, note: 'Antenne ab' }] },
+      t,
+    );
+    expect(result.issues[0]!.closedAt).not.toBeNull();
+    const r = await call<MaterialDetail>('GET', `/materials/${radio.id}`, undefined, t);
+    expect(r.material.status).toBe('defect');
+    expect(r.material.issuedQty).toBe(0);
+    await expect(call('POST', '/issues', { personId: person.id, lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/nicht einsatzbereit/);
+
+    const persons = await call<{ kind: string }>('GET', '/scan?code=AUSWEIS-7', undefined, t);
+    expect(persons.kind).toBe('person');
+
+    const movements = await call<{ type: string }[]>('GET', '/movements', undefined, t);
+    expect(movements.filter((m) => m.type === 'issue')).toHaveLength(2);
+    expect(movements.filter((m) => m.type === 'consume')).toHaveLength(1);
+    expect(movements.filter((m) => m.type === 'return')).toHaveLength(3);
+
+    const dash = await call<{ totals: { issued: number; unavailable: number } }>('GET', '/dashboard', undefined, t);
+    expect(dash.totals.issued).toBe(0);
+    expect(dash.totals.unavailable).toBe(1);
+  });
+
+  it('erzeugt CSV mit entschärften Formeln', async () => {
+    const { t } = await prepare();
+    await call('POST', '/materials', { name: '=HYPERLINK("x")' }, t);
+    const csv = await call<{ content: string }>('GET', '/export/materials', undefined, t);
+    expect(csv.content.startsWith('﻿Nummer;')).toBe(true);
+    expect(csv.content).toContain(`"'=HYPERLINK(""x"")"`);
+  });
+});
+
+describe('Datensicherung', () => {
+  it('verschlüsselt, prüft und spielt Sicherungen wieder ein', async () => {
+    const t = await setup();
+    await call('POST', '/backups/password', { password: 'Sicherung-Geheim-1' }, t);
+    await call('POST', '/materials', { name: 'Vor der Sicherung' }, t);
+    const status = await call<{ files: { name: string; encrypted: boolean }[] }>('POST', '/backups', {}, t);
+    expect(status.files[0]!.encrypted).toBe(true);
+    const file = path.join(core.config.backup.folder, status.files[0]!.name);
+    const data = fs.readFileSync(file);
+    expect(data.includes(Buffer.from('Vor der Sicherung'))).toBe(false);
+
+    await call('POST', '/materials', { name: 'Nach der Sicherung' }, t);
+    // Ohne gespeicherten Schlüssel (anderer Rechner) wird das Passwort verlangt
+    core.config.backupKey = null;
+    await expect(call('POST', '/backups/restore', { name: status.files[0]!.name }, t)).rejects.toMatchObject({ status: 422 });
+    await expect(call('POST', '/backups/restore', { name: status.files[0]!.name, password: 'falsch-falsch' }, t)).rejects.toMatchObject({
+      status: 422,
+    });
+    await call('POST', '/backups/restore', { name: status.files[0]!.name, password: 'Sicherung-Geheim-1' }, t);
+    // Anmeldungen enden nach dem Einspielen
+    await expect(call('GET', '/materials', undefined, t)).rejects.toMatchObject({ status: 401 });
+    const relog = (await call<LoginResult>('POST', '/auth/login', { username: 'admin', password: 'Test-Passwort-123' })).token;
+    const names = (await call<Material[]>('GET', '/materials', undefined, relog)).map((m) => m.name);
+    expect(names).toEqual(['Vor der Sicherung']);
+    // Vor dem Einspielen wurde der damalige Stand gesichert
+    expect(core.backupStatus().files.some((f) => f.name.includes('vor-wiederherstellung'))).toBe(true);
+  });
+
+  it('erkennt manipulierte Sicherungen', () => {
+    const key = deriveBackupKey('passwort-passwort');
+    const data = encodeBackup(Buffer.from('SQLite format 3\u0000 test'), { key, appVersion: 't', schema: 1 });
+    expect(decodeBackup(data, { key }).sqlite.toString()).toContain('SQLite format 3');
+    const broken = Buffer.from(data);
+    broken[broken.length - 3] = broken[broken.length - 3]! ^ 0xff;
+    expect(() => decodeBackup(broken, { key })).toThrow(PasswordRequiredError);
+    expect(() => decodeBackup(data, {})).toThrow(PasswordRequiredError);
+  });
+
+  it('legt beim Beenden nach Änderungen eine Sicherung an', async () => {
+    const t = await setup();
+    await call('POST', '/materials', { name: 'X' }, t);
+    await core.close({ backup: true });
+    expect(fs.readdirSync(core.config.backup.folder).some((n) => n.includes('beim-beenden'))).toBe(true);
+    core = Core.open({ dataDir: dir, appVersion: 'test', scheduler: false });
+  });
+});
+
+describe('QR-Code-Format', () => {
+  it('liest Codes trotz Präfix, Kleinschreibung und Bindestrich', () => {
+    expect(parseMaterialCode(']Q1MB1.K7Q2F9XD3A')).toBe('K7Q2F9XD3A');
+    expect(parseMaterialCode('mb1.k7q2f9xd3a')).toBe('K7Q2F9XD3A');
+    expect(parseMaterialCode('K7Q2F-9XD3A')).toBe('K7Q2F9XD3A');
+    expect(parseMaterialCode('MB1.K7Q2F9XD3')).toBeNull();
+    expect(parseMaterialCode('Hallo Welt')).toBeNull();
+  });
+});

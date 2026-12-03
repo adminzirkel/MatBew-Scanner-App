@@ -1,0 +1,396 @@
+/**
+ * Datentypen, die Datenserver und Oberfläche gemeinsam nutzen (Antworten der Schnittstelle).
+ * Zeitpunkte sind ISO-Zeichenketten in UTC, Kalenderdaten „JJJJ-MM-TT“.
+ */
+
+export type Role = 'admin' | 'staff' | 'viewer';
+
+export const ROLE_LABELS: Record<Role, string> = {
+  admin: 'Administrator',
+  staff: 'Lager (Ausgabe & Pflege)',
+  viewer: 'Nur lesen',
+};
+
+/** Rangfolge der Rollen: höhere Rollen dürfen alles, was niedrigere dürfen. */
+export const ROLE_RANK: Record<Role, number> = { viewer: 1, staff: 2, admin: 3 };
+
+export function roleAllows(role: Role | undefined | null, needed: Role): boolean {
+  return role ? ROLE_RANK[role] >= ROLE_RANK[needed] : false;
+}
+
+export interface User {
+  id: number;
+  username: string;
+  displayName: string;
+  role: Role;
+  active: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export type MaterialKind = 'single' | 'bulk';
+/** Vom Nutzer gesetzter Zustand. „Ausgegeben“ ergibt sich aus den offenen Ausgaben. */
+export type MaterialStatus = 'active' | 'defect' | 'repair' | 'retired';
+
+export const MATERIAL_STATUS_LABELS: Record<MaterialStatus, string> = {
+  active: 'Einsatzbereit',
+  defect: 'Defekt',
+  repair: 'In Reparatur',
+  retired: 'Ausgemustert',
+};
+
+export const MATERIAL_KIND_LABELS: Record<MaterialKind, string> = {
+  single: 'Einzelstück',
+  bulk: 'Mengenartikel',
+};
+
+export interface Material {
+  id: number;
+  /** Laufende Materialnummer, z. B. „M-00042“ – wird nie wiederverwendet. */
+  number: string;
+  /** Aktueller QR-Code (ohne Präfix), einmalig und nie wiederholt. */
+  code: string;
+  name: string;
+  kind: MaterialKind;
+  /** Bestand (Einzelstück: immer 1). */
+  quantity: number;
+  unit: string;
+  /** Verbrauchsmaterial: Ausgabe mindert den Bestand dauerhaft, keine Rückgabe. */
+  consumable: boolean;
+  minQuantity: number | null;
+  categoryId: number | null;
+  locationId: number | null;
+  manufacturer: string;
+  model: string;
+  serialNumber: string;
+  inventoryNumber: string;
+  purchaseDate: string | null;
+  price: number | null;
+  inspectionDue: string | null;
+  description: string;
+  notes: string;
+  status: MaterialStatus;
+  custom: Record<string, string>;
+  hasPhoto: boolean;
+  /** Derzeit ausgegebene Menge (offene Ausgaben ohne Verbrauch). */
+  issuedQty: number;
+  labelPrintedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MaterialInput = Omit<
+  Material,
+  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'labelPrintedAt' | 'createdAt' | 'updatedAt'
+>;
+
+export interface Category {
+  id: number;
+  name: string;
+  color: string;
+}
+
+export interface Location {
+  id: number;
+  name: string;
+  note: string;
+}
+
+export type FieldType = 'text' | 'number' | 'date' | 'select' | 'checkbox';
+
+export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
+  text: 'Text',
+  number: 'Zahl',
+  date: 'Datum',
+  select: 'Auswahlliste',
+  checkbox: 'Ja/Nein',
+};
+
+/** Zusatzfeld, das Administratoren für alle Materialien anlegen können. */
+export interface FieldDef {
+  id: number;
+  /** Platzhalter-Name für Etiketten, z. B. „farbe“ → {farbe}. */
+  key: string;
+  label: string;
+  type: FieldType;
+  options: string[];
+  sort: number;
+}
+
+export interface Person {
+  id: number;
+  rank: string;
+  firstName: string;
+  lastName: string;
+  unit: string;
+  personnelNo: string;
+  phone: string;
+  email: string;
+  /** Ausweis- oder Kartennummer (kann gescannt werden). */
+  badge: string;
+  note: string;
+  active: boolean;
+  openItems: number;
+}
+
+export type PersonInput = Omit<Person, 'id' | 'openItems' | 'active'> & { active?: boolean };
+
+export interface IssueLine {
+  id: number;
+  issueId: number;
+  materialId: number;
+  materialNumber: string;
+  materialName: string;
+  serialNumber: string;
+  unit: string;
+  quantity: number;
+  returnedQty: number;
+  consumed: boolean;
+  returnedAt: string | null;
+  returnNote: string;
+}
+
+export interface Issue {
+  id: number;
+  number: string;
+  personId: number | null;
+  personName: string;
+  personUnit: string;
+  issuedAt: string;
+  issuedBy: string;
+  dueAt: string | null;
+  purpose: string;
+  note: string;
+  signedAt: string | null;
+  closedAt: string | null;
+  lines: IssueLine[];
+}
+
+/** Offene Ausgabeposition mit Angaben zur Ausgabe – für Übersichten. */
+export interface OpenLine extends IssueLine {
+  issueNumber: string;
+  personId: number | null;
+  personName: string;
+  personUnit: string;
+  issuedAt: string;
+  dueAt: string | null;
+}
+
+export type MovementType = 'create' | 'issue' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code';
+
+export const MOVEMENT_LABELS: Record<MovementType, string> = {
+  create: 'Angelegt',
+  issue: 'Ausgabe',
+  return: 'Rücknahme',
+  consume: 'Verbrauch',
+  receive: 'Zugang',
+  adjust: 'Bestandskorrektur',
+  status: 'Zustand geändert',
+  code: 'Neuer QR-Code',
+};
+
+export interface Movement {
+  id: number;
+  at: string;
+  type: MovementType;
+  materialId: number | null;
+  materialNumber: string;
+  materialName: string;
+  quantity: number;
+  personId: number | null;
+  personName: string;
+  issueId: number | null;
+  issueNumber: string;
+  userName: string;
+  note: string;
+}
+
+export interface CodeHistoryEntry {
+  code: string;
+  createdAt: string;
+  retiredAt: string | null;
+}
+
+export interface MaterialDetail {
+  material: Material;
+  openLines: OpenLine[];
+  movements: Movement[];
+  codes: CodeHistoryEntry[];
+}
+
+// ---------------------------------------------------------------------------
+// Etiketten
+// ---------------------------------------------------------------------------
+
+export type TextAlign = 'left' | 'center' | 'right';
+
+interface ElementBase {
+  id: string;
+  /** Position und Größe in Millimetern (links oben). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface TextElement extends ElementBase {
+  type: 'text';
+  /** Text mit Platzhaltern wie {nummer} oder {bezeichnung}. */
+  text: string;
+  /** Schriftgröße in Punkt. */
+  fontSize: number;
+  bold: boolean;
+  italic: boolean;
+  align: TextAlign;
+  color: string;
+  /** Zu langen Text verkleinern statt abschneiden. */
+  shrink: boolean;
+  mono: boolean;
+}
+
+export interface QrElement extends ElementBase {
+  type: 'qr';
+}
+
+export interface ImageElement extends ElementBase {
+  type: 'image';
+  /** 'logo' = Logo aus den Einstellungen, 'photo' = Materialfoto, sonst Bild als data:-URL. */
+  source: 'logo' | 'photo' | 'custom';
+  src: string;
+}
+
+export interface BoxElement extends ElementBase {
+  type: 'box';
+  borderWidth: number;
+  borderColor: string;
+  fill: string;
+  radius: number;
+}
+
+export type LabelElement = TextElement | QrElement | ImageElement | BoxElement;
+
+export interface LabelLayout {
+  id: number;
+  name: string;
+  widthMm: number;
+  heightMm: number;
+  elements: LabelElement[];
+  isDefault: boolean;
+  updatedAt: string;
+}
+
+export type LabelLayoutInput = Omit<LabelLayout, 'id' | 'updatedAt'>;
+
+// ---------------------------------------------------------------------------
+// Einstellungen, Übersicht, Server
+// ---------------------------------------------------------------------------
+
+export interface IssueSheetSettings {
+  title: string;
+  intro: string;
+  terms: string;
+  signatureIssuer: string;
+  signatureRecipient: string;
+  footer: string;
+  showLogo: boolean;
+  showSerial: boolean;
+}
+
+export interface AppSettings {
+  orgName: string;
+  /** Logo als data:-URL (PNG/JPEG/SVG), für Etiketten und Ausgabeliste. */
+  orgLogo: string | null;
+  numberPrefix: string;
+  numberDigits: number;
+  issuePrefix: string;
+  defaultLoanDays: number | null;
+  /** Automatisch abmelden nach so vielen Minuten ohne Bedienung (0 = nie). */
+  autoLogoutMinutes: number;
+  issueSheet: IssueSheetSettings;
+}
+
+export interface Meta {
+  categories: Category[];
+  locations: Location[];
+  fields: FieldDef[];
+  settings: AppSettings;
+  labelLayouts: LabelLayout[];
+}
+
+export interface DashboardData {
+  totals: {
+    materials: number;
+    available: number;
+    issued: number;
+    overdue: number;
+    unavailable: number;
+    inspectionDue: number;
+    lowStock: number;
+    openIssues: number;
+  };
+  openLines: OpenLine[];
+  recent: Movement[];
+  attention: Material[];
+}
+
+export type ScanLookup =
+  | { kind: 'material'; material: Material; via: 'code' | 'old-code' | 'number' | 'serial' | 'inventory' }
+  | { kind: 'person'; person: Person }
+  | { kind: 'unknown'; raw: string };
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  userName: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  summary: string;
+  client: string;
+}
+
+export interface BackupSettings {
+  /** Automatische Sicherung alle … Stunden (0 = aus). */
+  intervalHours: number;
+  /** So viele Sicherungen je Ordner aufbewahren. */
+  keep: number;
+  folder: string;
+  /** Zweiter Speicherort (z. B. NAS oder USB-Laufwerk), optional. */
+  secondFolder: string;
+  /** Sicherungen werden verschlüsselt (Sicherungspasswort gesetzt). */
+  encrypted: boolean;
+}
+
+export interface BackupFile {
+  name: string;
+  folder: string;
+  size: number;
+  createdAt: string;
+  encrypted: boolean;
+}
+
+export interface BackupStatus {
+  settings: BackupSettings;
+  lastBackupAt: string | null;
+  lastError: string | null;
+  files: BackupFile[];
+  dataDir: string;
+  databaseSize: number;
+}
+
+export interface ServerInfo {
+  appVersion: string;
+  serverName: string;
+  dataDir: string;
+  network: { enabled: boolean; port: number; addresses: string[]; fingerprint: string | null; error: string | null };
+}
+
+export interface LoginResult {
+  token: string;
+  user: User;
+}
+
+export interface ApiErrorBody {
+  error: string;
+}

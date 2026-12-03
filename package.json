@@ -1,0 +1,47 @@
+{
+  "name": "matbew",
+  "productName": "MatBew",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Materialbewirtschaftung mit QR-Etiketten und Scanner",
+  "author": "MatBew",
+  "main": "build/main.cjs",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "node scripts/bundle.mjs dev && node build/dev-server.cjs",
+    "build": "vite build && node scripts/bundle.mjs",
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm test && npm run build",
+    "e2e": "node scripts/e2e-smoke.mjs",
+    "icons": "node scripts/generate-icons.mjs",
+    "desktop": "npm run build && electron .",
+    "desktop:smoke": "node scripts/desktop-smoke.mjs",
+    "desktop:build": "npm run build && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "45.3.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.28.2",
+    "selfsigned": "^5.5.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
