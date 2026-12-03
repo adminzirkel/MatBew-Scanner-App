@@ -262,7 +262,22 @@ export const MIGRATIONS: string[] = [
   UPDATE materials SET status = 'repair' WHERE status = 'defect';
   UPDATE stocktake_items SET material_status = 'repair' WHERE material_status = 'defect';
   `,
+  // 5: Personenverzeichnis entfernen (seit Version 0.3 ungenutzt; Personen werden nicht hinterlegt).
+  //    Empfänger und Entleiher bleiben als Text in Ausgaben, Zeilen und Bewegungen erhalten.
+  `
+  DROP INDEX IF EXISTS issues_person;
+  ALTER TABLE issues DROP COLUMN person_id;
+  UPDATE movements SET person_id = NULL;
+  DROP INDEX IF EXISTS persons_badge;
+  DROP TABLE persons;
+  `,
 ];
+
+/**
+ * Nach diesen Migrationen wird die Datei neu geschrieben (VACUUM), damit gelöschte Daten nicht in
+ * freien Seiten der Datenbankdatei zurückbleiben.
+ */
+const VACUUM_AFTER = [5];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
@@ -295,6 +310,10 @@ export function migrate(db: DB): number {
       db.exec(MIGRATIONS[v]!);
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });
+  }
+  if (before > 0 && VACUUM_AFTER.some((v) => before < v && v <= SCHEMA_VERSION)) {
+    db.exec('VACUUM');
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
   return before;
 }

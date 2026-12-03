@@ -325,8 +325,8 @@ export function createIssue(ctx: Ctx, input: IssueInput): Issue {
     const issueId = Number(
       ctx.db
         .prepare(
-          `INSERT INTO issues (number, kind, person_id, person_name, person_unit, unit_name, issued_at, issued_by, due_at, purpose, note)
-           VALUES (?, ?, NULL, '', '', ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO issues (number, kind, person_name, person_unit, unit_name, issued_at, issued_by, due_at, purpose, note)
+           VALUES (?, ?, '', '', ?, ?, ?, ?, ?, ?)`,
         )
         .run(number, input.kind, input.unitName, at, ctx.userName, input.dueAt, input.purpose, input.note).lastInsertRowid,
     );
