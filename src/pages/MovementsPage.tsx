@@ -112,7 +112,7 @@ export function MovementsPage() {
                       <span className="cell-main">{m.materialName}</span>
                     )}
                     <div className="cell-sub">
-                      {m.materialNumber}
+                      {m.materialIdent}
                       {m.note ? ` · ${m.note}` : ''}
                     </div>
                   </td>

@@ -316,6 +316,8 @@ export const MIGRATIONS: string[] = [
   -- Neu unterschreiben: offene Zeilen wandern in eine neue Ausgabeliste
   ALTER TABLE issue_lines ADD COLUMN transferred_to INTEGER REFERENCES issues(id);
   ALTER TABLE issues ADD COLUMN renewed_from INTEGER REFERENCES issues(id);
+  -- Materialausgabelisten gelten sechs Wochen, danach neu unterschreiben
+  UPDATE issues SET due_at = date(issued_at, '+42 days') WHERE kind = 'issue' AND due_at IS NULL AND closed_at IS NULL;
 
   UPDATE categories SET name = 'Funkgerät'
     WHERE name = 'Funk & Kommunikation' AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Funkgerät');

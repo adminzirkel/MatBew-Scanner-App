@@ -1,15 +1,26 @@
+/**
+ * Übersicht der Ausgabelisten (MAL) und Leihscheine: Fristen im Blick behalten („Läuft ab“),
+ * Listen öffnen und erneut drucken.
+ */
+import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router';
 import { ISSUE_KIND_LABELS, type Issue } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
+import { IssueSheet, ISSUE_SHEET_PAGE } from '../components/IssueSheet';
+import { LoanSheet, LOAN_SHEET_PAGE } from '../components/LoanSheet';
 import { PageHeader } from '../components/Layout';
-import { useApi } from '../lib/api';
-import { formatDate, formatDateTime, todayIso } from '../lib/format';
-import { useCan } from '../lib/session';
+import { PrintPortal } from '../components/PrintPortal';
+import { useToast } from '../components/Toast';
+import { apiGet, errorText, useApi } from '../lib/api';
+import { formatDate, formatDateTime, relativeDays, todayIso } from '../lib/format';
+import { printPages } from '../lib/print';
+import { useCan, useSession } from '../lib/session';
 import { issueState } from './IssueDetailPage';
 
 const VIEWS = [
   { key: 'offen', label: 'Offen', query: 'status=open' },
+  { key: 'laeuftab', label: 'Läuft ab', query: 'status=open&due=1' },
   { key: 'ueberfaellig', label: 'Überfällig', query: 'status=open&overdue=1' },
   { key: 'unsigniert', label: 'Ohne Unterschrift', query: 'status=all' },
   { key: 'abgeschlossen', label: 'Abgeschlossen', query: 'status=closed' },
@@ -17,7 +28,7 @@ const VIEWS = [
 ] as const;
 
 const KINDS = [
-  { key: '', label: 'Ausgaben & Leihen' },
+  { key: '', label: 'Ausgabelisten & Leihen' },
   { key: 'issue', label: 'Ausgaben (MAL)' },
   { key: 'loan', label: 'Leihen' },
 ] as const;
@@ -26,6 +37,29 @@ export function IssuesPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const staff = useCan('staff');
+  const toast = useToast();
+  const { meta } = useSession();
+  const reminderDays = meta.settings.dueReminderDays ?? 7;
+  // Nachdruck: Liste vollständig laden, in den Druckbereich legen und drucken
+  const [printing, setPrinting] = useState<Issue | null>(null);
+  useEffect(() => {
+    if (!printing) return;
+    let cancelled = false;
+    void printPages(printing.kind === 'loan' ? LOAN_SHEET_PAGE : ISSUE_SHEET_PAGE).then((r) => {
+      if (!r.ok && r.error) toast(`Drucken fehlgeschlagen: ${r.error}`, 'error');
+      if (!cancelled) setPrinting(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [printing]); // eslint-disable-line
+  const reprint = async (i: Issue) => {
+    try {
+      setPrinting(await apiGet<Issue>(`/issues/${i.id}`));
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  };
   const view = VIEWS.find((v) => v.key === params.get('ansicht')) ?? VIEWS[0];
   const search = params.get('suche') ?? '';
   const kind = KINDS.find((k) => k.key === params.get('art')) ?? KINDS[0];
@@ -43,8 +77,8 @@ export function IssuesPage() {
   return (
     <div className="page">
       <PageHeader
-        title="Ausgaben & Leihen"
-        subtitle="Ausgaben mit Materialausgabeliste und Leihen mit Leihschein – mit Rückgabefrist und Unterschriftsvermerk."
+        title="Ausgabelisten"
+        subtitle={`Materialausgabelisten (neu unterschreiben nach ${meta.settings.issueDueWeeks ?? 6} Wochen) und Leihscheine – öffnen, korrigieren und erneut drucken.`}
         actions={
           staff && (
             <>
@@ -81,7 +115,10 @@ export function IssuesPage() {
       {error && <p className="error-box">{error}</p>}
       <section className="card flush">
         {!loading && list.length === 0 ? (
-          <Empty title={kind.key === 'loan' ? 'Keine Leihen' : kind.key === 'issue' ? 'Keine Ausgaben' : 'Keine Ausgaben oder Leihen'} text={search ? 'Keine Treffer für die Suche.' : 'In dieser Ansicht gibt es derzeit nichts.'} />
+          <Empty
+            title={kind.key === 'loan' ? 'Keine Leihen' : kind.key === 'issue' ? 'Keine Ausgabelisten' : 'Keine Ausgabelisten oder Leihen'}
+            text={search ? 'Keine Treffer für die Suche.' : view.key === 'laeuftab' ? `Keine Frist läuft in den nächsten ${reminderDays} Tagen ab.` : 'In dieser Ansicht gibt es derzeit nichts.'}
+          />
         ) : (
           <table className="table hover">
             <thead>
@@ -89,15 +126,16 @@ export function IssuesPage() {
                 <th>Nummer</th>
                 <th>Empfänger / Entleiher</th>
                 <th>Ausgegeben</th>
-                <th>Rückgabe bis</th>
+                <th>Frist</th>
                 <th className="num">Positionen</th>
                 <th>Unterschrift</th>
                 <th>Status</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {list.map((i) => {
-                const state = issueState(i);
+                const state = issueState(i, reminderDays);
                 const open = i.lines.filter((l) => !l.consumed && l.returnedQty < l.quantity).length;
                 return (
                   <tr key={i.id} onClick={() => navigate(`/ausgaben/${i.id}`)}>
@@ -117,7 +155,10 @@ export function IssuesPage() {
                       {formatDateTime(i.issuedAt)}
                       <div className="cell-sub">{i.issuedBy}</div>
                     </td>
-                    <td className={`nowrap ${!i.closedAt && i.dueAt && i.dueAt < today ? 'text-danger' : ''}`}>{i.dueAt ? formatDate(i.dueAt) : '—'}</td>
+                    <td className={`nowrap ${!i.closedAt && i.dueAt && i.dueAt < today ? 'text-danger' : ''}`}>
+                      {i.dueAt ? formatDate(i.dueAt) : '—'}
+                      {!i.closedAt && i.dueAt && <div className="cell-sub">{i.kind === 'loan' ? 'Rückgabe' : 'neu unterschreiben'} {relativeDays(i.dueAt)}</div>}
+                    </td>
                     <td className="num">
                       {i.lines.length}
                       {open > 0 && open !== i.lines.length && <div className="cell-sub">{open} offen</div>}
@@ -125,6 +166,22 @@ export function IssuesPage() {
                     <td>{i.signedAt ? <Icon name="check" className="text-ok" /> : <span className="muted small">fehlt</span>}</td>
                     <td>
                       <span className={`badge badge-${state.tone}`}>{state.label}</span>
+                      {i.renewedFromNumber && <div className="cell-sub">aus {i.renewedFromNumber}</div>}
+                    </td>
+                    <td className="right nowrap">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        disabled={Boolean(printing)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void reprint(i);
+                        }}
+                        title={`${i.kind === 'loan' ? 'Leihschein' : 'Ausgabeliste'} ${i.number} drucken`}
+                        aria-label={`${i.number} drucken`}
+                      >
+                        <Icon name="printer" />
+                      </button>
                     </td>
                   </tr>
                 );
@@ -133,6 +190,11 @@ export function IssuesPage() {
           </table>
         )}
       </section>
+      {printing && (
+        <PrintPortal>
+          {printing.kind === 'loan' ? <LoanSheet issue={printing} settings={meta.settings} /> : <IssueSheet issue={printing} settings={meta.settings} />}
+        </PrintPortal>
+      )}
     </div>
   );
 }

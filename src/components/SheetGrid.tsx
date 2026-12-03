@@ -22,8 +22,10 @@ export interface GridRow {
   sheetNumber: string;
   recipient: string;
   sheetDate: string;
-  /** Zusatzzeile unter der Bezeichnung (Materialnummer, Verfügbarkeit …). */
+  /** Zusatzzeile unter der Bezeichnung (Kennung, Verfügbarkeit …). */
   sub?: ReactNode;
+  /** Zelle „Zubehör“ (z. B. Auswahl der FSP); undefined = kein Zubehör möglich. */
+  accessories?: ReactNode;
   status?: ReactNode;
   actions?: ReactNode;
 }
@@ -148,6 +150,7 @@ export function SheetGrid({
     fill !== null && fill.field === field && row >= Math.min(fill.from, fill.to) && row <= Math.max(fill.from, fill.to);
 
   const selectedKeys = rows.filter((r) => selected.has(r.key)).map((r) => r.key);
+  const withAccessories = rows.some((r) => r.accessories !== undefined);
   const clearSelection = () => setSelected(new Set());
 
   return (
@@ -186,6 +189,7 @@ export function SheetGrid({
             <th className="num col-qty">Menge</th>
             <th>Artikelbezeichnung</th>
             <th>Versorgungsnummer</th>
+            {withAccessories && <th className="col-acc">Zubehör</th>}
             {!loan && <th>Empfänger (Dienstgrad, Name)</th>}
             <th className="col-date">{loan ? 'Leihdatum' : 'Ausgabe'}</th>
             {showStatus && <th>Status</th>}
@@ -206,7 +210,14 @@ export function SheetGrid({
                   />
                 </td>
               )}
-              {fields.map((field) => (
+              {fields.flatMap((field) => [
+                ...(field === (loan ? 'sheetDate' : 'recipient') && withAccessories
+                  ? [
+                      <td key="acc" className="grid-cell grid-acc">
+                        {row.accessories ?? null}
+                      </td>,
+                    ]
+                  : []),
                 <Cell
                   key={field}
                   row={row}
@@ -222,8 +233,8 @@ export function SheetGrid({
                   onCopyAbove={() => (i > 0 ? cellValue(rows[i - 1]!, field) : null)}
                   onStartFill={(e, value) => startFill(e, i, field, value)}
                   onFillToEnd={(value) => applyRange(i, rows.length - 1, field, value)}
-                />
-              ))}
+                />,
+              ])}
               {showStatus && <td>{row.status}</td>}
               {editable && <td className="col-actions">{row.actions}</td>}
             </tr>

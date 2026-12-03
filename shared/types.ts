@@ -205,6 +205,27 @@ export interface IssueLine {
   sheetDate: string;
   /** Mengenartikel (Menge änderbar); Einzelstücke haben immer Menge 1. */
   bulk: boolean;
+  /** Mit ausgegebenes Zubehör, z. B. 2 FSP. */
+  accessories: LineAccessory[];
+  /** Neu unterschrieben: Zeile wurde in diese Ausgabeliste übernommen. */
+  transferredTo: number | null;
+  transferredNumber: string;
+}
+
+/** Zubehör auf einer Zeile der Ausgabeliste (Name und Kürzel zum Zeitpunkt der Ausgabe). */
+export interface LineAccessory {
+  typeId: number;
+  short: string;
+  name: string;
+  qty: number;
+  /** Davon zurückgegeben. */
+  returned: number;
+}
+
+/** Zubehör bei Ausgabe oder Rücknahme: Zubehörart und Anzahl. */
+export interface AccessoryQty {
+  typeId: number;
+  qty: number;
 }
 
 /** Art einer Ausgabe: mit Materialausgabeliste (MAL) oder als Leihe mit Leihschein. */
@@ -230,7 +251,22 @@ export interface Issue {
   note: string;
   signedAt: string | null;
   closedAt: string | null;
+  /** Neu unterschrieben: Vorgängerliste. */
+  renewedFrom: number | null;
+  renewedFromNumber: string;
   lines: IssueLine[];
+}
+
+/** Ausgabeliste oder Leihe, deren Frist bald abläuft oder abgelaufen ist. */
+export interface DueIssue {
+  id: number;
+  number: string;
+  kind: IssueKind;
+  recipients: string;
+  unitName: string;
+  dueAt: string;
+  openLines: number;
+  overdue: boolean;
 }
 
 /** Offene Ausgabeposition mit Angaben zur Ausgabe – für Übersichten. */
@@ -241,7 +277,7 @@ export interface OpenLine extends IssueLine {
   dueAt: string | null;
 }
 
-export type MovementType = 'create' | 'issue' | 'loan' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code' | 'inspection';
+export type MovementType = 'create' | 'issue' | 'loan' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code' | 'inspection' | 'renew';
 
 export const MOVEMENT_LABELS: Record<MovementType, string> = {
   create: 'Angelegt',
@@ -254,6 +290,7 @@ export const MOVEMENT_LABELS: Record<MovementType, string> = {
   status: 'Zustand geändert',
   code: 'Neuer QR-Code',
   inspection: 'Prüfung',
+  renew: 'Neu unterschrieben',
 };
 
 export interface Movement {
@@ -262,6 +299,8 @@ export interface Movement {
   type: MovementType;
   materialId: number | null;
   materialNumber: string;
+  /** Kennung des Materials: Seriennummer, sonst Versorgungsnummer, sonst Materialnummer. */
+  materialIdent: string;
   materialName: string;
   quantity: number;
   /** Empfänger bei Ausgabe und Rücknahme. */
@@ -372,6 +411,10 @@ export interface AppSettings {
   /** Präfix für Leihen, z. B. „L-“. */
   loanPrefix: string;
   defaultLoanDays: number | null;
+  /** Frist der Materialausgabeliste in Wochen (danach neu unterschreiben). */
+  issueDueWeeks: number;
+  /** Erinnerung so viele Tage vor Ablauf der Frist. */
+  dueReminderDays: number;
   /** Automatisch abmelden nach so vielen Minuten ohne Bedienung (0 = nie). */
   autoLogoutMinutes: number;
   issueSheet: IssueSheetSettings;
@@ -397,12 +440,16 @@ export interface DashboardData {
     /** Verliehen (Leihe). */
     loaned: number;
     overdue: number;
+    /** Listen, deren Frist in den nächsten Tagen abläuft (noch nicht überfällig). */
+    dueSoon: number;
     unavailable: number;
     inspectionDue: number;
     lowStock: number;
     openIssues: number;
   };
   openLines: OpenLine[];
+  /** Listen und Leihen mit ablaufender oder abgelaufener Frist (fälligste zuerst). */
+  due: DueIssue[];
   recent: Movement[];
   attention: Material[];
 }

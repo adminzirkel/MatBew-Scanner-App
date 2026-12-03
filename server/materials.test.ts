@@ -4,9 +4,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LABEL_PRESETS, labelValues } from '../shared/labelLayout';
 import { addInterval, intervalLabel, materialIdent } from '../shared/materialInfo';
-import type { AccessoryType, InspectionType, LoginResult, Material, MaterialDetail, MaterialInspection, Meta, Vehicle } from '../shared/types';
+import type { AccessoryType, DashboardData, InspectionType, Issue, LoginResult, Material, MaterialDetail, MaterialInspection, Meta, Vehicle } from '../shared/types';
 import { Core, DB_FILE } from './core';
 import { MIGRATIONS, openDatabase, schemaVersion } from './db';
+import { accessoryText } from './issues';
 
 let dir: string;
 let core: Core;
@@ -208,5 +209,122 @@ describe('Umstellung einer Datenbank aus Version 0.4', () => {
       fs.rmSync(old, { recursive: true, force: true });
       core = Core.open({ dataDir: dir, appVersion: 'test', scheduler: false });
     }
+  });
+});
+
+describe('Frequenzspeicher und neu unterschreiben', () => {
+  async function radios(t: string) {
+    const meta = await call<Meta>('GET', '/meta', undefined, t);
+    const cat = meta.categories[0]!;
+    const fsp = meta.accessoryTypes[0]!;
+    const create = async (sn: string) => (await call<Material[]>('POST', '/materials', { name: 'Handfunkgerät', serialNumber: sn, categoryId: cat.id }, t))[0]!;
+    return { fsp, a: await create('FNR-1'), b: await create('FNR-2'), lamp: (await call<Material[]>('POST', '/materials', { name: 'Stirnlampe', supplyNumber: '6230-1' }, t))[0]! };
+  }
+
+  it('gibt FSP mit aus, ändert sie auf der Liste und zieht fehlende bei der Rücknahme am Gerät ab', async () => {
+    const t = await setup();
+    const { fsp, a, b, lamp } = await radios(t);
+    await expect(
+      call('POST', '/issues', { lines: [{ materialId: a.id, recipient: 'OFw Krüger', accessories: [{ typeId: fsp.id, qty: 4 }] }] }, t),
+    ).rejects.toThrow(/höchstens 3 FSP/);
+    await expect(call('POST', '/issues', { lines: [{ materialId: lamp.id, recipient: 'X', accessories: [{ typeId: fsp.id, qty: 1 }] }] }, t)).rejects.toThrow(
+      /gehört nicht zur Kategorie/,
+    );
+    const issue = await call<Issue>(
+      'POST',
+      '/issues',
+      {
+        lines: [
+          { materialId: a.id, recipient: 'OFw Krüger', accessories: [{ typeId: fsp.id, qty: 2 }] },
+          { materialId: b.id, recipient: 'Gefr Wagner' },
+        ],
+      },
+      t,
+    );
+    expect(issue.lines.map((l) => l.accessories.map((x) => [x.short, x.qty]))).toEqual([[['FSP', 2]], []]);
+    // nachträglich: Zeile 2 bekommt 3 FSP
+    const changed = await call<Issue>('PUT', `/issues/${issue.id}/lines`, { lines: [{ id: issue.lines[1]!.id, accessories: [{ typeId: fsp.id, qty: 3 }] }] }, t);
+    expect(changed.lines[1]!.accessories[0]).toMatchObject({ qty: 3, returned: 0 });
+    // Rücknahme: Gerät a mit nur 1 von 2 FSP zurück → am Gerät fehlt einer, Kommentar
+    await call('POST', '/returns', { items: [{ lineId: issue.lines[0]!.id, accessories: [{ typeId: fsp.id, qty: 1 }] }] }, t);
+    const detail = await call<MaterialDetail>('GET', `/materials/${a.id}`, undefined, t);
+    expect(detail.material.accessories).toEqual({ [fsp.id]: 2 });
+    expect(detail.material.notes).toMatch(/Rücknahme A-\d{4}-\d{4} \(OFw Krüger\): 1 FSP fehlt/);
+    expect(detail.movements[0]).toMatchObject({ type: 'return', note: '1 FSP fehlt', materialIdent: 'FNR-1' });
+    // ohne Angabe gilt alles als zurück
+    await call('POST', '/returns', { items: [{ lineId: issue.lines[1]!.id }] }, t);
+    expect((await call<MaterialDetail>('GET', `/materials/${b.id}`, undefined, t)).material.accessories).toEqual({});
+  });
+
+  it('behält bei Teilrückgaben das schon zurückgegebene Zubehör', async () => {
+    const t = await setup();
+    const { fsp } = await radios(t);
+    const meta = await call<Meta>('GET', '/meta', undefined, t);
+    const [pool] = await call<Material[]>('POST', '/materials', { name: 'Funkgerät Reserve', kind: 'bulk', quantity: 5, categoryId: meta.categories[0]!.id }, t);
+    const issue = await call<Issue>('POST', '/issues', { lines: [{ materialId: pool!.id, quantity: 2, recipient: 'Uffz Teil', accessories: [{ typeId: fsp.id, qty: 4 }] }] }, t);
+    const line = issue.lines[0]!;
+    await call('POST', '/returns', { items: [{ lineId: line.id, quantity: 1, accessories: [{ typeId: fsp.id, qty: 2 }] }] }, t);
+    let after = (await call<Issue>('GET', `/issues/${issue.id}`, undefined, t)).lines[0]!;
+    expect(after.accessories[0]).toMatchObject({ qty: 4, returned: 2 });
+    // weniger als zurückgegeben geht nicht, fehlende Angabe lässt das Zurückgegebene stehen
+    await expect(call('PUT', `/issues/${issue.id}/lines`, { lines: [{ id: line.id, accessories: [{ typeId: fsp.id, qty: 0 }] }] }, t)).rejects.toThrow(/schon zurückgegeben/);
+    await call('PUT', `/issues/${issue.id}/lines`, { lines: [{ id: line.id, accessories: [] }] }, t);
+    after = (await call<Issue>('GET', `/issues/${issue.id}`, undefined, t)).lines[0]!;
+    expect(after.accessories[0]).toMatchObject({ qty: 4, returned: 2 });
+  });
+
+  it('übernimmt gewählte Zeilen in eine neue Liste, die übrigen bleiben offen', async () => {
+    const t = await setup();
+    const { fsp, a, b, lamp } = await radios(t);
+    const meta = await call<Meta>('GET', '/meta', undefined, t);
+    expect([meta.settings.issueDueWeeks, meta.settings.dueReminderDays]).toEqual([6, 7]);
+    const old = await call<Issue>(
+      'POST',
+      '/issues',
+      {
+        unitName: '2./Beispielbataillon 1',
+        purpose: 'Übung',
+        dueAt: '2020-01-10',
+        lines: [
+          { materialId: a.id, recipient: 'OFw Krüger', accessories: [{ typeId: fsp.id, qty: 3 }] },
+          { materialId: b.id, recipient: 'Gefr Wagner' },
+          { materialId: lamp.id, recipient: 'Gefr Wagner' },
+        ],
+      },
+      t,
+    );
+    // Erinnerung: überfällige Liste in Übersicht, Status und Filter
+    let dash = await call<DashboardData>('GET', '/dashboard', undefined, t);
+    expect(dash.due.map((d) => [d.number, d.overdue, d.openLines])).toEqual([[old.number, true, 3]]);
+    expect((await call<{ due: { soon: number; overdue: number } }>('GET', '/status', undefined, t)).due).toEqual({ soon: 0, overdue: 1 });
+    expect((await call<Issue[]>('GET', '/issues?due=1', undefined, t)).map((i) => i.number)).toEqual([old.number]);
+
+    await expect(call('POST', `/issues/${old.id}/renew`, { lineIds: [] }, t)).rejects.toThrow(/mindestens eine Zeile/);
+    const renewed = await call<Issue>('POST', `/issues/${old.id}/renew`, { lineIds: [old.lines[0]!.id, old.lines[1]!.id] }, t);
+    expect(renewed).toMatchObject({ kind: 'issue', renewedFrom: old.id, renewedFromNumber: old.number, unitName: '2./Beispielbataillon 1', purpose: 'Übung' });
+    expect(renewed.number).not.toBe(old.number);
+    expect(renewed.dueAt! > renewed.issuedAt.slice(0, 10)).toBe(true);
+    expect(renewed.lines.map((l) => [l.recipient, l.sheetNumber, accessoryText(l.accessories)])).toEqual([
+      ['OFw Krüger', 'FNR-1', '3 FSP'],
+      ['Gefr Wagner', 'FNR-2', ''],
+    ]);
+    const after = await call<Issue>('GET', `/issues/${old.id}`, undefined, t);
+    expect(after.lines.map((l) => [l.transferredNumber, l.returnedQty])).toEqual([
+      [renewed.number, 1],
+      [renewed.number, 1],
+      ['', 0],
+    ]);
+    expect(after.closedAt).toBeNull(); // Stirnlampe noch offen
+    // Material bleibt ausgegeben, jetzt auf der neuen Liste
+    const radio = await call<MaterialDetail>('GET', `/materials/${a.id}`, undefined, t);
+    expect(radio.material.issuedQty).toBe(1);
+    expect(radio.openLines.map((l) => l.issueNumber)).toEqual([renewed.number]);
+    expect(radio.movements[0]).toMatchObject({ type: 'renew', issueNumber: renewed.number, note: `aus ${old.number} mit 3 FSP` });
+    // übertragene Zeilen lassen sich nicht noch einmal übernehmen; Leihen werden nicht neu unterschrieben
+    await expect(call('POST', `/issues/${old.id}/renew`, { lineIds: [old.lines[0]!.id] }, t)).rejects.toThrow(/nicht mehr offen/);
+    dash = await call<DashboardData>('GET', '/dashboard', undefined, t);
+    expect(dash.due.map((d) => [d.number, d.openLines])).toEqual([[old.number, 1]]);
+    await call('POST', `/issues/${old.id}/renew`, { lineIds: [old.lines[2]!.id], dueAt: '2026-12-08' }, t);
+    expect((await call<Issue>('GET', `/issues/${old.id}`, undefined, t)).closedAt).not.toBeNull();
   });
 });

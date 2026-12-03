@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { Issue, MaterialDetail, OpenLine, ScanLookup } from '../../shared/types';
 import { Empty } from '../components/Badges';
+import { AccessoryPicker, accessoryLabel } from '../components/AccessoryPicker';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
 import { Modal } from '../components/Modal';
@@ -17,9 +18,19 @@ interface Entry {
   quantity: number;
   defect: boolean;
   note: string;
+  /** Zurückgegebenes Zubehör je Zubehörart (Vorgabe: alles Offene). */
+  accessories: Record<number, number>;
 }
 
 const open = (l: OpenLine) => Math.round((l.quantity - l.returnedQty) * 1000) / 1000;
+const openAccessories = (l: OpenLine) => l.accessories.filter((a) => a.qty - a.returned > 0);
+const newEntry = (line: OpenLine): Entry => ({
+  line,
+  quantity: open(line),
+  defect: false,
+  note: '',
+  accessories: Object.fromEntries(openAccessories(line).map((a) => [a.typeId, a.qty - a.returned])),
+});
 const INSTANT_KEY = 'matbew-ruecknahme-sofort';
 
 export function ReturnPage() {
@@ -48,7 +59,13 @@ export function ReturnPage() {
     setBusy(true);
     try {
       const r = await apiPost<{ issues: Issue[]; returned: number }>('/returns', {
-        items: items.map((e) => ({ lineId: e.line.id, quantity: e.quantity, defect: e.defect, note: e.note })),
+        items: items.map((e) => ({
+          lineId: e.line.id,
+          quantity: e.quantity,
+          defect: e.defect,
+          note: e.note,
+          accessories: openAccessories(e.line).map((a) => ({ typeId: a.typeId, qty: e.accessories[a.typeId] ?? 0 })),
+        })),
       });
       const booked = new Set(items.map((e) => e.line.id));
       setEntries((list) => list.filter((e) => !booked.has(e.line.id)));
@@ -71,7 +88,7 @@ export function ReturnPage() {
     }
     setLastError(null);
     if (settings.beep) beep('ok');
-    const entry = { line, quantity: open(line), defect: false, note: '' };
+    const entry = newEntry(line);
     if (instant) {
       void book([entry]);
       return;
@@ -131,6 +148,14 @@ export function ReturnPage() {
 
   if (!staff) return <div className="page"><p className="error-box">Für die Rücknahme fehlt die Berechtigung.</p></div>;
   const today = todayIso();
+  const withAcc = entries.some((e) => openAccessories(e.line).length > 0);
+  const missingAcc = entries.flatMap((e) =>
+    e.quantity >= open(e.line)
+      ? openAccessories(e.line)
+          .map((a) => ({ short: a.short, qty: a.qty - a.returned - (e.accessories[a.typeId] ?? 0) }))
+          .filter((a) => a.qty > 0)
+      : [],
+  );
 
   return (
     <div className="page">
@@ -185,19 +210,17 @@ export function ReturnPage() {
                   <th>Material</th>
                   <th>Von</th>
                   <th className="num">Menge</th>
+                  {withAcc && <th>Zubehör zurück</th>}
                   <th>Zustand</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {entries.map((e) => (
+                {entries.map((e, index) => (
                   <tr key={e.line.id}>
                     <td>
                       <div className="cell-main">{e.line.sheetName || e.line.materialName}</div>
-                      <div className="cell-sub">
-                        {e.line.sheetNumber || e.line.materialNumber}
-                        {e.line.sheetNumber ? ` · ${e.line.sheetNumber}` : ''}
-                      </div>
+                      <div className="cell-sub">{e.line.sheetNumber || e.line.materialNumber}</div>
                     </td>
                     <td>
                       <div className="cell-main">{e.line.recipient || '–'}</div>
@@ -208,7 +231,7 @@ export function ReturnPage() {
                       </div>
                     </td>
                     <td className="num">
-                      {open(e.line) !== 1 || e.line.unit !== 'Stück' ? (
+                      {open(e.line) !== 1 || e.line.bulk ? (
                         <span className="qty">
                           <input
                             type="number"
@@ -227,6 +250,22 @@ export function ReturnPage() {
                         '1'
                       )}
                     </td>
+                    {withAcc && (
+                      <td>
+                        {openAccessories(e.line).length ? (
+                          <AccessoryPicker
+                            options={openAccessories(e.line).map((a) => ({ typeId: a.typeId, short: a.short, name: a.name, max: a.qty - a.returned }))}
+                            value={e.accessories}
+                            label={`zurück Zeile ${index + 1}`}
+                            onChange={(typeId, qty) =>
+                              setEntries((list) => list.map((x) => (x.line.id === e.line.id ? { ...x, accessories: { ...x.accessories, [typeId]: qty } } : x)))
+                            }
+                          />
+                        ) : (
+                          <span className="muted">–</span>
+                        )}
+                      </td>
+                    )}
                     <td>
                       <label className="check small">
                         <input
@@ -254,6 +293,9 @@ export function ReturnPage() {
                 ))}
               </tbody>
             </table>
+          )}
+          {missingAcc.length > 0 && (
+            <p className="warn-box small">Fehlt: {accessoryLabel(missingAcc)}. Das fehlende Zubehör wird am Gerät abgezogen und im Kommentar des Materials vermerkt.</p>
           )}
           {entries.length > 0 && (
             <div className="issue-submit">
@@ -294,7 +336,8 @@ export function ReturnPage() {
                         <strong>{l.sheetName || l.materialName}</strong>
                         <span>
                           {l.recipient || 'ohne Empfänger'} · {l.issueKind === 'loan' ? 'Leihe ' : ''}
-                          {l.issueNumber} · {formatQuantity(open(l))} {l.unit} · seit {relativeDays(l.issuedAt)}
+                          {l.issueNumber} · {formatQuantity(open(l))} {l.unit}
+                          {openAccessories(l).length > 0 && <> + {accessoryLabel(openAccessories(l).map((x) => ({ short: x.short, qty: x.qty - x.returned })))}</>} · seit {relativeDays(l.issuedAt)}
                           {l.dueAt ? ` · bis ${formatDate(l.dueAt)}` : ''}
                         </span>
                       </div>
@@ -312,7 +355,7 @@ export function ReturnPage() {
                   className="btn btn-block"
                   onClick={() => {
                     const add = found.slice(0, 100).filter((l) => !entriesRef.current.some((e) => e.line.id === l.id));
-                    setEntries((list) => [...list, ...add.map((line) => ({ line, quantity: open(line), defect: false, note: '' }))]);
+                    setEntries((list) => [...list, ...add.map(newEntry)]);
                   }}
                 >
                   Alle Treffer in die Liste übernehmen
@@ -341,7 +384,8 @@ export function ReturnPage() {
                   <strong>{l.recipient || 'ohne Empfänger'}</strong>
                   <small>
                     {l.issueKind === 'loan' ? 'Leihe ' : ''}
-                    {l.issueNumber} · {formatQuantity(open(l))} {l.unit} offen · seit {formatDate(l.issuedAt.slice(0, 10))}
+                    {l.issueNumber} · {formatQuantity(open(l))} {l.unit} offen
+                    {openAccessories(l).length > 0 && <> + {accessoryLabel(openAccessories(l).map((x) => ({ short: x.short, qty: x.qty - x.returned })))}</>} · seit {formatDate(l.issuedAt.slice(0, 10))}
                   </small>
                 </span>
               </button>

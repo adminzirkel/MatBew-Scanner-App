@@ -7,7 +7,7 @@ import { useCan, useSession } from '../lib/session';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { Icon, type IconName } from './Icons';
 import { Modal } from './Modal';
-import { StatusPill } from './StatusIssues';
+import { DuePill, StatusPill, useStatusIssues } from './StatusIssues';
 import { useToast } from './Toast';
 import { toggleTheme, useTheme } from '../lib/theme';
 
@@ -27,7 +27,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/ausgabe', label: 'Material ausgeben', icon: 'issue', staff: true },
       { to: '/leihe', label: 'Material verleihen', icon: 'loan', staff: true },
       { to: '/ruecknahme', label: 'Rücknahme', icon: 'return', staff: true },
-      { to: '/ausgaben', label: 'Ausgaben & Leihen', icon: 'list' },
+      { to: '/ausgaben', label: 'Ausgabelisten', icon: 'list' },
       { to: '/bewegungen', label: 'Bewegungen', icon: 'history' },
     ],
   },
@@ -93,6 +93,8 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
   const [search, setSearch] = useState('');
   const { portChoice, choosePort } = useScanner();
   const theme = useTheme();
+  const { due } = useStatusIssues();
+  const dueTotal = due.soon + due.overdue;
 
   useScanHandler((scan) => void lookup(scan.raw));
 
@@ -127,6 +129,11 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
                   <NavLink key={it.to} to={it.to} end={it.end} className="nav-link">
                     <Icon name={it.icon} />
                     <span>{it.label}</span>
+                    {it.to === '/ausgaben' && dueTotal > 0 && (
+                      <span className={`nav-badge ${due.overdue ? 'danger' : ''}`} title="Fristen laufen ab">
+                        {dueTotal}
+                      </span>
+                    )}
                   </NavLink>
                 ))}
               </div>
@@ -165,6 +172,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
             />
           </form>
           <div className="topbar-right">
+            <DuePill due={due} />
             <StatusPill />
             <ScannerIndicator />
           </div>

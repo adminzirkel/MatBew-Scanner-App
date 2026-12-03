@@ -6,11 +6,12 @@
  * Material verleihen (kind="loan"): ein Entleiher für den ganzen Leihschein, Rückgabedatum ist Pflicht,
  * danach wird der Leihschein statt der Ausgabeliste gedruckt.
  */
-import { materialIdent } from '../../shared/materialInfo';
+import { accessoryCount, accessoryTypesFor, materialIdent } from '../../shared/materialInfo';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { sheetNumberFor } from '../../shared/issueSheet';
-import type { Issue, IssueKind, Material, MaterialDetail, ScanLookup } from '../../shared/types';
+import type { AccessoryType, Issue, IssueKind, Material, MaterialDetail, ScanLookup } from '../../shared/types';
+import { AccessoryPicker, type AccessoryOption } from '../components/AccessoryPicker';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
@@ -31,9 +32,56 @@ interface CartLine {
   sheetName: string;
   sheetNumber: string;
   sheetDate: string;
+  /** Mitgegebenes Zubehör je Zubehörart (z. B. FSP), Vorgabe 0. */
+  accessories: Record<number, number>;
 }
 
 let nextKey = 1;
+
+/** Wählbares Zubehör eines Materials: Anzahl am Gerät je Stück (Verbrauchsmaterial ohne Zubehör). */
+export function accessoryOptions(types: AccessoryType[], m: Material, quantity = 1): AccessoryOption[] {
+  if (m.consumable) return [];
+  return accessoryTypesFor(types, m.categoryId).map((t) => ({
+    typeId: t.id,
+    short: t.short,
+    name: t.name,
+    max: accessoryCount(m, t) * Math.max(1, Math.ceil(quantity)),
+  }));
+}
+
+/** Gemeinsame Zubehörauswahl für markierte Zeilen, z. B. „FSP für markierte: 2“. */
+export function BulkAccessorySelect({ options, onPick }: { options: AccessoryOption[]; onPick: (typeId: number, qty: number) => void }) {
+  return (
+    <>
+      {options.map((o) => (
+        <select
+          key={o.typeId}
+          className="select-sm"
+          value=""
+          onChange={(e) => e.target.value !== '' && onPick(o.typeId, Number(e.target.value))}
+          aria-label={`${o.short} für markierte setzen`}
+        >
+          <option value="">{o.short} für markierte …</option>
+          {Array.from({ length: o.max + 1 }, (_, n) => (
+            <option key={n} value={n}>
+              {n} {o.short}
+            </option>
+          ))}
+        </select>
+      ))}
+    </>
+  );
+}
+
+/** Zubehörarten der markierten Zeilen (je Art einmal, mit der größten Anzahl). */
+export function mergeOptions(lists: AccessoryOption[][]): AccessoryOption[] {
+  const out = new Map<number, AccessoryOption>();
+  for (const o of lists.flat()) {
+    const prev = out.get(o.typeId);
+    if (!prev || o.max > prev.max) out.set(o.typeId, { ...o, min: undefined });
+  }
+  return [...out.values()];
+}
 
 /** Menge aus der Eingabe (deutsches Komma erlaubt). */
 export function parseQuantity(value: string): number | null {
@@ -52,8 +100,9 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [unitName, setUnitName] = useState(meta.settings.issueSheet.unitName);
   const [borrower, setBorrower] = useState('');
-  const loanDays = meta.settings.defaultLoanDays ?? (loan ? 14 : null);
-  const [dueAt, setDueAt] = useState(loanDays ? todayIso(loanDays) : '');
+  // MAL: nach der Frist (Vorgabe 6 Wochen) neu unterschreiben; Leihe: Standard-Leihdauer
+  const dueDays = loan ? (meta.settings.defaultLoanDays ?? 14) : (meta.settings.issueDueWeeks ?? 6) * 7;
+  const [dueAt, setDueAt] = useState(todayIso(dueDays));
   const [purpose, setPurpose] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,6 +127,7 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     sheetName: m.name,
     sheetNumber: sheetNumberFor(m),
     sheetDate: todayIso(),
+    accessories: {},
   });
 
   const addMaterial = (m: Material, silent = false) => {
@@ -129,6 +179,25 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     }
   });
 
+  const optionsFor = (l: Pick<CartLine, 'material' | 'quantity'>) => accessoryOptions(meta.accessoryTypes, l.material, l.quantity);
+
+  /** Zubehör höchstens so viel wie am Gerät (nach einer Mengenänderung). */
+  const clampAccessories = (l: CartLine): CartLine => {
+    const acc: Record<number, number> = {};
+    for (const o of optionsFor(l)) if (l.accessories[o.typeId]) acc[o.typeId] = Math.min(l.accessories[o.typeId]!, o.max);
+    return { ...l, accessories: acc };
+  };
+
+  const setAccessory = (keys: number[], typeId: number, qty: number) => {
+    update(
+      cartRef.current.map((l) => {
+        if (!keys.includes(l.key)) return l;
+        const o = optionsFor(l).find((x) => x.typeId === typeId);
+        return o ? { ...l, accessories: { ...l.accessories, [typeId]: Math.min(qty, o.max) } } : l;
+      }),
+    );
+  };
+
   const applyChanges = (changes: GridChange[]) => {
     let next = cartRef.current;
     for (const c of changes) {
@@ -142,7 +211,7 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
         }
         patch = { quantity: q };
       } else patch = { [c.field]: c.value };
-      next = next.map((l) => (l.key === c.key ? { ...l, ...patch } : l));
+      next = next.map((l) => (l.key === c.key ? clampAccessories({ ...l, ...patch }) : l));
     }
     update(next);
   };
@@ -163,6 +232,9 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
           sheetName: l.sheetName,
           sheetNumber: l.sheetNumber,
           sheetDate: l.sheetDate,
+          accessories: Object.entries(l.accessories)
+            .filter(([, qty]) => qty > 0)
+            .map(([typeId, qty]) => ({ typeId: Number(typeId), qty })),
         })),
       });
       setDone(issue);
@@ -198,7 +270,7 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
                 an <strong>{done.recipients}</strong>
               </>
             )}
-            {loan && done.dueAt && <> · Rückgabe bis {formatDate(done.dueAt)}</>}
+            {done.dueAt && <> · {loan ? 'Rückgabe' : 'neu unterschreiben'} bis {formatDate(done.dueAt)}</>}
           </p>
           <div className="row center">
             <Link to={`/ausgaben/${done.id}?drucken=1`} className="btn btn-primary btn-lg">
@@ -218,8 +290,9 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     );
   }
 
-  const rows: GridRow[] = cart.map((l) => {
+  const rows: GridRow[] = cart.map((l, index) => {
     const a = availability(l.material);
+    const options = optionsFor(l);
     return {
       key: l.key,
       quantity: l.quantity,
@@ -229,6 +302,9 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
       sheetNumber: l.sheetNumber,
       recipient: l.recipient,
       sheetDate: l.sheetDate,
+      accessories: options.length ? (
+        <AccessoryPicker options={options} value={l.accessories} label={`Zeile ${index + 1}`} onChange={(typeId, qty) => setAccessory([l.key], typeId, qty)} />
+      ) : undefined,
       sub: (
         <>
           {materialIdent(l.material)}
@@ -302,7 +378,7 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
             <input value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="z. B. Übung Nord" />
           </label>
           <label className="field">
-            <span>Rückgabe bis{loan && ' *'}</span>
+            <span>{loan ? 'Rückgabe bis *' : 'Frist (neu unterschreiben bis)'}</span>
             <input type="date" value={dueAt} min={todayIso()} onChange={(e) => setDueAt(e.target.value)} required={loan} />
           </label>
           <label className="field">
@@ -329,21 +405,27 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
         ) : (
           <>
             <SheetGrid key={gridVersion} rows={rows} editable loan={loan} onChange={applyChanges} suggestions={recipients ?? []} selectionActions={(keys, clear) => (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                onClick={() => {
-                  update(cartRef.current.filter((l) => !keys.includes(l.key)));
-                  clear();
-                }}
-              >
-                <Icon name="trash" /> Entfernen
-              </button>
+              <>
+                <BulkAccessorySelect
+                  options={mergeOptions(cartRef.current.filter((l) => keys.includes(l.key)).map(optionsFor))}
+                  onPick={(typeId, qty) => setAccessory(keys, typeId, qty)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    update(cartRef.current.filter((l) => !keys.includes(l.key)));
+                    clear();
+                  }}
+                >
+                  <Icon name="trash" /> Entfernen
+                </button>
+              </>
             )} />
             <p className="muted small grid-hint">
               {loan
                 ? 'Bezeichnung, Versorgungsnummer und Datum lassen sich direkt in der Tabelle ändern. Alle Angaben bleiben auch nach dem Buchen änderbar.'
-                : 'Tipp: Empfänger in die erste Zeile schreiben und am Kästchen unten rechts nach unten ziehen – oder Zeilen markieren und den Empfänger für alle übernehmen. Alle Angaben bleiben auch nach dem Buchen änderbar.'}
+                : 'Tipp: Empfänger in die erste Zeile schreiben und am Kästchen unten rechts nach unten ziehen – oder Zeilen markieren und Empfänger oder Zubehör für alle übernehmen. Alle Angaben bleiben auch nach dem Buchen änderbar.'}
             </p>
           </>
         )}

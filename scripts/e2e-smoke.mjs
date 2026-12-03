@@ -259,6 +259,19 @@ async function main() {
   await page.getByLabel('Empfänger für markierte Zeilen').fill('HptGefr Becker');
   await page.locator('.grid-selection').getByRole('button', { name: 'Übernehmen' }).click();
   if ((await cellValue('Empfänger Zeile 4')) !== 'HptGefr Becker') throw new Error('Empfänger für markierte Zeilen nicht übernommen');
+  // Zubehör: FSP nur beim Funkgerät wählbar (höchstens 3 am Gerät), Vorgabe 0
+  if (await page.getByLabel('FSP Zeile 1', { exact: true }).count()) throw new Error('FSP-Auswahl beim Akkuschrauber');
+  const fspRow = page.getByLabel('FSP Zeile 2', { exact: true });
+  if ((await fspRow.inputValue()) !== '0') throw new Error('FSP nicht mit 0 vorbelegt');
+  if ((await fspRow.locator('option').count()) !== 4) throw new Error('FSP-Auswahl: erwartet 0 bis 3');
+  await fspRow.selectOption('2');
+  // Frist der Ausgabeliste: Vorgabe 6 Wochen
+  const in6Weeks = await page.evaluate(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 42);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  });
+  if ((await page.getByLabel('Frist (neu unterschreiben bis)').inputValue()) !== in6Weeks) throw new Error('Frist nicht mit 6 Wochen vorbelegt');
   await page.getByLabel('Einheit/Teileinheit').fill('2./Beispielbataillon 1');
   await page.getByLabel('Zweck / Einsatz').fill('Übung Nord');
   await shot(page, 'ausgabe');
@@ -270,12 +283,20 @@ async function main() {
   await page.getByRole('heading', { name: /Ausgabe/ }).first().waitFor();
   await page.waitForFunction(() => window.__printed >= 2, null, { timeout: 5000 });
   await page.locator('.sheet-preview .msheet').first().waitFor();
+  await page.locator('.sheet-preview .msheet').getByText('Handfunkgerät HRT + 2 FSP').waitFor();
+  await page.locator('.sheet-preview .msheet').getByText('1 EA').first().waitFor();
   // Korrektur nach dem Buchen: Empfänger in Zeile 2 ändern
   await page.getByLabel('Empfänger Zeile 2', { exact: true }).fill('StUffz Beispiel');
   await page.getByLabel('Empfänger Zeile 2', { exact: true }).press('Enter');
   await page.locator('.sheet-preview .msheet').getByText('StUffz Beispiel').waitFor();
   const [booked] = await api('GET', '/issues');
-  if (booked.unitName !== '2./Beispielbataillon 1' || booked.lines[1].recipient !== 'StUffz Beispiel' || booked.lines[0].recipient !== 'OFw Krüger') {
+  if (
+    booked.unitName !== '2./Beispielbataillon 1' ||
+    booked.lines[1].recipient !== 'StUffz Beispiel' ||
+    booked.lines[0].recipient !== 'OFw Krüger' ||
+    booked.dueAt !== in6Weeks ||
+    booked.lines[1].accessories[0]?.qty !== 2
+  ) {
     throw new Error(`Ausgabeliste nicht korrigiert: ${JSON.stringify(booked)}`);
   }
   await shot(page, 'ausgabe-detail');
@@ -298,6 +319,79 @@ async function main() {
   // offene Teile nach Empfänger suchen
   await page.getByLabel('Offene Ausgaben suchen').fill('Krüger');
   await page.locator('.mini-list').getByText('Warnweste Gr. L').waitFor();
+
+  // ------------------------------------------------------------ Erinnerung, Übersicht, Nachdruck, neu unterschreiben
+  log('Neu unterschreiben');
+  // Frist läuft in 3 Tagen ab (wie nach knapp 6 Wochen)
+  const in3Days = await page.evaluate(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  });
+  await api('PUT', `/issues/${booked.id}`, { dueAt: in3Days });
+  await page.goto(`${BASE}#/`);
+  // Änderung kam direkt über die Schnittstelle: Kopfleiste neu laden
+  await page.reload();
+  await page.locator(`li[data-due="${booked.number}"]`).getByText('in 3 Tagen').waitFor();
+  await page.locator('.topbar').getByText('1 Liste läuft ab').waitFor();
+  await page.locator('.nav-link', { hasText: 'Ausgabelisten' }).locator('.nav-badge').getByText('1').waitFor();
+  await shot(page, 'uebersicht-fristen');
+  await page.locator('.topbar').getByText('1 Liste läuft ab').click();
+  await page.getByRole('heading', { name: 'Ausgabelisten' }).waitFor();
+  await page.locator('.segmented .active').getByText('Läuft ab').waitFor();
+  await page.locator('.table tbody tr').filter({ hasText: booked.number }).waitFor();
+  if ((await page.locator('.table tbody tr').count()) !== 1) throw new Error('Ansicht „Läuft ab“: erwartet genau eine Liste');
+  const printedList = await page.evaluate(() => window.__printed);
+  await page.getByLabel(`${booked.number} drucken`).click();
+  await page.waitForFunction((n) => window.__printed > n, printedList, { timeout: 5000 });
+  await shot(page, 'ausgabelisten');
+  await page.getByRole('link', { name: booked.number }).click();
+  await page.getByRole('heading', { name: /Ausgabe A-/ }).waitFor();
+  await page.getByText('Läuft ab', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Neu unterschreiben' }).click();
+  const renewDialog = page.getByRole('dialog');
+  await renewDialog.getByLabel('Warnweste Gr. L übernehmen').uncheck();
+  await shot(page, 'neu-unterschreiben');
+  const printedRenew = await page.evaluate(() => window.__printed);
+  await renewDialog.getByRole('button', { name: 'Neue Liste mit 1 Zeile anlegen und drucken' }).click();
+  await page.getByText(/neu unterschrieben aus/).waitFor();
+  await page.waitForFunction((n) => window.__printed > n, printedRenew, { timeout: 5000 });
+  await page.locator('.sheet-preview .msheet').getByText('Handfunkgerät HRT + 2 FSP').waitFor();
+  const renewed = (await api('GET', '/issues')).find((i) => i.renewedFrom === booked.id);
+  const oldList = await api('GET', `/issues/${booked.id}`);
+  const oldRadio = oldList.lines.find((l) => l.materialId === radio.id);
+  if (
+    !renewed ||
+    renewed.lines.length !== 1 ||
+    renewed.lines[0].recipient !== 'StUffz Beispiel' ||
+    renewed.lines[0].accessories[0]?.qty !== 2 ||
+    renewed.dueAt !== in6Weeks ||
+    oldRadio.transferredTo !== renewed.id ||
+    oldList.closedAt
+  ) {
+    throw new Error(`Neu unterschreiben falsch: ${JSON.stringify({ renewed, oldRadio })}`);
+  }
+  await shot(page, 'neu-unterschrieben');
+  await page.goto(`${BASE}#/ausgaben/${booked.id}`);
+  await page.getByRole('link', { name: `neu unterschrieben: ${renewed.number}` }).waitFor();
+  await page.locator('.sheet-preview .msheet').getByText(`neu: ${renewed.number}`).waitFor();
+
+  // Rücknahme mit fehlendem FSP: wird am Gerät abgezogen und kommentiert
+  const radio3 = materials.filter((m) => m.name === 'Handfunkgerät HRT')[2];
+  await api('POST', '/issues', { unitName: '', dueAt: null, purpose: '', note: '', lines: [{ materialId: radio3.id, quantity: 1, recipient: 'Gefr Funk', accessories: [{ typeId: meta.accessoryTypes[0].id, qty: 3 }] }] });
+  await page.goto(`${BASE}#/ruecknahme`);
+  await page.getByRole('heading', { name: 'Rücknahme' }).waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${radio3.code}`);
+  await page.getByLabel('FSP zurück Zeile 1', { exact: true }).selectOption('2');
+  await page.getByText('Fehlt: 1 FSP').waitFor();
+  await shot(page, 'ruecknahme-fsp');
+  await page.getByRole('button', { name: 'Rücknahme buchen' }).click();
+  await page.getByText('1 Position zurückgenommen.').waitFor();
+  const radioAfter = await api('GET', `/materials/${radio3.id}`);
+  if (radioAfter.material.accessories[meta.accessoryTypes[0].id] !== 2 || !/1 FSP fehlt/.test(radioAfter.material.notes)) {
+    throw new Error(`Fehlender FSP nicht vermerkt: ${JSON.stringify(radioAfter.material)}`);
+  }
 
   // ------------------------------------------------------------ Leihe mit Leihschein
   log('Leihe');
@@ -361,7 +455,7 @@ async function main() {
   log('Weitere Seiten');
   for (const [hash, name, text] of [
     ['#/', 'uebersicht', 'Aktuell ausgegeben'],
-    ['#/ausgaben', 'ausgaben', 'Ausgaben'],
+    ['#/ausgaben', 'ausgaben', 'Ausgabelisten'],
     ['#/bewegungen', 'bewegungen', 'Bewegungen'],
     ['#/etiketten', 'etiketten', 'Standard'],
   ]) {

@@ -89,6 +89,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   issuePrefix: 'A-',
   loanPrefix: 'L-',
   defaultLoanDays: null,
+  issueDueWeeks: 6,
+  dueReminderDays: 7,
   autoLogoutMinutes: 30,
   issueSheet: {
     title: 'Materialausgabeliste',

@@ -5,7 +5,7 @@
 import { toCsv } from '../shared/csv';
 import { formatDate } from '../shared/labelLayout';
 import { accessoryCount, accessoryTypesFor } from '../shared/materialInfo';
-import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type MovementType, type Role } from '../shared/types';
+import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type AccessoryQty, type MovementType, type Role } from '../shared/types';
 import {
   authenticate,
   changeOwnPassword,
@@ -35,7 +35,9 @@ import {
   listRecipients,
   openLinesFor,
   removeLine,
+  renewIssue,
   returnLines,
+  dueIssues,
   updateIssue,
   updateLines,
   type LineInput,
@@ -123,6 +125,16 @@ interface Route {
   handler: (a: HandlerArgs) => unknown;
 }
 
+/** Zubehör aus der Anfrage: [{ typeId, qty }]. */
+function parseAccessories(value: unknown): AccessoryQty[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw badRequest('Zubehör: Liste erwartet.');
+  return value.slice(0, 20).map((a) => {
+    const o = obj(a);
+    return { typeId: id(o.typeId, 'Zubehör'), qty: int(o.qty, 'Anzahl Zubehör', { min: 0, max: 999 }) };
+  });
+}
+
 /** Zeilen einer Ausgabe aus der Anfrage: Material, Menge, Empfänger und ggf. geänderte Angaben der Liste. */
 function parseLines(value: unknown): LineInput[] {
   const list = Array.isArray(value) ? value : [];
@@ -135,6 +147,7 @@ function parseLines(value: unknown): LineInput[] {
       sheetName: o.sheetName === undefined ? undefined : str(o.sheetName, { max: 300 }),
       sheetNumber: o.sheetNumber === undefined ? undefined : str(o.sheetNumber, { max: 200 }),
       sheetDate: o.sheetDate === undefined ? undefined : optDate(o.sheetDate, 'Datum') ?? '',
+      accessories: parseAccessories(o.accessories),
     };
   });
 }
@@ -320,6 +333,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       kind: query.get('kind') ? oneOf(query.get('kind'), ['issue', 'loan'] as const, 'Art') : undefined,
       search: str(query.get('search'), { max: 200 }),
       overdue: bool(query.get('overdue')),
+      due: bool(query.get('due')),
       limit: int(query.get('limit'), 'Anzahl', { fallback: 500, min: 1, max: 5000 }),
     }),
   );
@@ -363,9 +377,22 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
           sheetNumber: text(o.sheetNumber, 200),
           sheetDate: o.sheetDate === undefined ? undefined : optDate(o.sheetDate, 'Datum') ?? '',
           quantity: o.quantity === undefined ? undefined : num(o.quantity, 'Menge', { min: 0, max: 1e9 }),
+          accessories: parseAccessories(o.accessories),
         };
       }),
     );
+  });
+  // Neu unterschreiben: gewählte offene Zeilen in eine neue Ausgabeliste übernehmen
+  add('POST', '/issues/:id/renew', 'staff', ({ params, body, ctx }) => {
+    const b = obj(body);
+    const lineIds = Array.isArray(b.lineIds) ? b.lineIds.slice(0, 500).map((x) => id(x, 'Zeile')) : [];
+    return renewIssue(ctx, id(params.id), {
+      lineIds,
+      dueAt: b.dueAt === undefined ? undefined : optDate(b.dueAt, 'Frist'),
+      unitName: b.unitName === undefined ? undefined : str(b.unitName, { max: 200 }),
+      purpose: b.purpose === undefined ? undefined : str(b.purpose, { max: 300 }),
+      note: b.note === undefined ? undefined : str(b.note, { max: 2000 }),
+    });
   });
   add('POST', '/issues/:id/lines', 'staff', ({ params, body, ctx }) => addLines(ctx, id(params.id), parseLines(obj(body).lines)));
   add('DELETE', '/issues/:id/lines/:line', 'staff', ({ params, ctx }) => removeLine(ctx, id(params.id), id(params.line)));
@@ -381,6 +408,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
           quantity: o.quantity === undefined || o.quantity === null || o.quantity === '' ? null : num(o.quantity, 'Menge', { min: 0 }),
           note: str(o.note, { max: 1000 }),
           defect: bool(o.defect),
+          accessories: parseAccessories(o.accessories),
         };
       }),
     );
@@ -514,11 +542,11 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     return {
       filename: `MatBew-Bewegungen_${nowIso().slice(0, 10)}.csv`,
       content: toCsv(
-        ['Zeitpunkt', 'Art', 'Materialnummer', 'Bezeichnung', 'Menge', 'Empfänger', 'Ausgabe', 'Bearbeiter', 'Bemerkung'],
+        ['Zeitpunkt', 'Art', 'Kennung (SN/VersNr)', 'Bezeichnung', 'Menge', 'Empfänger', 'Ausgabe', 'Bearbeiter', 'Bemerkung'],
         rows.map((r) => [
           new Date(r.at).toLocaleString('de-DE'),
           MOVEMENT_LABELS[r.type],
-          r.materialNumber,
+          r.materialIdent,
           r.materialName,
           r.quantity,
           r.recipient,
@@ -628,7 +656,16 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('GET', '/server', 'admin', () => core.serverInfo());
   add('GET', '/backups', 'admin', () => core.backupStatus());
   // Hinweise zu Datensicherung und Datenschutz – für alle sichtbar (Startseite, Kopfleiste)
-  add('GET', '/status', 'auth', () => ({ issues: core.issues() }), { allowPasswordChange: true });
+  add(
+    'GET',
+    '/status',
+    'auth',
+    () => {
+      const due = dueIssues(db());
+      return { issues: core.issues(), due: { soon: due.filter((d) => !d.overdue).length, overdue: due.filter((d) => d.overdue).length } };
+    },
+    { allowPasswordChange: true },
+  );
   add('POST', '/status/dismiss', 'admin', ({ body, ctx }) => {
     const b = obj(body);
     const issueId = str(b.id, { required: 'Hinweis', max: 100 });

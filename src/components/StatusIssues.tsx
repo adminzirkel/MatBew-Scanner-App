@@ -10,9 +10,15 @@ import { useCan } from '../lib/session';
 import { Icon } from './Icons';
 import { useToast } from './Toast';
 
+/** Ausgabelisten und Leihen, deren Frist bald abläuft bzw. abgelaufen ist. */
+export interface DueCounts {
+  soon: number;
+  overdue: number;
+}
+
 /** Hinweise laden; alle 5 Minuten neu (Sicherungen laufen auch ohne Änderungen im Hintergrund). */
-export function useStatusIssues(): { issues: StatusIssue[]; reload: () => void } {
-  const { data, reload } = useApi<{ issues: StatusIssue[] }>('/status');
+export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; reload: () => void } {
+  const { data, reload } = useApi<{ issues: StatusIssue[]; due?: DueCounts }>('/status');
   useEffect(() => {
     const timer = setInterval(reload, 5 * 60_000);
     window.addEventListener('focus', reload);
@@ -21,7 +27,26 @@ export function useStatusIssues(): { issues: StatusIssue[]; reload: () => void }
       window.removeEventListener('focus', reload);
     };
   }, [reload]);
-  return { issues: data?.issues ?? [], reload };
+  return { issues: data?.issues ?? [], due: data?.due ?? { soon: 0, overdue: 0 }, reload };
+}
+
+/** Erinnerung in der Kopfleiste: Ausgabelisten neu unterschreiben, Leihen zurückfordern. */
+export function DuePill({ due }: { due: DueCounts }) {
+  const total = due.soon + due.overdue;
+  if (!total) return null;
+  const text = due.overdue
+    ? `${due.overdue} ${due.overdue === 1 ? 'Frist' : 'Fristen'} abgelaufen`
+    : `${due.soon} ${due.soon === 1 ? 'Liste läuft' : 'Listen laufen'} ab`;
+  return (
+    <Link
+      to="/ausgaben?ansicht=laeuftab"
+      className={`scanner-pill tone-${due.overdue ? 'error' : 'warn'}`}
+      title={`${due.overdue} abgelaufen, ${due.soon} laufen bald ab – Ausgabelisten neu unterschreiben bzw. Leihen zurückfordern`}
+    >
+      <Icon name="calendar" size={16} />
+      <span>{text}</span>
+    </Link>
+  );
 }
 
 /** Kurzer Hinweis in der Kopfleiste. */

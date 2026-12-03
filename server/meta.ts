@@ -361,6 +361,8 @@ export function parseSettings(body: unknown, current: AppSettings): AppSettings 
     issuePrefix,
     loanPrefix,
     defaultLoanDays: b.defaultLoanDays === undefined ? current.defaultLoanDays : optNum(b.defaultLoanDays, 'Leihdauer', { min: 1, max: 3650 }),
+    issueDueWeeks: b.issueDueWeeks === undefined ? current.issueDueWeeks : int(b.issueDueWeeks, 'Frist der Ausgabeliste', { min: 1, max: 104 }),
+    dueReminderDays: b.dueReminderDays === undefined ? current.dueReminderDays : int(b.dueReminderDays, 'Erinnerung', { min: 0, max: 90 }),
     autoLogoutMinutes:
       b.autoLogoutMinutes === undefined ? current.autoLogoutMinutes : int(b.autoLogoutMinutes, 'Automatisch abmelden', { min: 0, max: 1440 }),
     issueSheet: {
