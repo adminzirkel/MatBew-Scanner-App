@@ -87,6 +87,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   numberPrefix: 'M-',
   numberDigits: 5,
   issuePrefix: 'A-',
+  loanPrefix: 'L-',
   defaultLoanDays: null,
   autoLogoutMinutes: 30,
   issueSheet: {

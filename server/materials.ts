@@ -60,6 +60,7 @@ interface MaterialRow {
   created_at: string;
   updated_at: string;
   issued_qty: number;
+  loaned_qty: number;
   has_photo: number;
 }
 
@@ -68,6 +69,8 @@ export const MATERIAL_SELECT = `
   SELECT m.*,
     COALESCE((SELECT SUM(l.quantity - l.returned_qty) FROM issue_lines l
               WHERE l.material_id = m.id AND l.consumed = 0 AND l.returned_qty < l.quantity), 0) AS issued_qty,
+    COALESCE((SELECT SUM(l.quantity - l.returned_qty) FROM issue_lines l JOIN issues i ON i.id = l.issue_id
+              WHERE l.material_id = m.id AND i.kind = 'loan' AND l.consumed = 0 AND l.returned_qty < l.quantity), 0) AS loaned_qty,
     EXISTS (SELECT 1 FROM material_photos p WHERE p.material_id = m.id) AS has_photo
   FROM materials m`;
 
@@ -97,6 +100,7 @@ export function toMaterial(row: MaterialRow): Material {
     custom: parseJson<Record<string, string>>(row.custom, {}),
     hasPhoto: row.has_photo === 1,
     issuedQty: Math.round(row.issued_qty * 1000) / 1000,
+    loanedQty: Math.round(row.loaned_qty * 1000) / 1000,
     labelPrintedAt: row.label_printed_at,
     lastSeenAt: row.last_seen_at ?? null,
     createdAt: row.created_at,
@@ -138,8 +142,8 @@ export function listMaterials(db: DB, filter: MaterialFilter = {}): Material[] {
       const p = likePattern(term);
       where.push(`(m.number LIKE ? ESCAPE '\\' OR m.name LIKE ? ESCAPE '\\' OR m.serial_number LIKE ? ESCAPE '\\'
         OR m.supply_number LIKE ? ESCAPE '\\' OR m.manufacturer LIKE ? ESCAPE '\\' OR m.model LIKE ? ESCAPE '\\'
-        OR m.description LIKE ? ESCAPE '\\' OR m.custom LIKE ? ESCAPE '\\' OR m.code = ?)`);
-      params.push(p, p, p, p, p, p, p, p, term.toUpperCase());
+        OR m.description LIKE ? ESCAPE '\\' OR m.notes LIKE ? ESCAPE '\\' OR m.custom LIKE ? ESCAPE '\\' OR m.code = ?)`);
+      params.push(p, p, p, p, p, p, p, p, p, term.toUpperCase());
     }
   }
   if (filter.categoryId) {
@@ -159,9 +163,8 @@ export function listMaterials(db: DB, filter: MaterialFilter = {}): Material[] {
     // alles
   } else if (status === 'retired') {
     where.push(`m.status = 'retired'`);
-  } else if (status === 'defect' || status === 'repair') {
-    where.push('m.status = ?');
-    params.push(status);
+  } else if (status === 'repair' || status === 'defect' || status === 'unavailable') {
+    where.push(`m.status = 'repair'`);
   } else if (!filter.ids?.length) {
     where.push(`m.status != 'retired'`);
   }
@@ -169,8 +172,9 @@ export function listMaterials(db: DB, filter: MaterialFilter = {}): Material[] {
   params.push(Math.min(filter.limit ?? 5000, 20000));
   let rows = (db.prepare(sql).all(...params) as unknown as MaterialRow[]).map(toMaterial);
   if (status === 'available') rows = rows.filter((m) => m.status === 'active' && availableQty(m) > 0);
-  if (status === 'issued') rows = rows.filter((m) => m.issuedQty > 0);
-  if (status === 'unavailable') rows = rows.filter((m) => m.status === 'defect' || m.status === 'repair');
+  // Ausgegeben (MAL) bzw. verliehen – ein Mengenartikel kann in beiden Listen stehen
+  if (status === 'issued') rows = rows.filter((m) => m.issuedQty - m.loanedQty > 0);
+  if (status === 'loan') rows = rows.filter((m) => m.loanedQty > 0);
   return rows;
 }
 
@@ -243,7 +247,7 @@ export function parseMaterialInput(db: DB, body: unknown): MaterialInput {
     inspectionDue: optDate(b.inspectionDue, 'Nächste Prüfung'),
     description: str(b.description, { max: 4000, trim: false }).trim(),
     notes: str(b.notes, { max: 4000, trim: false }).trim(),
-    status: oneOf(b.status, ['active', 'defect', 'repair', 'retired'] as const, 'Zustand', 'active'),
+    status: parseStatusValue(b.status),
     custom,
   };
 }
@@ -384,23 +388,60 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
   });
 }
 
-export function setMaterialStatus(ctx: Ctx, id: number, status: MaterialStatus, note: string): Material {
+/** Zustand aus der Schnittstelle; „defect“ (bis Version 0.2) gilt als Instandsetzung. */
+export function parseStatusValue(value: unknown): MaterialStatus {
+  if (value === 'defect') return 'repair';
+  return oneOf(value, ['active', 'repair', 'retired'] as const, 'Zustand', 'active');
+}
+
+/**
+ * Zustand ändern; optional gleich den Kommentar mitändern (z. B. Mangel bei Instandsetzung).
+ * Die Bemerkung steht nur im Verlauf, der Kommentar am Material.
+ */
+export function setMaterialStatus(ctx: Ctx, id: number, status: MaterialStatus, note: string, comment?: string): Material {
   return transaction(ctx.db, () => {
     const m = getMaterial(ctx.db, id);
-    if (m.status === status) return m;
+    const commentChanged = comment !== undefined && comment !== m.notes;
+    if (m.status === status && !commentChanged) return m;
     if (status === 'retired' && m.issuedQty > 0) throw conflict('Ausgegebenes Material kann nicht ausgemustert werden.');
-    ctx.db.prepare('UPDATE materials SET status = ?, updated_at = ? WHERE id = ?').run(status, nowIso(), id);
-    addMovement(ctx, {
-      type: 'status',
-      materialId: id,
-      materialNumber: m.number,
-      materialName: m.name,
-      quantity: 0,
-      note: [`${MATERIAL_STATUS_LABELS[m.status]} → ${MATERIAL_STATUS_LABELS[status]}`, note].filter(Boolean).join(' – '),
-    });
-    audit(ctx, 'status', 'material', id, `${m.number}: ${MATERIAL_STATUS_LABELS[status]}`);
+    const at = nowIso();
+    ctx.db.prepare('UPDATE materials SET status = ?, notes = ?, updated_at = ? WHERE id = ?').run(status, commentChanged ? comment : m.notes, at, id);
+    if (m.status !== status) {
+      addMovement(ctx, {
+        type: 'status',
+        materialId: id,
+        materialNumber: m.number,
+        materialName: m.name,
+        quantity: 0,
+        note: [`${MATERIAL_STATUS_LABELS[m.status]} → ${MATERIAL_STATUS_LABELS[status]}`, note || (commentChanged ? (comment.trim().split('\n').pop() ?? '').slice(0, 300) : '')]
+          .filter(Boolean)
+          .join(' – '),
+        at,
+      });
+      audit(ctx, 'status', 'material', id, `${m.number}: ${MATERIAL_STATUS_LABELS[status]}`);
+    } else {
+      audit(ctx, 'update', 'material', id, `${m.number}: Kommentar geändert`);
+    }
     return getMaterial(ctx.db, id);
   });
+}
+
+/** Nur den Kommentar ändern (schnell von der Materialseite aus). */
+export function setMaterialComment(ctx: Ctx, id: number, comment: string): Material {
+  return transaction(ctx.db, () => {
+    const m = getMaterial(ctx.db, id);
+    if (m.notes === comment) return m;
+    ctx.db.prepare('UPDATE materials SET notes = ?, updated_at = ? WHERE id = ?').run(comment, nowIso(), id);
+    audit(ctx, 'update', 'material', id, `${m.number}: Kommentar geändert`);
+    return getMaterial(ctx.db, id);
+  });
+}
+
+/** Mangel an den Kommentar anhängen (Rücknahme mit Mangel). */
+export function appendMaterialComment(ctx: Ctx, id: number, text: string, at: string): void {
+  const m = getMaterial(ctx.db, id);
+  const next = [m.notes.trim(), text].filter(Boolean).join('\n').slice(-4000);
+  ctx.db.prepare('UPDATE materials SET notes = ?, updated_at = ? WHERE id = ?').run(next, at, id);
 }
 
 /** Zugang (Menge kommt hinzu) oder Inventur (Bestand wird auf gezählte Menge gesetzt). */

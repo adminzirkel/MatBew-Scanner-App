@@ -2,11 +2,14 @@
  * Material ausgeben: Material scannen oder suchen, Empfänger je Zeile eintragen (Herunterziehen wie in
  * Excel), buchen – danach die Ausgabeliste drucken. Personen werden nicht verwaltet; frühere Empfänger
  * erscheinen nur als Vorschläge.
+ *
+ * Material verleihen (kind="loan"): ein Entleiher für den ganzen Leihschein, Rückgabedatum ist Pflicht,
+ * danach wird der Leihschein statt der Ausgabeliste gedruckt.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { sheetNumberFor } from '../../shared/issueSheet';
-import type { Issue, Material, MaterialDetail, ScanLookup } from '../../shared/types';
+import type { Issue, IssueKind, Material, MaterialDetail, ScanLookup } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
@@ -16,7 +19,7 @@ import { useToast } from '../components/Toast';
 import { availability } from '../domain/availability';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { apiGet, apiPost, errorText, useApi } from '../lib/api';
-import { formatQuantity, todayIso } from '../lib/format';
+import { formatDate, formatQuantity, todayIso } from '../lib/format';
 import { useCan, useSession } from '../lib/session';
 
 interface CartLine {
@@ -37,7 +40,8 @@ export function parseQuantity(value: string): number | null {
   return value.trim() !== '' && Number.isFinite(n) && n > 0 ? Math.round(n * 1000) / 1000 : null;
 }
 
-export function IssuePage() {
+export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
+  const loan = kind === 'loan';
   const { meta } = useSession();
   const staff = useCan('staff');
   const toast = useToast();
@@ -46,7 +50,9 @@ export function IssuePage() {
   const { data: recipients } = useApi<string[]>('/recipients');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [unitName, setUnitName] = useState(meta.settings.issueSheet.unitName);
-  const [dueAt, setDueAt] = useState(meta.settings.defaultLoanDays ? todayIso(meta.settings.defaultLoanDays) : '');
+  const [borrower, setBorrower] = useState('');
+  const loanDays = meta.settings.defaultLoanDays ?? (loan ? 14 : null);
+  const [dueAt, setDueAt] = useState(loanDays ? todayIso(loanDays) : '');
   const [purpose, setPurpose] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,8 +84,14 @@ export function IssuePage() {
     const current = cartRef.current;
     const planned = current.filter((l) => l.material.id === m.id).reduce((sum, l) => sum + l.quantity, 0);
     const last = [...current].reverse().find((l) => l.material.id === m.id);
-    if (a.available <= 0 || (m.kind === 'single' && last) || planned + 1 > a.available) {
-      const msg = m.kind === 'single' && last ? `${m.number} ist bereits in der Liste.` : `${m.number} „${m.name}“: ${a.label} – kann nicht ausgegeben werden.`;
+    const consumableLoan = loan && m.consumable;
+    if (consumableLoan || a.available <= 0 || (m.kind === 'single' && last) || planned + 1 > a.available) {
+      const msg =
+        m.kind === 'single' && last
+          ? `${m.number} ist bereits in der Liste.`
+          : consumableLoan
+            ? `${m.number} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`
+            : `${m.number} „${m.name}“: ${a.label} – kann nicht ${loan ? 'verliehen' : 'ausgegeben'} werden.`;
       setLastError(msg);
       if (settings.beep && !silent) beep('error');
       toast(msg, 'error');
@@ -138,6 +150,7 @@ export function IssuePage() {
     setBusy(true);
     try {
       const issue = await apiPost<Issue>('/issues', {
+        kind,
         unitName,
         dueAt: dueAt || null,
         purpose,
@@ -145,7 +158,7 @@ export function IssuePage() {
         lines: cart.map((l) => ({
           materialId: l.material.id,
           quantity: l.quantity,
-          recipient: l.recipient.trim(),
+          recipient: loan ? borrower.trim() : l.recipient.trim(),
           sheetName: l.sheetName,
           sheetNumber: l.sheetNumber,
           sheetDate: l.sheetDate,
@@ -155,7 +168,8 @@ export function IssuePage() {
       update([]);
       setPurpose('');
       setNote('');
-      toast(`Ausgabe ${issue.number} gebucht.`);
+      setBorrower('');
+      toast(`${loan ? 'Leihe' : 'Ausgabe'} ${issue.number} gebucht.`);
     } catch (err) {
       toast(errorText(err), 'error');
     } finally {
@@ -163,7 +177,7 @@ export function IssuePage() {
     }
   };
 
-  if (!staff) return <div className="page"><p className="error-box">Für die Ausgabe fehlt die Berechtigung.</p></div>;
+  if (!staff) return <div className="page"><p className="error-box">Für {loan ? 'das Verleihen' : 'die Ausgabe'} fehlt die Berechtigung.</p></div>;
 
   if (done) {
     return (
@@ -172,7 +186,9 @@ export function IssuePage() {
           <div className="success-icon">
             <Icon name="check" size={34} />
           </div>
-          <h1>Ausgabe {done.number} gebucht</h1>
+          <h1>
+            {loan ? 'Leihe' : 'Ausgabe'} {done.number} gebucht
+          </h1>
           <p>
             {done.lines.length} {done.lines.length === 1 ? 'Zeile' : 'Zeilen'}
             {done.recipients && (
@@ -181,16 +197,21 @@ export function IssuePage() {
                 an <strong>{done.recipients}</strong>
               </>
             )}
+            {loan && done.dueAt && <> · Rückgabe bis {formatDate(done.dueAt)}</>}
           </p>
           <div className="row center">
             <Link to={`/ausgaben/${done.id}?drucken=1`} className="btn btn-primary btn-lg">
-              <Icon name="printer" /> Ausgabeliste drucken
+              <Icon name="printer" /> {loan ? 'Leihschein drucken' : 'Ausgabeliste drucken'}
             </Link>
             <button type="button" className="btn btn-lg" onClick={() => setDone(null)}>
-              <Icon name="plus" /> Nächste Ausgabe
+              <Icon name="plus" /> {loan ? 'Nächste Leihe' : 'Nächste Ausgabe'}
             </button>
           </div>
-          <p className="muted small">Die Ausgabeliste wird ausgedruckt und von den Empfängern unterschrieben. Korrekturen sind auf der Seite der Ausgabe jederzeit möglich.</p>
+          <p className="muted small">
+            {loan
+              ? 'Der Leihschein wird ausgedruckt und vom Entleiher unterschrieben. Korrekturen sind auf der Seite der Leihe jederzeit möglich.'
+              : 'Die Ausgabeliste wird ausgedruckt und von den Empfängern unterschrieben. Korrekturen sind auf der Seite der Ausgabe jederzeit möglich.'}
+          </p>
         </div>
       </div>
     );
@@ -216,7 +237,7 @@ export function IssuePage() {
       ),
       actions: (
         <span className="row-actions">
-          {l.material.kind === 'bulk' && (
+          {l.material.kind === 'bulk' && !loan && (
             <button
               type="button"
               className="icon-btn"
@@ -240,23 +261,48 @@ export function IssuePage() {
     };
   });
   const withoutRecipient = cart.filter((l) => !l.recipient.trim()).length;
+  const missing = loan ? [!borrower.trim() && 'Entleiher', !dueAt && 'Rückgabedatum'].filter(Boolean).join(' und ') : '';
 
   return (
     <div className="page">
-      <PageHeader title="Material ausgeben" subtitle="Material scannen, Empfänger eintragen, Ausgabe buchen – danach Ausgabeliste drucken." />
+      <PageHeader
+        title={loan ? 'Material verleihen' : 'Material ausgeben'}
+        subtitle={
+          loan
+            ? 'Entleiher und Rückgabedatum eintragen, Material scannen, Leihe buchen – danach Leihschein drucken.'
+            : 'Material scannen, Empfänger eintragen, Ausgabe buchen – danach Ausgabeliste drucken.'
+        }
+      />
       <section className="card issue-head">
         <div className="form-grid">
+          {loan && (
+            <label className="field">
+              <span>Entleiher *</span>
+              <input
+                value={borrower}
+                onChange={(e) => setBorrower(e.target.value)}
+                list="borrower-suggestions"
+                placeholder="Dienstgrad, Name oder Einheit"
+                autoComplete="off"
+              />
+              <datalist id="borrower-suggestions">
+                {(recipients ?? []).map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
+            </label>
+          )}
           <label className="field">
-            <span>Einheit/Teileinheit</span>
-            <input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="steht oben auf der Ausgabeliste" />
+            <span>{loan ? 'Verleihende Einheit' : 'Einheit/Teileinheit'}</span>
+            <input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder={loan ? 'steht auf dem Leihschein' : 'steht oben auf der Ausgabeliste'} />
           </label>
           <label className="field">
             <span>Zweck / Einsatz</span>
             <input value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="z. B. Übung Nord" />
           </label>
           <label className="field">
-            <span>Rückgabe bis</span>
-            <input type="date" value={dueAt} min={todayIso()} onChange={(e) => setDueAt(e.target.value)} />
+            <span>Rückgabe bis{loan && ' *'}</span>
+            <input type="date" value={dueAt} min={todayIso()} onChange={(e) => setDueAt(e.target.value)} required={loan} />
           </label>
           <label className="field">
             <span>Bemerkung</span>
@@ -267,7 +313,7 @@ export function IssuePage() {
 
       <section className="card issue-sheet-card">
         <div className="step-head">
-          <h2>Ausgabeliste</h2>
+          <h2>{loan ? 'Leihschein' : 'Ausgabeliste'}</h2>
           <span className="scan-hint">
             <Icon name="scan" size={16} /> QR-Code scannen
           </span>
@@ -275,10 +321,13 @@ export function IssuePage() {
         <MaterialSearch placeholder="… oder Material über Nummer / Bezeichnung suchen" onPick={(m) => addMaterial(m, true)} />
         {lastError && <p className="error-box small">{lastError}</p>}
         {cart.length === 0 ? (
-          <Empty title="Noch kein Material" text="QR-Code eines Materials scannen oder oben suchen. Menge, Bezeichnung, Versorgungsnummer und Datum werden automatisch eingetragen." />
+          <Empty
+            title="Noch kein Material"
+            text={`QR-Code eines Materials scannen oder oben suchen. Menge, Bezeichnung, Versorgungsnummer und Datum werden automatisch eingetragen.${loan ? ' Verbrauchsmaterial kann nicht verliehen werden.' : ''}`}
+          />
         ) : (
           <>
-            <SheetGrid key={gridVersion} rows={rows} editable onChange={applyChanges} suggestions={recipients ?? []} selectionActions={(keys, clear) => (
+            <SheetGrid key={gridVersion} rows={rows} editable loan={loan} onChange={applyChanges} suggestions={recipients ?? []} selectionActions={(keys, clear) => (
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
@@ -291,18 +340,20 @@ export function IssuePage() {
               </button>
             )} />
             <p className="muted small grid-hint">
-              Tipp: Empfänger in die erste Zeile schreiben und am Kästchen unten rechts nach unten ziehen – oder Zeilen markieren und den Empfänger für alle
-              übernehmen. Alle Angaben bleiben auch nach dem Buchen änderbar.
+              {loan
+                ? 'Bezeichnung, Versorgungsnummer und Datum lassen sich direkt in der Tabelle ändern. Alle Angaben bleiben auch nach dem Buchen änderbar.'
+                : 'Tipp: Empfänger in die erste Zeile schreiben und am Kästchen unten rechts nach unten ziehen – oder Zeilen markieren und den Empfänger für alle übernehmen. Alle Angaben bleiben auch nach dem Buchen änderbar.'}
             </p>
           </>
         )}
         <div className="issue-submit">
           <div className="muted small">
             {cart.length} {cart.length === 1 ? 'Zeile' : 'Zeilen'}
-            {cart.length > 0 && withoutRecipient > 0 && ` · ${withoutRecipient} ohne Empfänger (bleibt für Handeintrag leer)`}
+            {!loan && cart.length > 0 && withoutRecipient > 0 && ` · ${withoutRecipient} ohne Empfänger (bleibt für Handeintrag leer)`}
+            {loan && missing && ` · Bitte ${missing} angeben.`}
           </div>
-          <button type="button" className="btn btn-primary btn-lg" disabled={busy || cart.length === 0} onClick={() => void submit()}>
-            <Icon name="check" /> Ausgabe buchen
+          <button type="button" className="btn btn-primary btn-lg" disabled={busy || cart.length === 0 || Boolean(missing)} onClick={() => void submit()}>
+            <Icon name="check" /> {loan ? 'Leihe buchen' : 'Ausgabe buchen'}
           </button>
         </div>
       </section>

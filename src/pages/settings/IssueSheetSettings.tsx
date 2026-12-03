@@ -35,6 +35,7 @@ function sampleIssue(settings: AppSettings): Issue {
   const n = (i: number) => `${p}${String(i).padStart(settings.numberDigits, '0')}`;
   return {
     id: 1,
+    kind: 'issue',
     number: `${settings.issuePrefix}${new Date().getFullYear()}-0001`,
     unitName: settings.issueSheet.unitName || '2./Beispielbataillon 1',
     recipients: 'OFw Muster, HptGefr Beispiel',

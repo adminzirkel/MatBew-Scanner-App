@@ -254,6 +254,14 @@ export const MIGRATIONS: string[] = [
     sheet_date = COALESCE((SELECT date(issued_at, 'localtime') FROM issues WHERE issues.id = issue_lines.issue_id), '');
   CREATE INDEX issue_lines_recipient ON issue_lines(recipient);
   `,
+  // 4: Leihe als eigene Art der Ausgabe (mit Leihschein statt Materialausgabeliste);
+  //    „Defekt“ und „In Reparatur“ werden zu „Instandsetzung“
+  `
+  ALTER TABLE issues ADD COLUMN kind TEXT NOT NULL DEFAULT 'issue' CHECK (kind IN ('issue', 'loan'));
+  CREATE INDEX issues_kind ON issues(kind, closed_at);
+  UPDATE materials SET status = 'repair' WHERE status = 'defect';
+  UPDATE stocktake_items SET material_status = 'repair' WHERE material_status = 'defect';
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

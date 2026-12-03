@@ -235,12 +235,16 @@ export function parseSettings(body: unknown, current: AppSettings): AppSettings 
   if (!/^[A-Za-z0-9\-_/.]*$/.test(prefix)) throw badRequest('Präfix: nur Buchstaben, Ziffern und - _ / .');
   const issuePrefix = b.issuePrefix === undefined ? current.issuePrefix : str(b.issuePrefix, { max: 10, trim: false });
   if (!/^[A-Za-z0-9\-_/.]*$/.test(issuePrefix)) throw badRequest('Präfix der Ausgaben: nur Buchstaben, Ziffern und - _ / .');
+  const loanPrefix = b.loanPrefix === undefined ? current.loanPrefix : str(b.loanPrefix, { max: 10, trim: false });
+  if (!/^[A-Za-z0-9\-_/.]*$/.test(loanPrefix)) throw badRequest('Präfix der Leihen: nur Buchstaben, Ziffern und - _ / .');
+  if (loanPrefix === issuePrefix) throw badRequest('Ausgaben und Leihen brauchen verschiedene Präfixe.');
   return {
     orgName: text(b.orgName, current.orgName, 120),
     orgLogo: b.orgLogo === undefined ? current.orgLogo : optImage(b.orgLogo, 1_000_000),
     numberPrefix: prefix,
     numberDigits: b.numberDigits === undefined ? current.numberDigits : int(b.numberDigits, 'Stellen', { min: 1, max: 10 }),
     issuePrefix,
+    loanPrefix,
     defaultLoanDays: b.defaultLoanDays === undefined ? current.defaultLoanDays : optNum(b.defaultLoanDays, 'Leihdauer', { min: 1, max: 3650 }),
     autoLogoutMinutes:
       b.autoLogoutMinutes === undefined ? current.autoLogoutMinutes : int(b.autoLogoutMinutes, 'Automatisch abmelden', { min: 0, max: 1440 }),

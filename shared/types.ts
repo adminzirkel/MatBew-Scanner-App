@@ -30,13 +30,15 @@ export interface User {
 }
 
 export type MaterialKind = 'single' | 'bulk';
-/** Vom Nutzer gesetzter Zustand. „Ausgegeben“ ergibt sich aus den offenen Ausgaben. */
-export type MaterialStatus = 'active' | 'defect' | 'repair' | 'retired';
+/**
+ * Vom Nutzer gesetzter Zustand. „Ausgegeben (MAL)“ und „Leihe“ ergeben sich aus den offenen
+ * Ausgaben bzw. Leihen. (Bis Version 0.2 gab es zusätzlich „Defekt“, jetzt Instandsetzung.)
+ */
+export type MaterialStatus = 'active' | 'repair' | 'retired';
 
 export const MATERIAL_STATUS_LABELS: Record<MaterialStatus, string> = {
-  active: 'Einsatzbereit',
-  defect: 'Defekt',
-  repair: 'In Reparatur',
+  active: 'Verfügbar',
+  repair: 'Instandsetzung',
   retired: 'Ausgemustert',
 };
 
@@ -70,12 +72,15 @@ export interface Material {
   price: number | null;
   inspectionDue: string | null;
   description: string;
+  /** Kommentar, z. B. Beschreibung eines Mangels (nicht auf dem Etikett). */
   notes: string;
   status: MaterialStatus;
   custom: Record<string, string>;
   hasPhoto: boolean;
-  /** Derzeit ausgegebene Menge (offene Ausgaben ohne Verbrauch). */
+  /** Derzeit ausgegebene Menge (offene Ausgaben und Leihen, ohne Verbrauch). */
   issuedQty: number;
+  /** Davon verliehen (offene Leihen). */
+  loanedQty: number;
   labelPrintedAt: string | null;
   /** Zuletzt bei einer Inventur vorgefunden. */
   lastSeenAt: string | null;
@@ -85,7 +90,7 @@ export interface Material {
 
 export type MaterialInput = Omit<
   Material,
-  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'labelPrintedAt' | 'lastSeenAt' | 'createdAt' | 'updatedAt'
+  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'loanedQty' | 'labelPrintedAt' | 'lastSeenAt' | 'createdAt' | 'updatedAt'
 >;
 
 export interface Category {
@@ -146,9 +151,18 @@ export interface IssueLine {
   bulk: boolean;
 }
 
+/** Art einer Ausgabe: mit Materialausgabeliste (MAL) oder als Leihe mit Leihschein. */
+export type IssueKind = 'issue' | 'loan';
+
+export const ISSUE_KIND_LABELS: Record<IssueKind, string> = {
+  issue: 'Ausgabe (MAL)',
+  loan: 'Leihe',
+};
+
 export interface Issue {
   id: number;
   number: string;
+  kind: IssueKind;
   /** Einheit/Teileinheit (Kopf der Ausgabeliste). */
   unitName: string;
   /** Alle Empfänger der Liste, durch Komma getrennt (für Übersichten und Suche). */
@@ -166,15 +180,17 @@ export interface Issue {
 /** Offene Ausgabeposition mit Angaben zur Ausgabe – für Übersichten. */
 export interface OpenLine extends IssueLine {
   issueNumber: string;
+  issueKind: IssueKind;
   issuedAt: string;
   dueAt: string | null;
 }
 
-export type MovementType = 'create' | 'issue' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code';
+export type MovementType = 'create' | 'issue' | 'loan' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code';
 
 export const MOVEMENT_LABELS: Record<MovementType, string> = {
   create: 'Angelegt',
   issue: 'Ausgabe',
+  loan: 'Leihe',
   return: 'Rücknahme',
   consume: 'Verbrauch',
   receive: 'Zugang',
@@ -295,6 +311,8 @@ export interface AppSettings {
   numberPrefix: string;
   numberDigits: number;
   issuePrefix: string;
+  /** Präfix für Leihen, z. B. „L-“. */
+  loanPrefix: string;
   defaultLoanDays: number | null;
   /** Automatisch abmelden nach so vielen Minuten ohne Bedienung (0 = nie). */
   autoLogoutMinutes: number;
@@ -313,7 +331,10 @@ export interface DashboardData {
   totals: {
     materials: number;
     available: number;
+    /** Ausgegeben mit Materialausgabeliste. */
     issued: number;
+    /** Verliehen (Leihe). */
+    loaned: number;
     overdue: number;
     unavailable: number;
     inspectionDue: number;

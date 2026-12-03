@@ -5,12 +5,16 @@
  * Empfänger. Personen werden nicht verwaltet – Empfänger sind freie Einträge, frühere Einträge dienen
  * nur als Vorschläge. Bezeichnung, Versorgungsnummer und Datum auf der Liste sind vorbelegt und
  * lassen sich korrigieren; Mengenkorrekturen buchen den Bestand mit.
+ *
+ * Eine Leihe (kind = 'loan') funktioniert genauso, bekommt aber eigene Nummern (Präfix „L-“), einen
+ * Leihschein statt der Ausgabeliste und braucht Entleiher und Rückgabedatum.
  */
 import { sheetNumberFor } from '../shared/issueSheet';
-import type { DashboardData, Issue, IssueLine, Material, Movement, MovementType, OpenLine } from '../shared/types';
+import { formatDate as formatDateDe } from '../shared/labelLayout';
+import { MATERIAL_STATUS_LABELS, type DashboardData, type Issue, type IssueKind, type IssueLine, type Material, type Movement, type MovementType, type OpenLine } from '../shared/types';
 import { addMovement, audit, getSettings, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
-import { availableQty, getMaterial, likePattern, listMaterials } from './materials';
+import { appendMaterialComment, availableQty, getMaterial, likePattern, listMaterials } from './materials';
 import { badRequest, conflict, notFound } from './validate';
 
 interface LineRow {
@@ -39,6 +43,7 @@ const LINE_COLS = `l.*, (SELECT m.kind FROM materials m WHERE m.id = l.material_
 interface IssueRow {
   id: number;
   number: string;
+  kind: IssueKind;
   unit_name: string;
   /** Zusammenfassung der Empfänger aller Zeilen. */
   person_name: string;
@@ -79,6 +84,7 @@ function toIssue(r: IssueRow, lines: IssueLine[]): Issue {
   return {
     id: r.id,
     number: r.number,
+    kind: r.kind,
     unitName: r.unit_name,
     recipients: r.person_name,
     issuedAt: r.issued_at,
@@ -105,6 +111,7 @@ export function getIssue(db: DB, id: number): Issue {
 
 export interface IssueFilter {
   status?: 'open' | 'closed' | 'all';
+  kind?: IssueKind;
   search?: string;
   overdue?: boolean;
   limit?: number;
@@ -115,6 +122,10 @@ export function listIssues(db: DB, filter: IssueFilter = {}): Issue[] {
   const params: (string | number)[] = [];
   if (filter.status === 'open' || filter.overdue) where.push('i.closed_at IS NULL');
   if (filter.status === 'closed') where.push('i.closed_at IS NOT NULL');
+  if (filter.kind) {
+    where.push('i.kind = ?');
+    params.push(filter.kind);
+  }
   if (filter.overdue) {
     where.push('i.due_at IS NOT NULL AND i.due_at < ?');
     params.push(todayIso());
@@ -160,12 +171,12 @@ export function openLinesFor(db: DB, filter: { materialId?: number; search?: str
   params.push(Math.min(filter.limit ?? 5000, 20000));
   const rows = db
     .prepare(
-      `SELECT ${LINE_COLS}, i.number AS issue_number, i.issued_at, i.due_at
+      `SELECT ${LINE_COLS}, i.number AS issue_number, i.kind AS issue_kind, i.issued_at, i.due_at
        FROM issue_lines l JOIN issues i ON i.id = l.issue_id WHERE ${where.join(' AND ')}
        ORDER BY (i.due_at IS NULL), i.due_at, i.issued_at, l.id LIMIT ?`,
     )
-    .all(...params) as unknown as (LineRow & { issue_number: string; issued_at: string; due_at: string | null })[];
-  return rows.map((r) => ({ ...toLine(r), issueNumber: r.issue_number, issuedAt: r.issued_at, dueAt: r.due_at }));
+    .all(...params) as unknown as (LineRow & { issue_number: string; issue_kind: IssueKind; issued_at: string; due_at: string | null })[];
+  return rows.map((r) => ({ ...toLine(r), issueNumber: r.issue_number, issueKind: r.issue_kind, issuedAt: r.issued_at, dueAt: r.due_at }));
 }
 
 /** Frühere Empfänger als Vorschläge (neueste zuerst). */
@@ -199,6 +210,8 @@ export interface LineInput {
 }
 
 export interface IssueInput {
+  /** Ausgabe mit Materialausgabeliste oder Leihe (Leihschein). */
+  kind: IssueKind;
   unitName: string;
   dueAt: string | null;
   purpose: string;
@@ -207,19 +220,22 @@ export interface IssueInput {
 }
 
 /** Prüft, ob die gewünschten Mengen ausgegeben werden können (mehrere Zeilen je Material möglich). */
-function checkIssuable(ctx: Ctx, lines: LineInput[]): Map<number, Material> {
+function checkIssuable(ctx: Ctx, lines: LineInput[], kind: IssueKind): Map<number, Material> {
   const wanted = new Map<number, number>();
   for (const l of lines) wanted.set(l.materialId, r3((wanted.get(l.materialId) ?? 0) + l.quantity));
   const materials = new Map<number, Material>();
   for (const [materialId, qty] of wanted) {
     const m = getMaterial(ctx.db, materialId);
-    if (m.status !== 'active') throw conflict(`${m.number} „${m.name}“ ist nicht einsatzbereit und kann nicht ausgegeben werden.`);
+    if (m.status !== 'active') throw conflict(`${m.number} „${m.name}“ ist nicht verfügbar (${MATERIAL_STATUS_LABELS[m.status]}) und kann nicht ausgegeben werden.`);
+    if (kind === 'loan' && m.consumable) throw badRequest(`${m.number} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`);
     if (lines.some((l) => l.materialId === materialId && !(l.quantity > 0))) throw badRequest(`${m.number}: Menge muss größer als 0 sein.`);
     if (m.kind === 'single') {
       if (qty !== 1) throw badRequest(`${m.number} ist ein Einzelstück und kann nur einmal ausgegeben werden.`);
       if (m.issuedQty > 0) {
         const holder = openLinesFor(ctx.db, { materialId })[0];
-        throw conflict(`${m.number} „${m.name}“ ist bereits ausgegeben${holder ? ` (${holder.issueNumber}${holder.recipient ? `, ${holder.recipient}` : ''})` : ''}.`);
+        throw conflict(
+          `${m.number} „${m.name}“ ist bereits ${m.loanedQty > 0 ? 'verliehen' : 'ausgegeben'}${holder ? ` (${holder.issueNumber}${holder.recipient ? `, ${holder.recipient}` : ''})` : ''}.`,
+        );
       }
     } else if (qty > availableQty(m)) {
       throw conflict(`${m.number} „${m.name}“: nur ${availableQty(m)} ${m.unit} verfügbar.`);
@@ -230,7 +246,7 @@ function checkIssuable(ctx: Ctx, lines: LineInput[]): Map<number, Material> {
 }
 
 /** Zeilen anlegen und buchen (Bestand, Bewegungen). */
-function insertLines(ctx: Ctx, issue: { id: number; number: string }, lines: LineInput[], materials: Map<number, Material>, at: string): void {
+function insertLines(ctx: Ctx, issue: { id: number; number: string; kind: IssueKind }, lines: LineInput[], materials: Map<number, Material>, at: string): void {
   const insert = ctx.db.prepare(
     `INSERT INTO issue_lines (issue_id, material_id, material_number, material_name, serial_number, unit, quantity, consumed, returned_at,
        recipient, sheet_name, sheet_number, sheet_date)
@@ -256,7 +272,7 @@ function insertLines(ctx: Ctx, issue: { id: number; number: string }, lines: Lin
     );
     if (m.consumable) ctx.db.prepare('UPDATE materials SET quantity = quantity - ?, updated_at = ? WHERE id = ?').run(l.quantity, at, m.id);
     addMovement(ctx, {
-      type: m.consumable ? 'consume' : 'issue',
+      type: m.consumable ? 'consume' : issue.kind === 'loan' ? 'loan' : 'issue',
       materialId: m.id,
       materialNumber: m.number,
       materialName: m.name,
@@ -295,25 +311,30 @@ const countLabel = (n: number, one: string, many: string) => `${n} ${n === 1 ? o
 export function createIssue(ctx: Ctx, input: IssueInput): Issue {
   if (!input.lines.length) throw badRequest('Bitte mindestens ein Material hinzufügen.');
   if (input.lines.length > 500) throw badRequest('Zu viele Zeilen (höchstens 500).');
+  const loan = input.kind === 'loan';
+  if (loan && input.lines.some((l) => !l.recipient.trim())) throw badRequest('Bitte den Entleiher angeben.');
+  if (loan && !input.dueAt) throw badRequest('Bitte angeben, bis wann die Leihe zurückgegeben wird.');
   return transaction(ctx.db, () => {
-    const materials = checkIssuable(ctx, input.lines);
+    const materials = checkIssuable(ctx, input.lines, input.kind);
     const settings = getSettings(ctx.db);
     const at = nowIso();
     const year = at.slice(0, 4);
-    const seq = nextCounter(ctx, `issue-${year}`);
-    const number = `${settings.issuePrefix}${year}-${String(seq).padStart(4, '0')}`;
+    const seq = nextCounter(ctx, `${loan ? 'loan' : 'issue'}-${year}`);
+    const number = `${loan ? settings.loanPrefix : settings.issuePrefix}${year}-${String(seq).padStart(4, '0')}`;
+    if (ctx.db.prepare('SELECT 1 FROM issues WHERE number = ?').get(number)) throw conflict(`Die Nummer ${number} ist schon vergeben – bitte die Präfixe unter Einstellungen prüfen.`);
     const issueId = Number(
       ctx.db
         .prepare(
-          `INSERT INTO issues (number, person_id, person_name, person_unit, unit_name, issued_at, issued_by, due_at, purpose, note)
-           VALUES (?, NULL, '', '', ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO issues (number, kind, person_id, person_name, person_unit, unit_name, issued_at, issued_by, due_at, purpose, note)
+           VALUES (?, ?, NULL, '', '', ?, ?, ?, ?, ?, ?)`,
         )
-        .run(number, input.unitName, at, ctx.userName, input.dueAt, input.purpose, input.note).lastInsertRowid,
+        .run(number, input.kind, input.unitName, at, ctx.userName, input.dueAt, input.purpose, input.note).lastInsertRowid,
     );
-    insertLines(ctx, { id: issueId, number }, input.lines, materials, at);
+    insertLines(ctx, { id: issueId, number, kind: input.kind }, input.lines, materials, at);
     refreshIssue(ctx.db, issueId, at);
     const issue = getIssue(ctx.db, issueId);
-    audit(ctx, 'issue', 'issue', issueId, `${number}: ${countLabel(input.lines.length, 'Zeile', 'Zeilen')}${issue.recipients ? ` an ${issue.recipients}` : ''}`);
+    const what = loan ? `Leihe ${number}` : number;
+    audit(ctx, 'issue', 'issue', issueId, `${what}: ${countLabel(input.lines.length, 'Zeile', 'Zeilen')}${issue.recipients ? ` an ${issue.recipients}` : ''}`);
     return issue;
   });
 }
@@ -321,10 +342,17 @@ export function createIssue(ctx: Ctx, input: IssueInput): Issue {
 export function updateIssue(
   ctx: Ctx,
   id: number,
-  patch: { unitName?: string; dueAt?: string | null; purpose?: string; note?: string; signed?: boolean },
+  patch: { unitName?: string; dueAt?: string | null; purpose?: string; note?: string; signed?: boolean; recipient?: string },
 ): Issue {
   return transaction(ctx.db, () => {
     const issue = getIssue(ctx.db, id);
+    if (issue.kind === 'loan' && patch.dueAt === null) throw badRequest('Eine Leihe braucht ein Rückgabedatum.');
+    // Entleiher einer Leihe: gilt für alle Zeilen
+    if (patch.recipient !== undefined && patch.recipient.trim() !== issue.recipients) {
+      if (issue.kind === 'loan' && !patch.recipient.trim()) throw badRequest('Bitte den Entleiher angeben.');
+      ctx.db.prepare('UPDATE issue_lines SET recipient = ? WHERE issue_id = ?').run(patch.recipient.trim(), id);
+      refreshIssue(ctx.db, id, nowIso());
+    }
     ctx.db.prepare('UPDATE issues SET unit_name = ?, due_at = ?, purpose = ?, note = ?, signed_at = ? WHERE id = ?').run(
       patch.unitName ?? issue.unitName,
       patch.dueAt === undefined ? issue.dueAt : patch.dueAt,
@@ -419,7 +447,7 @@ function changeQuantity(ctx: Ctx, issue: Issue, line: IssueLine, qty: number, at
   ctx.db.prepare('UPDATE issue_lines SET quantity = ? WHERE id = ?').run(qty, line.id);
   if (line.consumed) ctx.db.prepare('UPDATE materials SET quantity = quantity - ?, updated_at = ? WHERE id = ?').run(delta, at, m.id);
   addMovement(ctx, {
-    type: delta > 0 ? (line.consumed ? 'consume' : 'issue') : 'return',
+    type: delta > 0 ? (line.consumed ? 'consume' : issue.kind === 'loan' ? 'loan' : 'issue') : 'return',
     materialId: m.id,
     materialNumber: m.number,
     materialName: m.name,
@@ -438,7 +466,8 @@ export function addLines(ctx: Ctx, issueId: number, lines: LineInput[]): Issue {
   return transaction(ctx.db, () => {
     const issue = getIssue(ctx.db, issueId);
     if (issue.lines.length + lines.length > 500) throw badRequest('Zu viele Zeilen (höchstens 500).');
-    const materials = checkIssuable(ctx, lines);
+    if (issue.kind === 'loan' && lines.some((l) => !l.recipient.trim())) throw badRequest('Bitte den Entleiher angeben.');
+    const materials = checkIssuable(ctx, lines, issue.kind);
     const at = nowIso();
     insertLines(ctx, issue, lines, materials, at);
     refreshIssue(ctx.db, issueId, at);
@@ -522,16 +551,18 @@ export function returnLines(ctx: Ctx, items: ReturnInput[]): { issues: Issue[]; 
         at,
       });
       if (item.defect) {
+        // Mangel: Material in die Instandsetzung, Beschreibung in den Kommentar am Material
         const m = getMaterial(ctx.db, line.materialId);
+        appendMaterialComment(ctx, m.id, `${formatDateDe(todayIso(new Date(at)))} Rücknahme ${issue.number}${line.recipient ? ` (${line.recipient})` : ''}: ${note || 'Mangel gemeldet'}`, at);
         if (m.status === 'active') {
-          ctx.db.prepare(`UPDATE materials SET status = 'defect', updated_at = ? WHERE id = ?`).run(at, m.id);
+          ctx.db.prepare(`UPDATE materials SET status = 'repair', updated_at = ? WHERE id = ?`).run(at, m.id);
           addMovement(ctx, {
             type: 'status',
             materialId: m.id,
             materialNumber: m.number,
             materialName: m.name,
             quantity: 0,
-            note: ['Einsatzbereit → Defekt (bei Rücknahme)', note].filter(Boolean).join(' – '),
+            note: ['Verfügbar → Instandsetzung (bei Rücknahme)', note].filter(Boolean).join(' – '),
             at,
           });
         }
@@ -630,7 +661,6 @@ export function dashboard(db: DB, today = todayIso()): DashboardData {
   const inspectionLimit = new Date(Date.parse(today) + 30 * 86_400_000).toISOString().slice(0, 10);
   const attention = materials.filter(
     (m) =>
-      m.status === 'defect' ||
       m.status === 'repair' ||
       (m.inspectionDue && m.inspectionDue <= inspectionLimit) ||
       (m.minQuantity !== null && m.kind === 'bulk' && m.quantity <= m.minQuantity),
@@ -640,9 +670,10 @@ export function dashboard(db: DB, today = todayIso()): DashboardData {
     totals: {
       materials: materials.length,
       available: materials.filter((m) => m.status === 'active' && availableQty(m) > 0).length,
-      issued: materials.filter((m) => m.issuedQty > 0).length,
+      issued: materials.filter((m) => m.issuedQty - m.loanedQty > 0).length,
+      loaned: materials.filter((m) => m.loanedQty > 0).length,
       overdue: overdueIssues.size,
-      unavailable: materials.filter((m) => m.status === 'defect' || m.status === 'repair').length,
+      unavailable: materials.filter((m) => m.status === 'repair').length,
       inspectionDue: materials.filter((m) => m.inspectionDue && m.inspectionDue <= inspectionLimit).length,
       lowStock: materials.filter((m) => m.minQuantity !== null && m.kind === 'bulk' && m.quantity <= m.minQuantity).length,
       openIssues: (db.prepare('SELECT COUNT(*) AS n FROM issues WHERE closed_at IS NULL').get() as { n: number }).n,

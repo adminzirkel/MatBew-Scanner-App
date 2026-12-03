@@ -31,7 +31,7 @@ const EMPTY: MaterialInput = {
 };
 
 function toInput(m: Material): MaterialInput {
-  const { id: _i, number: _n, code: _c, hasPhoto: _h, issuedQty: _q, labelPrintedAt: _l, lastSeenAt: _ls, createdAt: _ca, updatedAt: _u, ...rest } = m;
+  const { id: _i, number: _n, code: _c, hasPhoto: _h, issuedQty: _q, loanedQty: _lq, labelPrintedAt: _l, lastSeenAt: _ls, createdAt: _ca, updatedAt: _u, ...rest } = m;
   return rest;
 }
 
@@ -257,8 +257,14 @@ export function MaterialFormPage() {
         )}
 
         <section className="card">
-          <h2>Notizen</h2>
-          <textarea rows={3} value={form.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Interne Hinweise (nicht auf dem Etikett)" />
+          <h2>Kommentar</h2>
+          <textarea
+            rows={3}
+            maxLength={4000}
+            value={form.notes}
+            onChange={(e) => set('notes', e.target.value)}
+            placeholder="z. B. Mängel oder Besonderheiten (nicht auf dem Etikett). Erscheint in der Materialliste und auf der Materialseite."
+          />
         </section>
 
         {error && <p className="error-box">{error}</p>}

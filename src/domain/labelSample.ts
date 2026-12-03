@@ -30,6 +30,7 @@ export function sampleMaterial(meta: Meta): Material {
     custom: Object.fromEntries(meta.fields.map((f) => [f.key, f.type === 'select' ? f.options[0] ?? '' : f.type === 'checkbox' ? '1' : f.label])),
     hasPhoto: false,
     issuedQty: 0,
+    loanedQty: 0,
     labelPrintedAt: null,
     lastSeenAt: null,
     createdAt: now,

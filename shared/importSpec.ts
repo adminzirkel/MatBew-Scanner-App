@@ -72,8 +72,8 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
     key: 'status',
     label: 'Zustand',
     aliases: ['zustand', 'status'],
-    hint: 'Einsatzbereit, Defekt, In Reparatur, Ausgemustert',
-    example: 'Einsatzbereit',
+    hint: 'Verfügbar, Instandsetzung oder Ausgemustert (leer: verfügbar)',
+    example: 'Verfügbar',
   },
   { key: 'category', label: 'Kategorie', aliases: ['kategorie', 'gruppe', 'warengruppe', 'materialgruppe'], example: 'Werkzeug' },
   { key: 'location', label: 'Lagerort', aliases: ['lagerort', 'lager', 'standort', 'ort', 'lagerplatz'], example: 'Hauptlager' },
@@ -101,7 +101,7 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
     hint: 'TT.MM.JJJJ',
   },
   { key: 'description', label: 'Beschreibung', aliases: ['beschreibung'] },
-  { key: 'notes', label: 'Notizen', aliases: ['notizen', 'notiz', 'bemerkung', 'bemerkungen', 'hinweis', 'kommentar'] },
+  { key: 'notes', label: 'Kommentar', aliases: ['kommentar', 'notizen', 'notiz', 'bemerkung', 'bemerkungen', 'hinweis', 'mangel'] },
 ];
 
 /** Spalten des MatBew-Exports, die beim Import bewusst nicht übernommen werden. */
