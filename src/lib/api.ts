@@ -1,6 +1,6 @@
 /**
- * Zugriff auf den Datenserver: im Programm über die Programm-Brücke (IPC – lokal oder per HTTPS
- * zum Server), im Browser (Entwicklung) per fetch auf /api.
+ * Zugriff auf die Daten: im Programm über die Programm-Brücke (IPC, Daten auf diesem Rechner),
+ * im Browser (nur Entwicklung) per fetch auf /api des Entwicklungs-Datenservers.
  */
 import { useCallback, useContext, useEffect, useRef, useState, createContext } from 'react';
 import { getDesktop } from './desktop';
@@ -23,6 +23,7 @@ const TOKEN_KEY = 'matbew-sitzung';
 let token: string | null = readToken();
 let onUnauthorized: (() => void) | null = null;
 let onConnection: ((ok: boolean, message: string) => void) | null = null;
+let onChanged: (() => void) | null = null;
 
 function readToken(): string | null {
   try {
@@ -46,9 +47,15 @@ export function setToken(next: string | null): void {
   }
 }
 
-export function setApiListeners(listeners: { unauthorized?: () => void; connection?: (ok: boolean, message: string) => void }): void {
+export function setApiListeners(listeners: {
+  unauthorized?: () => void;
+  connection?: (ok: boolean, message: string) => void;
+  /** Nach jeder erfolgreichen Änderung (POST/PUT/DELETE) – Listen laden dann neu. */
+  changed?: () => void;
+}): void {
   onUnauthorized = listeners.unauthorized ?? null;
   onConnection = listeners.connection ?? null;
+  onChanged = listeners.changed ?? null;
 }
 
 async function transport(method: string, path: string, body: unknown): Promise<ApiResponse> {
@@ -66,14 +73,14 @@ async function transport(method: string, path: string, body: unknown): Promise<A
     });
     return { status: res.status, body: await res.json().catch(() => null) };
   } catch (err) {
-    return { status: 0, body: { error: `Server nicht erreichbar: ${(err as Error).message}` } };
+    return { status: 0, body: { error: `Entwicklungs-Datenserver nicht erreichbar: ${(err as Error).message}` } };
   }
 }
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await transport(method, path, body);
   if (res.status === 0) {
-    onConnection?.(false, (res.body as { error?: string })?.error ?? 'Server nicht erreichbar.');
+    onConnection?.(false, (res.body as { error?: string })?.error ?? 'Daten nicht erreichbar.');
   } else {
     onConnection?.(true, '');
   }
@@ -82,6 +89,7 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     const message = (res.body as { error?: string } | null)?.error ?? `Fehler ${res.status}`;
     throw new ApiError(res.status, message);
   }
+  if (method !== 'GET' && !path.startsWith('/auth/')) onChanged?.();
   return res.body as T;
 }
 
@@ -96,7 +104,7 @@ export function errorText(err: unknown): string {
 }
 
 // ---------------------------------------------------------------------------
-// Änderungsstand: Listen laden neu, wenn auf dem Server etwas geändert wurde
+// Änderungsstand: Listen laden neu, sobald etwas geändert wurde
 // ---------------------------------------------------------------------------
 
 export const RevisionContext = createContext(0);

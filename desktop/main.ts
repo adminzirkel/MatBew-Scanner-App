@@ -1,24 +1,21 @@
 /**
  * MatBew für Windows (Electron).
  *
- * Zwei Betriebsarten – beim ersten Start gewählt:
- * - **Server** („Dieser PC speichert die Daten“): Der Datenserver läuft in diesem Programm,
- *   die Datenbank liegt im gewählten Datenordner. Optional dürfen sich weitere Arbeitsplätze
- *   per HTTPS verbinden.
- * - **Arbeitsplatz** („Mit Server verbinden“): Alle Daten liegen auf dem Server, dieses Programm
- *   zeigt sie nur an. Die Verbindung vertraut genau dem beim Einrichten bestätigten Zertifikat.
+ * Alle Daten liegen ausschließlich auf diesem Rechner (Datenordner unter C:\ProgramData\MatBew).
+ * Das Programm öffnet keinen Netzwerkdienst und baut keine Verbindungen zu anderen Rechnern auf:
+ * Der Datenkern (server/core.ts) läuft im Programm selbst, die Oberfläche erreicht ihn nur über
+ * die Programm-Brücke (IPC).
  *
  * Die Oberfläche (dist/) läuft abgeschottet (contextIsolation, sandbox) und erreicht Daten und
  * System nur über die wenigen, geprüften Funktionen in preload.cjs.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell, Tray, nativeImage, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ApiResponse } from '../server/api';
-import { Core, DEFAULT_PORT } from '../server/core';
-import { shortFingerprint } from '../server/http';
-import { parseAddress, probeCertificate, remoteRequest, type RemoteTarget } from '../server/remoteClient';
+import { Core } from '../server/core';
 
 declare const __APP_VERSION__: string;
 
@@ -34,7 +31,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
-// Nur für automatische Tests: eigener Programmordner
+// Nur für automatische Tests: eigener Programm- und Datenordner
 if (process.env.MATBEW_USER_DATA_DIR) app.setPath('userData', process.env.MATBEW_USER_DATA_DIR);
 
 if (!app.requestSingleInstanceLock()) {
@@ -51,9 +48,6 @@ interface SerialChoice {
 }
 
 interface ProgramConfig {
-  mode: 'server' | 'client' | null;
-  server?: { dataDir: string };
-  client?: RemoteTarget & { serverName: string };
   serial?: SerialChoice | null;
 }
 
@@ -61,9 +55,10 @@ const configFile = () => path.join(app.getPath('userData'), 'matbew-programm.jso
 
 function readConfig(): ProgramConfig {
   try {
-    return { mode: null, ...(JSON.parse(fs.readFileSync(configFile(), 'utf8')) as Partial<ProgramConfig>) };
+    const stored = JSON.parse(fs.readFileSync(configFile(), 'utf8')) as Partial<ProgramConfig>;
+    return { serial: stored.serial ?? null };
   } catch {
-    return { mode: null };
+    return {};
   }
 }
 
@@ -75,14 +70,15 @@ function writeConfig(next: ProgramConfig): void {
   config = next;
 }
 
-let config: ProgramConfig = { mode: null };
+let config: ProgramConfig = {};
 let core: Core | null = null;
 let coreError: string | null = null;
 let mainWindow: BrowserWindow | null = null;
-let tray: Tray | null = null;
 let quitting = false;
 
-function defaultDataDir(): string {
+/** Fester, lokaler Datenordner – für alle Windows-Benutzer dieses Rechners derselbe. */
+function dataDir(): string {
+  if (process.env.MATBEW_DATA_DIR) return path.resolve(process.env.MATBEW_DATA_DIR); // nur für automatische Tests
   const base = process.platform === 'win32' && process.env.PROGRAMDATA ? process.env.PROGRAMDATA : app.getPath('userData');
   return path.join(base, 'MatBew', 'Daten');
 }
@@ -98,24 +94,41 @@ function log(message: string): void {
   }
 }
 
-async function startCore(dataDir: string): Promise<void> {
+/**
+ * Beim ersten Start unter Windows: C:\ProgramData\MatBew anlegen und der Gruppe „Benutzer“
+ * Änderungsrechte geben. Sonst könnten andere Windows-Konten dieses Rechners die Datenbank nur
+ * lesen (ProgramData gibt Fremden standardmäßig nur Leserechte auf Dateien).
+ */
+function prepareDataDir(): void {
+  if (process.platform !== 'win32' || process.env.MATBEW_DATA_DIR || !process.env.PROGRAMDATA) return;
+  const base = path.join(process.env.PROGRAMDATA, 'MatBew');
+  if (fs.existsSync(base)) return;
+  fs.mkdirSync(dataDir(), { recursive: true });
+  try {
+    // S-1-5-32-545 = Gruppe „Benutzer“ (sprachunabhängig); (OI)(CI) = gilt auch für neue Dateien/Ordner
+    execFileSync('icacls', [base, '/grant', '*S-1-5-32-545:(OI)(CI)M', '/T', '/Q'], { windowsHide: true, timeout: 30_000 });
+  } catch (err) {
+    log(`Rechte für den Datenordner konnten nicht gesetzt werden: ${(err as Error).message}`);
+  }
+}
+
+function startCore(): void {
   coreError = null;
   try {
-    core = Core.open({ dataDir, appVersion: __APP_VERSION__, log });
-    await core.startNetwork();
+    prepareDataDir();
+    core = Core.open({ dataDir: dataDir(), appVersion: __APP_VERSION__, log });
   } catch (err) {
     core = null;
     coreError = (err as Error).message;
-    log(`Datenserver konnte nicht starten: ${coreError}`);
+    log(`Datenbank konnte nicht geöffnet werden: ${coreError}`);
   }
-  updateTray();
 }
 
 // ---------------------------------------------------------------------------
 // Fenster
 // ---------------------------------------------------------------------------
 
-function createMainWindow(show = true): void {
+function createMainWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -149,17 +162,8 @@ function createMainWindow(show = true): void {
     }
   });
   mainWindow.once('ready-to-show', () => {
-    if (!show) return;
     mainWindow?.maximize();
     mainWindow?.show();
-  });
-  // Server mit Netzwerkzugang: Fenster schließen = im Hintergrund weiterlaufen (Infobereich)
-  mainWindow.on('close', (event) => {
-    if (!quitting && config.mode === 'server' && core?.serverInfo().network.enabled) {
-      event.preventDefault();
-      mainWindow?.hide();
-      updateTray(true);
-    }
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -176,34 +180,6 @@ function showWindow(): void {
       mainWindow.show();
     }
     mainWindow.focus();
-  }
-}
-
-function updateTray(hint = false): void {
-  const needed = config.mode === 'server' && Boolean(core?.serverInfo().network.enabled);
-  if (!needed) {
-    tray?.destroy();
-    tray = null;
-    return;
-  }
-  if (!tray) {
-    tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
-    tray.setToolTip('MatBew – Datenserver läuft');
-    tray.on('double-click', showWindow);
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: 'MatBew öffnen', click: showWindow },
-        { type: 'separator' },
-        { label: 'Beenden (Server stoppen)', click: () => void quit() },
-      ]),
-    );
-  }
-  if (hint && process.platform === 'win32') {
-    tray.displayBalloon({
-      title: 'MatBew läuft weiter',
-      content: 'Der Datenserver bleibt für die anderen Arbeitsplätze erreichbar. Beenden über das Symbol im Infobereich.',
-      iconType: 'info',
-    });
   }
 }
 
@@ -236,25 +212,8 @@ function handle<A extends unknown[]>(channel: string, fn: (event: IpcMainInvokeE
 }
 
 function state() {
-  return {
-    mode: config.mode,
-    version: __APP_VERSION__,
-    defaultDataDir: defaultDataDir(),
-    dataDir: config.mode === 'server' ? config.server?.dataDir ?? null : null,
-    serverError: coreError,
-    client:
-      config.mode === 'client' && config.client
-        ? {
-            host: config.client.host,
-            port: config.client.port,
-            serverName: config.client.serverName,
-            fingerprint: shortFingerprint(config.client.fingerprint),
-          }
-        : null,
-  };
+  return { version: __APP_VERSION__, dataDir: dataDir(), error: coreError };
 }
-
-const probes = new Map<string, { certPem: string; fingerprint: string }>();
 
 const FILE_NAME_RE = /^[\w äöüÄÖÜß.,()+-]{1,150}\.(csv|pdf|mbk|json|png)$/i;
 
@@ -265,65 +224,8 @@ function registerIpc(): void {
     if (typeof method !== 'string' || typeof apiPath !== 'string' || !apiPath.startsWith('/')) {
       return { status: 400, body: { error: 'Ungültige Anfrage.' } };
     }
-    const req = { method, path: apiPath, body, token: typeof token === 'string' ? token : undefined };
-    if (config.mode === 'server') {
-      if (!core) return { status: 503, body: { error: coreError ?? 'Der Datenserver ist nicht gestartet.' } };
-      return core.handle({ ...req, client: 'lokal' });
-    }
-    if (config.mode === 'client' && config.client) {
-      try {
-        return await remoteRequest(config.client, req, apiPath.startsWith('/backups/restore') ? 300_000 : 30_000);
-      } catch (err) {
-        return { status: 0, body: { error: (err as Error).message } };
-      }
-    }
-    return { status: 503, body: { error: 'MatBew ist noch nicht eingerichtet.' } };
-  });
-
-  handle('mb:setup-server', async (_event, opts: unknown) => {
-    const dataDir = typeof (opts as { dataDir?: unknown })?.dataDir === 'string' ? (opts as { dataDir: string }).dataDir : defaultDataDir();
-    if (!path.isAbsolute(dataDir)) throw new Error('Bitte einen vollständigen Ordnerpfad angeben.');
-    fs.mkdirSync(dataDir, { recursive: true });
-    fs.accessSync(dataDir, fs.constants.W_OK);
-    writeConfig({ ...config, mode: 'server', server: { dataDir } });
-    await core?.close();
-    await startCore(dataDir);
-    if (coreError) throw new Error(coreError);
-    return state();
-  });
-
-  handle('mb:probe-server', async (_event, address: unknown) => {
-    const { host, port } = parseAddress(String(address ?? ''), DEFAULT_PORT);
-    const probe = await probeCertificate(host, port);
-    const target = { host, port, ...probe };
-    const hello = await remoteRequest(target, { method: 'GET', path: '/hello' }, 10_000);
-    const body = hello.body as { app?: string; serverName?: string; version?: string; needsSetup?: boolean };
-    if (hello.status !== 200 || body?.app !== 'MatBew') throw new Error('Unter dieser Adresse läuft kein MatBew-Server.');
-    probes.set(`${host}:${port}`, probe);
-    return { host, port, fingerprint: shortFingerprint(probe.fingerprint), serverName: body.serverName ?? host, version: body.version ?? '', needsSetup: Boolean(body.needsSetup) };
-  });
-
-  handle('mb:connect-server', (_event, opts: unknown) => {
-    const o = (opts ?? {}) as { host?: unknown; port?: unknown; serverName?: unknown };
-    const key = `${String(o.host)}:${Number(o.port)}`;
-    const probe = probes.get(key);
-    if (!probe) throw new Error('Bitte die Verbindung zuerst prüfen.');
-    writeConfig({
-      ...config,
-      mode: 'client',
-      client: { host: String(o.host), port: Number(o.port), serverName: String(o.serverName ?? o.host).slice(0, 100), ...probe },
-    });
-    return state();
-  });
-
-  handle('mb:reset-mode', async () => {
-    // Nur die Verbindung/Betriebsart dieses Rechners wird zurückgesetzt – keine Daten gelöscht.
-    await core?.close({ backup: true });
-    core = null;
-    const { client: _c, ...rest } = config;
-    writeConfig({ ...rest, mode: null });
-    updateTray();
-    return state();
+    if (!core) return { status: 503, body: { error: coreError ?? 'Die Datenbank ist nicht geöffnet.' } };
+    return core.handle({ method, path: apiPath, body, token: typeof token === 'string' ? token : undefined, client: 'lokal' });
   });
 
   handle('mb:choose-folder', async (_event, title: unknown, defaultPath: unknown) => {
@@ -359,7 +261,7 @@ function registerIpc(): void {
     const file = result.canceled ? undefined : result.filePaths[0];
     if (!file) return null;
     const size = fs.statSync(file).size;
-    if (size > 110 * 1024 * 1024) throw new Error('Datei zu groß. Bitte in den Sicherungsordner des Servers legen und dort auswählen.');
+    if (size > 110 * 1024 * 1024) throw new Error('Datei zu groß. Bitte in den Sicherungsordner legen und dort auswählen.');
     return { name: path.basename(file), data: fs.readFileSync(file).toString('base64') };
   });
 
@@ -420,14 +322,13 @@ function registerIpc(): void {
   });
 
   handle('mb:open-data-folder', async () => {
-    if (config.mode !== 'server' || !config.server) return false;
-    await shell.openPath(config.server.dataDir);
+    await shell.openPath(dataDir());
     return true;
   });
 
   handle('mb:get-autostart', () => app.getLoginItemSettings().openAtLogin);
   handle('mb:set-autostart', (_event, on: unknown) => {
-    app.setLoginItemSettings({ openAtLogin: on === true, args: ['--hintergrund'] });
+    app.setLoginItemSettings({ openAtLogin: on === true });
     return app.getLoginItemSettings().openAtLogin;
   });
 
@@ -495,7 +396,7 @@ app.on('before-quit', (event) => {
   }
 });
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url);
     if (url.host !== HOST) return new Response('Nicht gefunden', { status: 404 });
@@ -523,18 +424,8 @@ app.whenReady().then(async () => {
   registerIpc();
 
   config = readConfig();
-  // Nur für automatische Tests: Server-Betrieb ohne Einrichtungsdialog
-  if (!config.mode && process.env.MATBEW_AUTO_SERVER_DIR) {
-    writeConfig({ ...config, mode: 'server', server: { dataDir: process.env.MATBEW_AUTO_SERVER_DIR } });
-  }
-  if (config.mode === 'server' && config.server) await startCore(config.server.dataDir);
-
-  const hidden = process.argv.includes('--hintergrund') && config.mode === 'server' && core?.serverInfo().network.enabled;
-  createMainWindow(!hidden);
-  if (hidden) updateTray();
+  startCore();
+  createMainWindow();
 });
 
-app.on('window-all-closed', () => {
-  if (config.mode === 'server' && core?.serverInfo().network.enabled && !quitting) return; // läuft im Infobereich weiter
-  void quit();
-});
+app.on('window-all-closed', () => void quit());

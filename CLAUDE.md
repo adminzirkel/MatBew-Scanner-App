@@ -2,18 +2,21 @@
 
 MatBew: Windows-Programm (Electron) zur Materialbewirtschaftung mit einmaligen QR-Codes,
 gestaltbaren Etiketten, Ausgabe/Rücknahme per Scanner und druckbarer Materialausgabeliste.
-Daten zentral auf einem Server-PC, weitere Arbeitsplätze verbinden sich per HTTPS.
 Angelehnt an die Zutrittskontrolle (`adminzirkel/Zutrittskontrolle-`).
+
+**Vorgabe des Nutzers: Die Daten liegen ausschließlich auf dem Rechner, auf dem MatBew installiert
+ist.** Deshalb gibt es keinen Netzwerkdienst, keinen Server- oder Arbeitsplatz-Betrieb, keine
+Cloud und keine Netzwerkordner für Sicherungen (`checkBackupFolder` in `server/backup.ts`).
 
 ## Grundregeln
 
 - Oberfläche, Doku und Commit-Nachrichten auf **Deutsch**, Bezeichner im Code auf Englisch.
 - Vor jedem Commit: `npm run check` (Typen, Tests, Build).
   Bei Änderungen an der Oberfläche zusätzlich `npm run build && npm run e2e`,
-  am Programm/Server zusätzlich `xvfb-run -a npm run desktop:smoke`.
+  an Programm oder Datenkern zusätzlich `xvfb-run -a npm run desktop:smoke`.
 - Nur fiktive Testdaten.
-- Keine Verbindungen ins Internet zur Laufzeit (CSP in `vite.config.ts`, Sperre in `desktop/main.ts`):
-  keine CDNs, Webfonts oder Analytics.
+- Keine Verbindungen ins Netz zur Laufzeit (CSP in `vite.config.ts`, Sperre in `desktop/main.ts`):
+  keine CDNs, Webfonts oder Analytics. Im Programm wird kein Port geöffnet.
 - Keine nativen Node-Module. SQLite kommt aus `node:sqlite` (in Electron eingebaut), der
   Programmteil wird mit esbuild gebündelt, im Paket gibt es keine `node_modules`.
 - **Materialausgabeliste**: Die Vorlage des Nutzers steht noch aus. `src/components/IssueSheet.tsx`
@@ -27,7 +30,7 @@ npm run dev             # Vite (Proxy /api → 47801)
 npm run desktop         # Build + Electron
 npm run check           # typecheck + vitest + build
 npm run e2e             # Browser-Oberflächentest (Playwright/Chromium), Fotos in .e2e/
-npm run desktop:smoke   # Electron: Server-PC + Arbeitsplatz; MATBEW_DESKTOP_EXE=<exe> für gepacktes Programm
+npm run desktop:smoke   # Electron-Programmtest; MATBEW_DESKTOP_EXE=<exe> für gepacktes Programm
 npm run desktop:build   # Windows-Installer (nur in GitHub Actions, windows-latest)
 npm run icons           # desktop/icon.png aus public/favicon.svg
 ```
@@ -36,28 +39,25 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
 
 - `shared/`: Typen, Rollen, QR-Code-Format, Etiketten-Layout, CSV. Wird von Server und Oberfläche
   gemeinsam genutzt.
-- `server/`: Datenserver, läuft im Electron-Hauptprozess.
+- `server/`: Datenkern, läuft im Electron-Hauptprozess (Aufruf nur über IPC).
   - `core.ts`: Datenordner, Datenbank öffnen und migrieren, Sicherungen und Zeitplan,
-    Netzwerk (TLS), Änderungsstand (`revision`).
+    Änderungsstand (`revision`, für „Sicherung beim Beenden“).
   - `db.ts`: Schema als `MIGRATIONS`-Liste. Neue Migration nur anhängen, nie ändern
     (`user_version`).
   - `api.ts`: Router `add(method, path, access, handler)`. `access` ist `public`, `auth` oder eine
     Mindestrolle (`roleAllows`).
   - Fachlogik in `materials.ts`, `issues.ts`, `persons.ts`, `meta.ts`.
   - `auth.ts`: scrypt, Sitzungen, Sperre.
-  - `backup.ts`: VACUUM INTO, gzip, AES-256-GCM, Prüfung.
-  - `http.ts`: HTTPS-Server, selbst signiertes Zertifikat als eigene Wurzel (keyCertSign nötig für
-    BoringSSL).
-  - `remoteClient.ts`: Arbeitsplatz → Server mit Zertifikat-Pinning (Fingerabdruck).
-  - `dev.ts`: HTTP-Server nur für die Entwicklung.
+  - `backup.ts`: VACUUM INTO, gzip, AES-256-GCM, Prüfung, nur lokale Sicherungsordner.
+  - `dev.ts` und `devHttp.ts`: HTTP auf 127.0.0.1 nur für die Entwicklung im Browser.
 - `desktop/main.ts`: Programmhülle.
-  - Betriebsart Server oder Arbeitsplatz (`matbew-programm.json` in userData).
-  - Protokoll `app://matbew`, IPC `mb:*`, Drucken/PDF, serieller Scanner, Tray, Sicherung beim
-    Beenden.
+  - Fester Datenordner `C:\ProgramData\MatBew\Daten` (Tests: `MATBEW_DATA_DIR`). Programmeinstellungen
+    stehen in `matbew-programm.json` in userData (serieller Port).
+  - Protokoll `app://matbew`, IPC `mb:*`, Drucken/PDF, serieller Scanner, Sicherung beim Beenden.
   - `desktop/preload.cjs` ist die einzige Brücke zur Oberfläche (`window.matbew`).
 - `src/`: React-Oberfläche (HashRouter, deutsche Pfade wie `#/ausgabe` oder `#/material/:id`).
-  - `lib/api.ts`: `api()` und `useApi()`. `useApi` lädt bei geändertem Änderungsstand neu
-    (Abfrage alle 4 s).
+  - `lib/api.ts`: `api()` und `useApi()`. Nach jeder erfolgreichen Änderung (POST/PUT/DELETE)
+    steigt der Änderungsstand, und `useApi` lädt neu.
   - `lib/print.ts` und `components/PrintPortal.tsx`: Drucken über `.print-root`, Seitengröße per
     `@page`.
   - `domain/keyboardScan.ts`: Erkennung von Scannern im Tastatur-Modus anhand der Tippgeschwindigkeit.
@@ -76,7 +76,6 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   (de-DE).
 - Maße von Etiketten und Bögen sind in mm angegeben. Damit Rundungen keine Leerseiten erzeugen,
   sind Etikettenseiten 0,3 mm und A4-Seiten 0,5 mm kürzer.
-- Der Fingerabdruck wird als `XXXX-XXXX-…` angezeigt (8 Gruppen) und kommt aus `shortFingerprint`.
 
 ## CI
 

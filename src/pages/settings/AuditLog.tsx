@@ -16,14 +16,13 @@ export function AuditLog() {
           <input type="search" placeholder="Suchen …" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Protokoll durchsuchen" />
         </div>
       </div>
-      <p className="muted small pad">Alle Änderungen mit Zeitpunkt, Benutzer und Arbeitsplatz – Einträge können nicht bearbeitet oder gelöscht werden.</p>
+      <p className="muted small pad">Alle Änderungen mit Zeitpunkt und Benutzer – Einträge können nicht bearbeitet oder gelöscht werden.</p>
       <table className="table compact">
         <thead>
           <tr>
             <th>Zeitpunkt</th>
             <th>Benutzer</th>
             <th>Vorgang</th>
-            <th>Arbeitsplatz</th>
           </tr>
         </thead>
         <tbody>
@@ -32,7 +31,6 @@ export function AuditLog() {
               <td className="nowrap">{formatDateTime(a.at)}</td>
               <td>{a.userName}</td>
               <td>{a.summary}</td>
-              <td className="muted small mono">{a.client}</td>
             </tr>
           ))}
         </tbody>

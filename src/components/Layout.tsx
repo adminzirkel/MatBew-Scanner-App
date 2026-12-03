@@ -86,7 +86,7 @@ function ScannerIndicator() {
   );
 }
 
-export function Layout({ children, connection }: { children: ReactNode; connection: { serverName: string | null; offline: string | null } }) {
+export function Layout({ children, offline }: { children: ReactNode; offline: string | null }) {
   const { user, meta, logout } = useSession();
   const staff = useCan('staff');
   const lookup = useScanLookup();
@@ -165,16 +165,10 @@ export function Layout({ children, connection }: { children: ReactNode; connecti
             />
           </form>
           <div className="topbar-right">
-            {connection.serverName && (
-              <span className={`conn-pill ${connection.offline ? 'offline' : ''}`} title={connection.offline ?? 'Mit dem Datenserver verbunden'}>
-                <Icon name={connection.offline ? 'alert' : 'database'} size={16} />
-                {connection.offline ? 'Server nicht erreichbar' : connection.serverName}
-              </span>
-            )}
             <ScannerIndicator />
           </div>
         </header>
-        {connection.offline && <div className="offline-banner">{connection.offline}</div>}
+        {offline && <div className="offline-banner">{offline}</div>}
         <main className="content">{children}</main>
       </div>
       {portChoice && (

@@ -379,11 +379,10 @@ export interface BackupStatus {
   databaseSize: number;
 }
 
+/** Angaben zum Datenspeicher (liegt ausschließlich auf diesem Rechner). */
 export interface ServerInfo {
   appVersion: string;
-  serverName: string;
   dataDir: string;
-  network: { enabled: boolean; port: number; addresses: string[]; fingerprint: string | null; error: string | null };
 }
 
 export interface LoginResult {

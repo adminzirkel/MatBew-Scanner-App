@@ -209,3 +209,33 @@ export function pruneBackups(folder: string, keep: number): void {
   const files = listBackupFiles(folder);
   for (const f of files.slice(Math.max(1, keep))) fs.rmSync(path.join(folder, f.name), { force: true });
 }
+
+/**
+ * Liegt der Ordner im Netzwerk (\\Server\Freigabe oder ein verbundenes Netzlaufwerk)?
+ * Alle Daten – auch die Sicherungen – bleiben ausschließlich auf diesem Rechner; erlaubt sind
+ * eingebaute und angeschlossene Laufwerke (z. B. eine USB-Festplatte).
+ * Netzlaufwerke mit Laufwerksbuchstaben erkennt realpath.native: Windows liefert dort \\Server\….
+ */
+export function isNetworkPath(folder: string): boolean {
+  const unc = (p: string) => /^(\\\\|\/\/)/.test(p) && !/^\\\\\?\\[A-Za-z]:/.test(p);
+  if (unc(folder.trim())) return true;
+  let current = path.resolve(folder.trim());
+  for (;;) {
+    try {
+      return unc(fs.realpathSync.native(current));
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return false;
+      current = parent;
+    }
+  }
+}
+
+/** Sicherungsordner prüfen: vollständiger Pfad auf einem Laufwerk dieses Rechners. */
+export function checkBackupFolder(folder: string, label: string): void {
+  if (!folder) return;
+  if (!path.isAbsolute(folder)) throw new Error(`${label}: Bitte einen vollständigen Pfad angeben (z. B. E:\\MatBew-Sicherung).`);
+  if (isNetworkPath(folder)) {
+    throw new Error(`${label}: Netzwerkordner sind nicht erlaubt – alle Daten bleiben auf diesem Rechner. Bitte ein eingebautes oder angeschlossenes Laufwerk wählen (z. B. USB-Festplatte).`);
+  }
+}

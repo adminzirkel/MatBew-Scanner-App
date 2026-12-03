@@ -244,7 +244,7 @@ async function main() {
   await page.getByRole('button', { name: 'Speichern' }).click();
   await page.getByText('Layout gespeichert.').waitFor();
 
-  for (const tab of ['allgemein', 'stammdaten', 'ausgabeliste', 'scanner', 'benutzer', 'sicherung', 'verbindung', 'protokoll']) {
+  for (const tab of ['allgemein', 'stammdaten', 'ausgabeliste', 'scanner', 'benutzer', 'sicherung', 'protokoll']) {
     await page.goto(`${BASE}#/einstellungen/${tab}`);
     await page.locator('.settings-body .card').first().waitFor();
     if (tab === 'sicherung') {

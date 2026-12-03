@@ -537,7 +537,6 @@ svg {
   gap: 8px;
 }
 
-.conn-pill,
 .scanner-pill {
   display: inline-flex;
   align-items: center;
@@ -549,11 +548,6 @@ svg {
   background: var(--surface-3);
   color: var(--text-2);
   white-space: nowrap;
-}
-
-.conn-pill.offline {
-  background: var(--danger-bg);
-  color: var(--danger-text);
 }
 
 .scanner-pill:hover {
@@ -1455,20 +1449,6 @@ h1 .badge {
   margin-top: 1px;
 }
 
-.fingerprint {
-  font-family: 'Cascadia Mono', Consolas, monospace;
-  font-size: 1.05rem;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  background: var(--surface-2);
-  border: 1px dashed var(--border-strong);
-  color: var(--text);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  margin: 8px 0;
-  word-break: break-all;
-}
-
 /* Detail-/Listenbausteine */
 
 .details {
@@ -2055,46 +2035,6 @@ h1 .badge {
 
 .auth-brand p {
   margin: 2px 0 0;
-}
-
-.mode-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.mode-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  text-align: left;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  border-radius: 12px;
-  padding: 18px;
-  font: inherit;
-  cursor: pointer;
-  transition:
-    border-color 0.12s,
-    box-shadow 0.12s;
-}
-
-.mode-card:hover {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
-}
-
-.mode-card svg {
-  color: var(--primary);
-}
-
-.mode-card p,
-.mode-card span {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.88rem;
 }
 
 /* -------------------------------------------------------------- Dialoge, Meldungen */
@@ -3198,12 +3138,10 @@ h1 .badge {
     padding: 0 16px;
   }
 
-  .scanner-pill span,
-  .conn-pill {
+  .scanner-pill span {
     display: none;
   }
 
-  .mode-grid,
   .grid-2 {
     grid-template-columns: 1fr;
   }

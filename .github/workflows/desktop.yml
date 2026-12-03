@@ -1,6 +1,6 @@
 # Windows-Programm: baut bei jedem Push die Installationsdatei auf einem Windows-Rechner,
-# testet das fertig gepackte Programm (Server-PC + Arbeitsplatz, TLS, Sicherung beim Beenden)
-# und stellt MatBew-Setup-<Version>.exe als Download beim Lauf bereit (Artefakte, 30 Tage).
+# testet das fertig gepackte Programm (Einrichtung, nur lokale Daten, kein Netzwerkdienst,
+# Sicherungen, Neustart) und stellt MatBew-Setup-<Version>.exe als Download beim Lauf bereit (Artefakte, 30 Tage).
 name: Windows-Programm
 
 on:
@@ -43,6 +43,8 @@ jobs:
           npm run desktop:smoke
         env:
           MATBEW_DESKTOP_EXE: ${{ github.workspace }}\release\win-unpacked\MatBew.exe
+          # echter Datenordner C:\ProgramData\MatBew inkl. Prüfung der Windows-Rechte
+          MATBEW_SMOKE_SYSTEM_DIR: '1'
 
       - name: Als Download beim Lauf bereitstellen
         uses: actions/upload-artifact@v4

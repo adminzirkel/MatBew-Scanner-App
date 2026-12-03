@@ -2,8 +2,8 @@
 
 Windows-Programm zum Verwalten, Ausgeben und Zurücknehmen von Material. Jedes Materialstück
 bekommt ein Etikett mit einem einmaligen QR-Code; ausgegeben und zurückgenommen wird per
-Scanner (USB-Kabel oder Bluetooth). Die Daten liegen zentral auf einem Server-PC und werden
-automatisch gesichert.
+Scanner (USB-Kabel oder Bluetooth). Alle Daten liegen **ausschließlich auf dem Rechner, auf dem
+MatBew installiert ist**, und werden automatisch gesichert.
 
 ## Funktionen
 
@@ -11,7 +11,7 @@ automatisch gesichert.
   Anschaffung, Preis, Prüftermin, Foto, Notizen und frei definierbare Zusatzfelder. Einzelstücke
   oder Mengenartikel mit Mindestbestand, auch Verbrauchsmaterial.
 - **QR-Codes**: `MB1.` + 10 Zeichen. Jeder Code wird nur einmal vergeben, auch nicht nach dem
-  Löschen eines Materials oder dem Ersatz eines Etiketts. Der Server prüft dafür gegen ein
+  Löschen eines Materials oder dem Ersatz eines Etiketts. MatBew prüft dafür gegen ein
   Verzeichnis aller jemals vergebenen Codes. Ein Zählerstand außerhalb der Datenbank verhindert
   Wiederholungen auch nach dem Zurückspielen einer älteren Sicherung.
 - **Etiketten**: Gestaltung im Editor mit Text, Platzhaltern für Materialdaten, QR-Code, Logo,
@@ -31,7 +31,7 @@ automatisch gesichert.
   - Sperre nach Fehlversuchen, automatische Abmeldung, Änderungsprotokoll.
 - **Datensicherung**:
   - Automatisch, beim Beenden und auf Knopfdruck, wahlweise verschlüsselt.
-  - Optional in einen zweiten Ordner, z. B. ein NAS.
+  - Optional zusätzlich auf ein zweites Laufwerk dieses Rechners, z. B. eine USB-Festplatte.
   - Wiederherstellen direkt im Programm.
 
 ## Installation
@@ -40,31 +40,25 @@ automatisch gesichert.
    GitHub → **Actions** → „Windows-Programm“ → neuester Lauf → Artefakt **MatBew-Windows**.
 2. Installieren. Die Datei ist nicht signiert, daher meldet Windows einen „Unbekannten Herausgeber“:
    **Weitere Informationen → Trotzdem ausführen**.
-3. Beim ersten Start fragt MatBew nach der Betriebsart.
+3. Beim ersten Start Organisation und Administrator-Konto anlegen. Danach unter
+   **Einstellungen → Benutzer** die weiteren Benutzer anlegen.
 
-### Server-PC (Daten liegen hier)
+### Wo liegen die Daten?
 
-Einen PC wählen, der während der Arbeitszeit läuft, z. B. im Lager oder im Büro.
+Alle Daten liegen ausschließlich auf diesem Rechner:
 
-1. Beim ersten Start **„Dieser PC speichert die Daten“** wählen. Standard-Datenordner:
-   `C:\ProgramData\MatBew\Daten`.
-2. Organisation und Administrator-Konto anlegen.
-3. Für weitere Arbeitsplätze **Einstellungen → Server & Netzwerk → Netzwerkzugang einschalten**.
-   Port ist standardmäßig `47800`.
-4. Wenn Windows fragt, den Zugriff **nur für private Netzwerke / Domänennetzwerke** zulassen.
-   Alternativ in der Windows-Firewall eine eingehende Regel für TCP-Port 47800 anlegen.
-5. Adresse und **Fingerabdruck** des Zertifikats notieren. Beides steht auf derselben Seite.
+| Was | Ort |
+| --- | --- |
+| Datenbank, Einstellungen | `C:\ProgramData\MatBew\Daten` |
+| Sicherungen (Standard) | `C:\ProgramData\MatBew\Daten\Sicherungen` |
+| Programmeinstellungen (z. B. gewählter COM-Port) | `%APPDATA%\MatBew` |
 
-### Weitere Arbeitsplätze
+MatBew öffnet **keinen Netzwerkdienst** und baut **keine Verbindungen** zu anderen Rechnern oder
+ins Internet auf. Alle Windows-Benutzer dieses Rechners arbeiten mit denselben Daten. Wer was
+darf, regeln die MatBew-Benutzerkonten.
 
-1. Beim ersten Start **„Mit einem MatBew-Server verbinden“** wählen.
-2. Die Server-Adresse eingeben, z. B. `192.168.1.20:47800` oder `lager-pc:47800`.
-3. Den angezeigten Fingerabdruck mit dem am Server-PC vergleichen und bestätigen.
-4. Mit dem eigenen Benutzerkonto anmelden.
-
-Die Verbindung ist verschlüsselt (HTTPS). Der Arbeitsplatz vertraut ausschließlich dem
-bestätigten Zertifikat und lehnt jedes andere ab, auch wenn ein fremder Rechner dieselbe Adresse
-übernimmt.
+Beim Deinstallieren bleiben die Daten erhalten. Sie werden nach einer Neuinstallation wieder
+verwendet.
 
 ## Scanner anschließen
 
@@ -94,29 +88,29 @@ Unter **Einstellungen → Scanner** gibt es einen Testbereich, der jeden Scan an
 - Wer längere Zeit nichts tut, wird automatisch abgemeldet.
 - Rollen begrenzen, wer Material, Benutzer und Einstellungen ändern darf.
 - Ein Änderungsprotokoll hält fest, wer wann was geändert hat.
-- Arbeitsplätze verbinden sich nur über HTTPS mit festgelegtem Zertifikat.
-- Die Oberfläche darf keine Verbindungen ins Internet aufbauen.
+- Daten bleiben auf diesem Rechner: kein Netzwerkdienst, keine Verbindungen ins Internet.
+- Sicherungen sind nur auf Laufwerken dieses Rechners erlaubt. Netzwerkordner lehnt MatBew ab.
 
 **Sicherungen** werden unter **Einstellungen → Sicherung** eingerichtet:
 
 - Eine automatische Sicherung im eingestellten Abstand ist Standard: alle 24 Stunden, die
   neuesten 30 bleiben erhalten.
-- Zusätzlich wird bei jedem Beenden des Server-PCs gesichert.
+- Zusätzlich wird bei jedem Beenden von MatBew gesichert, wenn sich etwas geändert hat.
 - Mit einem **Sicherungspasswort** werden die Sicherungen mit AES-256-GCM verschlüsselt. Ohne das
   Passwort lassen sie sich nicht wiederherstellen, also bitte sicher aufbewahren.
-- Ein **zweiter Ordner** kann eingestellt werden, z. B. ein Netzlaufwerk/NAS oder ein USB-Laufwerk.
+- Ein **zweiter Speicherort** kann eingestellt werden, z. B. eine angeschlossene USB-Festplatte.
+  Netzwerkordner (`\\Server\Freigabe`, verbundene Netzlaufwerke) sind nicht erlaubt.
 - Jede Sicherung wird nach dem Schreiben geprüft.
 - Wiederherstellen geht im Programm. Vorher wird der aktuelle Stand automatisch gesichert.
 
 **Empfehlungen:**
 
-- **3-2-1-Regel**: 3 Kopien auf 2 verschiedenen Datenträgern, 1 davon außer Haus. Zum Beispiel
-  Server-PC, NAS und ein regelmäßig getauschtes USB-Laufwerk oder ein Cloud-Speicher, der die
-  verschlüsselten Sicherungen erhält.
-- Am Server-PC **BitLocker** einschalten, damit die Daten bei Diebstahl nicht lesbar sind.
-- Den Datenordner nicht in einem Synchronisationsordner (OneDrive, Dropbox …) ablegen, sondern nur
-  die Sicherungen dorthin kopieren.
-- Ab und zu eine Wiederherstellung auf einem Test-PC ausprobieren.
+- Zwei USB-Festplatten im Wechsel als zweiten Speicherort nutzen. Eine davon wird jeweils sicher
+  an einem anderen Ort aufbewahrt, z. B. im Tresor. Dazu ein Sicherungspasswort festlegen.
+- **BitLocker** einschalten, auch für die USB-Festplatten („BitLocker To Go“). Dann sind die Daten
+  bei Diebstahl nicht lesbar.
+- Ab und zu eine Wiederherstellung ausprobieren: **Einstellungen → Datensicherung →
+  Wiederherstellen**.
 
 ## Materialausgabeliste
 
@@ -136,7 +130,7 @@ npm run dev             # Oberfläche im Browser (http://localhost:5173)
 npm run desktop         # Programm (Electron) starten
 npm run check           # Typprüfung, Tests, Build
 npm run e2e             # Oberflächentest im Browser (nach npm run build, braucht Playwright)
-npm run desktop:smoke   # Programmtest: Server-PC + Arbeitsplatz (unter Linux: xvfb-run -a …)
+npm run desktop:smoke   # Programmtest des echten Programms (unter Linux: xvfb-run -a …)
 npm run icons           # Programmsymbol aus public/favicon.svg erzeugen
 ```
 

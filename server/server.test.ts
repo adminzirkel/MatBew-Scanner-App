@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseMaterialCode, qrPayload } from '../shared/qrCode';
 import type { Issue, LoginResult, Material, MaterialDetail, Person, ScanLookup } from '../shared/types';
 import type { ApiResponse } from './api';
-import { decodeBackup, encodeBackup, deriveBackupKey, PasswordRequiredError } from './backup';
+import { decodeBackup, encodeBackup, deriveBackupKey, isNetworkPath, PasswordRequiredError } from './backup';
 import { Core } from './core';
 
 let dir: string;
@@ -243,6 +243,26 @@ describe('Datensicherung', () => {
     await core.close({ backup: true });
     expect(fs.readdirSync(core.config.backup.folder).some((n) => n.includes('beim-beenden'))).toBe(true);
     core = Core.open({ dataDir: dir, appVersion: 'test', scheduler: false });
+  });
+
+  it('lässt Sicherungen nur auf Laufwerken dieses Rechners zu', async () => {
+    const t = await setup();
+    expect(isNetworkPath('\\\\NAS\\Sicherung')).toBe(true);
+    expect(isNetworkPath('//nas/sicherung')).toBe(true);
+    expect(isNetworkPath(path.join(dir, 'usb'))).toBe(false);
+    await expect(call('PUT', '/backups/settings', { secondFolder: '//nas/sicherung' }, t)).rejects.toMatchObject({ status: 400 });
+    await expect(call('PUT', '/backups/settings', { folder: 'relativ/ordner' }, t)).rejects.toMatchObject({ status: 400 });
+    const second = path.join(dir, 'usb-festplatte');
+    await call('PUT', '/backups/settings', { secondFolder: second }, t);
+    await call('POST', '/backups', {}, t);
+    expect(fs.readdirSync(second).filter((n) => n.endsWith('.mbk'))).toHaveLength(1);
+  });
+
+  it('bietet keinen Netzwerkzugang an', async () => {
+    const t = await setup();
+    const info = await call<Record<string, unknown>>('GET', '/server', undefined, t);
+    expect(Object.keys(info).sort()).toEqual(['appVersion', 'dataDir']);
+    await expect(call('PUT', '/server', { enabled: true }, t)).rejects.toMatchObject({ status: 405 });
   });
 });
 

@@ -5,21 +5,11 @@
 import type { ApiResponse } from './api';
 
 export interface DesktopState {
-  mode: 'server' | 'client' | null;
   version: string;
-  defaultDataDir: string;
-  dataDir: string | null;
-  serverError: string | null;
-  client: { host: string; port: number; serverName: string; fingerprint: string } | null;
-}
-
-export interface ProbeResult {
-  host: string;
-  port: number;
-  fingerprint: string;
-  serverName: string;
-  version: string;
-  needsSetup: boolean;
+  /** Lokaler Datenordner (alle Daten liegen ausschließlich auf diesem Rechner). */
+  dataDir: string;
+  /** Fehler beim Öffnen der Datenbank. */
+  error: string | null;
 }
 
 export interface SerialPortChoice {
@@ -45,10 +35,6 @@ export interface MatBewDesktop {
   platform: string;
   state(): Promise<DesktopState>;
   api(method: string, path: string, body: unknown, token: string | null): Promise<ApiResponse>;
-  setupServer(opts: { dataDir: string }): Promise<DesktopState>;
-  probeServer(address: string): Promise<ProbeResult>;
-  connectServer(opts: { host: string; port: number; serverName: string }): Promise<DesktopState>;
-  resetMode(): Promise<DesktopState>;
   chooseFolder(title: string, defaultPath?: string): Promise<string | null>;
   saveFile(opts: { defaultName: string; content: string | Uint8Array }): Promise<string | null>;
   openBackupFile(): Promise<{ name: string; data: string } | null>;

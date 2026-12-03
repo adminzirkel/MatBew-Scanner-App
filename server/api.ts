@@ -19,7 +19,7 @@ import {
   validateUsername,
   type SessionUser,
 } from './auth';
-import { PasswordRequiredError } from './backup';
+import { checkBackupFolder, PasswordRequiredError } from './backup';
 import { audit, getSettings, saveSettings, type Ctx } from './common';
 import type { Core } from './core';
 import { nowIso } from './db';
@@ -117,7 +117,6 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('GET', '/hello', 'public', () => ({
     app: 'MatBew',
     version: core.appVersion,
-    serverName: core.config.serverName,
     needsSetup: userCount(db()) === 0,
   }));
 
@@ -192,7 +191,6 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     },
     { allowPasswordChange: true },
   );
-  add('GET', '/revision', 'auth', () => ({ revision: core.revision }), { allowPasswordChange: true });
 
   // ---------------------------------------------------------------- Übersicht
   add('GET', '/meta', 'viewer', () => getMeta(db()));
@@ -488,26 +486,8 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     }));
   });
 
-  // ---------------------------------------------------------------- Server & Sicherung (Admin)
-  add('GET', '/server', 'admin', async () => {
-    await core.fingerprint();
-    return core.serverInfo();
-  });
-  add('PUT', '/server', 'admin', async ({ body, ctx }) => {
-    const b = obj(body);
-    if (b.serverName !== undefined) {
-      core.config.serverName = str(b.serverName, { required: 'Servername', max: 60 });
-      core.writeConfig();
-    }
-    if (b.enabled !== undefined || b.port !== undefined) {
-      await core.setNetwork({
-        enabled: b.enabled === undefined ? core.config.network.enabled : bool(b.enabled),
-        port: b.port === undefined ? core.config.network.port : int(b.port, 'Port', { min: 1024, max: 65535 }),
-      });
-    }
-    audit(ctx, 'update', 'server', '', `Netzwerkzugang ${core.config.network.enabled ? `an (Port ${core.config.network.port})` : 'aus'}`);
-    return core.serverInfo();
-  });
+  // ---------------------------------------------------------------- Datenspeicher & Sicherung (Admin)
+  add('GET', '/server', 'admin', () => core.serverInfo());
   add('GET', '/backups', 'admin', () => core.backupStatus());
   add('POST', '/backups', 'admin', ({ ctx }) => {
     try {
@@ -522,6 +502,12 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const b = obj(body);
     const folder = b.folder === undefined ? undefined : str(b.folder, { required: 'Sicherungsordner', max: 500 });
     const secondFolder = b.secondFolder === undefined ? undefined : str(b.secondFolder, { max: 500 });
+    try {
+      if (folder !== undefined) checkBackupFolder(folder, 'Sicherungsordner');
+      if (secondFolder) checkBackupFolder(secondFolder, 'Zweiter Speicherort');
+    } catch (err) {
+      throw badRequest((err as Error).message);
+    }
     core.updateBackupSettings({
       ...(b.intervalHours === undefined ? {} : { intervalHours: int(b.intervalHours, 'Intervall', { min: 0, max: 24 * 30 }) }),
       ...(b.keep === undefined ? {} : { keep: int(b.keep, 'Anzahl', { min: 1, max: 1000 }) }),

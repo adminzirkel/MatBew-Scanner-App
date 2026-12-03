@@ -6,7 +6,6 @@ import { useCan } from '../../lib/session';
 import { AccountSettings } from './AccountSettings';
 import { AuditLog } from './AuditLog';
 import { BackupSettings } from './BackupSettings';
-import { ConnectionSettings } from './ConnectionSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { IssueSheetSettingsPage } from './IssueSheetSettings';
 import { MasterDataSettings } from './MasterDataSettings';
@@ -27,7 +26,6 @@ const TABS: Tab[] = [
   { path: 'scanner', label: 'Scanner', icon: 'scan' },
   { path: 'benutzer', label: 'Benutzer', icon: 'users', admin: true },
   { path: 'sicherung', label: 'Datensicherung', icon: 'database', admin: true },
-  { path: 'verbindung', label: 'Server & Netzwerk', icon: 'wifi' },
   { path: 'protokoll', label: 'Protokoll', icon: 'history', admin: true },
   { path: 'konto', label: 'Mein Konto', icon: 'user' },
 ];
@@ -37,7 +35,7 @@ export function SettingsPage({ desktop }: { desktop: DesktopState | null }) {
   const tabs = TABS.filter((t) => admin || !t.admin);
   return (
     <div className="page">
-      <PageHeader title="Einstellungen" subtitle={admin ? 'Organisation, Stammdaten, Benutzer, Datensicherung und Geräte.' : 'Scanner, Verbindung und eigenes Konto.'} />
+      <PageHeader title="Einstellungen" subtitle={admin ? 'Organisation, Stammdaten, Benutzer, Datensicherung und Geräte.' : 'Scanner und eigenes Konto.'} />
       <div className="settings">
         <nav className="settings-nav">
           {tabs.map((t) => (
@@ -56,7 +54,6 @@ export function SettingsPage({ desktop }: { desktop: DesktopState | null }) {
             <Route path="scanner" element={<ScannerSettings />} />
             {admin && <Route path="benutzer" element={<UsersSettings />} />}
             {admin && <Route path="sicherung" element={<BackupSettings desktop={desktop} />} />}
-            <Route path="verbindung" element={<ConnectionSettings desktop={desktop} />} />
             {admin && <Route path="protokoll" element={<AuditLog />} />}
             <Route path="konto" element={<AccountSettings />} />
             <Route path="*" element={<Navigate to="/einstellungen" replace />} />

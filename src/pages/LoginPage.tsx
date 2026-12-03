@@ -2,17 +2,8 @@ import { useState, type FormEvent } from 'react';
 import type { LoginResult, User } from '../../shared/types';
 import { Icon } from '../components/Icons';
 import { apiPost, errorText, setToken } from '../lib/api';
-import type { DesktopState } from '../lib/desktop';
 
-export function LoginPage({
-  hello,
-  desktop,
-  onLoggedIn,
-}: {
-  hello: { serverName: string; version: string } | null;
-  desktop: DesktopState | null;
-  onLoggedIn: () => void;
-}) {
+export function LoginPage({ version, onLoggedIn }: { version: string; onLoggedIn: () => void }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -43,10 +34,7 @@ export function LoginPage({
           </div>
           <div>
             <h1>Anmelden</h1>
-            <p className="muted">
-              MatBew {hello?.version ?? ''}
-              {desktop?.mode === 'client' && desktop.client ? ` · Server ${desktop.client.serverName}` : ''}
-            </p>
+            <p className="muted">MatBew {version}</p>
           </div>
         </div>
         <label className="field">

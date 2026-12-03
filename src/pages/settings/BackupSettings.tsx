@@ -23,7 +23,7 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState<{ password: string; repeat: string } | null>(null);
   const [restore, setRestore] = useState<RestoreSource | null>(null);
-  const isServerPc = desktop?.mode === 'server';
+  const inApp = Boolean(desktop);
 
   useEffect(() => {
     if (status) setForm({ folder: status.settings.folder, secondFolder: status.settings.secondFolder, intervalHours: status.settings.intervalHours, keep: status.settings.keep });
@@ -45,7 +45,7 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
   };
 
   const chooseFolder = async (key: 'folder' | 'secondFolder') => {
-    const picked = await getDesktop()?.chooseFolder(key === 'folder' ? 'Ordner für Sicherungen' : 'Zweiter Speicherort (z. B. NAS oder USB-Laufwerk)', form[key] || undefined);
+    const picked = await getDesktop()?.chooseFolder(key === 'folder' ? 'Ordner für Sicherungen' : 'Zweiter Speicherort (z. B. USB-Festplatte)', form[key] || undefined);
     if (picked) setForm((f) => ({ ...f, [key]: picked }));
   };
 
@@ -100,8 +100,8 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
           </p>
         )}
         <p className="muted small">
-          Daten liegen in <span className="mono">{status.dataDir}</span>.{' '}
-          {isServerPc && (
+          Alle Daten liegen ausschließlich auf diesem Rechner in <span className="mono">{status.dataDir}</span>.{' '}
+          {inApp && (
             <button type="button" className="link" onClick={() => void getDesktop()?.openDataFolder()}>
               Ordner öffnen
             </button>
@@ -113,10 +113,10 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
         <h2>Automatische Sicherung</h2>
         <div className="form-grid">
           <label className="field wide">
-            <span>Sicherungsordner (auf dem Server-PC)</span>
+            <span>Sicherungsordner</span>
             <div className="input-with-btn">
               <input value={form.folder} onChange={(e) => setForm({ ...form, folder: e.target.value })} className="mono" />
-              {isServerPc && (
+              {inApp && (
                 <button type="button" className="btn btn-sm" onClick={() => void chooseFolder('folder')}>
                   Wählen …
                 </button>
@@ -124,16 +124,20 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
             </div>
           </label>
           <label className="field wide">
-            <span>Zweiter Speicherort – NAS, Netzlaufwerk oder USB-Festplatte (empfohlen)</span>
+            <span>Zweiter Speicherort – z. B. USB-Festplatte (empfohlen)</span>
             <div className="input-with-btn">
-              <input value={form.secondFolder} onChange={(e) => setForm({ ...form, secondFolder: e.target.value })} className="mono" placeholder="z. B. \\NAS\Sicherung\MatBew" />
-              {isServerPc && (
+              <input value={form.secondFolder} onChange={(e) => setForm({ ...form, secondFolder: e.target.value })} className="mono" placeholder="z. B. E:\MatBew-Sicherung" />
+              {inApp && (
                 <button type="button" className="btn btn-sm" onClick={() => void chooseFolder('secondFolder')}>
                   Wählen …
                 </button>
               )}
             </div>
-            {!form.secondFolder && <small className="hint warn">Ohne zweiten Speicherort gehen bei einem Festplattenschaden auch die Sicherungen verloren.</small>}
+            {!form.secondFolder ? (
+              <small className="hint warn">Ohne zweiten Speicherort gehen bei einem Festplattenschaden auch die Sicherungen verloren.</small>
+            ) : (
+              <small className="hint">Nur Laufwerke dieses Rechners – Netzwerkordner sind nicht erlaubt.</small>
+            )}
           </label>
           <label className="field">
             <span>Sichern alle … Stunden</span>
@@ -155,7 +159,7 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
       <section className="card">
         <h2>Verschlüsselung der Sicherungen</h2>
         <p className="muted small">
-          Mit Sicherungspasswort werden alle Sicherungsdateien mit AES-256 verschlüsselt – wichtig, wenn sie auf einem NAS oder USB-Laufwerk liegen. Das Passwort gut aufbewahren (z. B.
+          Mit Sicherungspasswort werden alle Sicherungsdateien mit AES-256 verschlüsselt – wichtig, wenn sie auf einem USB-Laufwerk liegen, das auch außer Haus aufbewahrt wird. Das Passwort gut aufbewahren (z. B.
           versiegelt im Tresor): Ohne es lassen sich verschlüsselte Sicherungen nicht wiederherstellen.
         </p>
         <div className="row">

@@ -123,7 +123,7 @@ export function GeneralSettings({ desktop }: { desktop: DesktopState | null }) {
         </div>
       </section>
 
-      {desktop && <AutostartCard desktop={desktop} />}
+      {desktop && <AutostartCard />}
 
       <div className="form-actions">
         <div className="spacer" />
@@ -135,7 +135,7 @@ export function GeneralSettings({ desktop }: { desktop: DesktopState | null }) {
   );
 }
 
-function AutostartCard({ desktop }: { desktop: DesktopState }) {
+function AutostartCard() {
   const toast = useToast();
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
@@ -159,8 +159,7 @@ function AutostartCard({ desktop }: { desktop: DesktopState }) {
           }}
         />
         <span>
-          <strong>Mit Windows starten</strong>
-          {desktop.mode === 'server' ? ' – empfohlen für den Server-PC, damit Arbeitsplätze jederzeit zugreifen können (startet im Hintergrund).' : ''}
+          <strong>Mit Windows starten</strong> – MatBew öffnet sich nach der Anmeldung an Windows.
         </span>
       </label>
     </section>

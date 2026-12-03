@@ -1,20 +1,20 @@
 /**
- * Der Datenserver: hält die Datenbank, beantwortet Anfragen (vom eigenen Programmfenster
- * direkt, von anderen Arbeitsplätzen über HTTPS) und kümmert sich um die Datensicherung.
+ * Der Datenkern: hält die Datenbank, beantwortet die Anfragen des Programmfensters (nur über die
+ * Programm-Brücke – es gibt keinen Netzwerkdienst) und kümmert sich um die Datensicherung.
+ * Alle Daten liegen ausschließlich auf diesem Rechner.
  *
  * Datenordner:
  *   matbew.sqlite (+ -wal/-shm)   Datenbank
- *   server-config.json            Einstellungen dieses Servers (Sicherung, Netzwerk, Zählerstände)
- *   tls/                          Zertifikat und Schlüssel für HTTPS
+ *   server-config.json            Einstellungen (Sicherung, Zählerstände)
  *   Sicherungen/                  Standardordner für Sicherungen
  */
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { BackupFile, BackupSettings, BackupStatus, ServerInfo } from '../shared/types';
 import { createRouter, type ApiRequest, type ApiResponse } from './api';
 import {
   backupFileName,
+  checkBackupFolder,
   decodeBackup,
   deriveBackupKey,
   encodeBackup,
@@ -27,20 +27,16 @@ import {
 } from './backup';
 import type { HighWaterStore } from './common';
 import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, type DB } from './db';
-import { ensureCertificate, listen, localAddresses, shortFingerprint, type Listener, type TlsMaterial } from './http';
 import { seedDefaults } from './meta';
 
 export const DB_FILE = 'matbew.sqlite';
-export const DEFAULT_PORT = 47800;
 
 export interface ServerConfig {
-  serverName: string;
   backup: Omit<BackupSettings, 'encrypted'>;
   backupKey: BackupKey | null;
   lastBackupAt: string | null;
   lastError: string | null;
   highWater: Record<string, number>;
-  network: { enabled: boolean; port: number };
 }
 
 export interface CoreOptions {
@@ -53,20 +49,18 @@ export interface CoreOptions {
 
 function defaultConfig(dataDir: string): ServerConfig {
   return {
-    serverName: os.hostname(),
     backup: { intervalHours: 24, keep: 30, folder: path.join(dataDir, 'Sicherungen'), secondFolder: '' },
     backupKey: null,
     lastBackupAt: null,
     lastError: null,
     highWater: {},
-    network: { enabled: false, port: DEFAULT_PORT },
   };
 }
 
 export class Core {
   db: DB;
   config: ServerConfig;
-  /** Zählt jede Änderung – Arbeitsplätze laden Listen neu, wenn sich der Wert ändert. */
+  /** Zählt jede Änderung (u. a. für „Sicherung beim Beenden nur bei Änderungen“). */
   revision = 1;
   /** Stand der letzten Sicherung in dieser Sitzung (für „Sicherung beim Beenden“). */
   private backupRevision = 1;
@@ -76,10 +70,7 @@ export class Core {
   private readonly log: (m: string) => void;
   private readonly route: (req: ApiRequest) => Promise<ApiResponse>;
   private timer: NodeJS.Timeout | null = null;
-  private listener: Listener | null = null;
-  private tls: TlsMaterial | null = null;
-  private networkError: string | null = null;
-  /** Fehlversuche bei der Anmeldung je Absender (Schutz gegen Durchprobieren). */
+  /** Fehlversuche bei der Anmeldung (Schutz gegen Durchprobieren). */
   readonly loginFailures = new Map<string, { count: number; since: number }>();
 
   private constructor(opts: CoreOptions) {
@@ -120,10 +111,10 @@ export class Core {
     try {
       const stored = JSON.parse(fs.readFileSync(this.configFile(), 'utf8')) as Partial<ServerConfig>;
       return {
-        ...base,
-        ...stored,
         backup: { ...base.backup, ...(stored.backup ?? {}) },
-        network: { ...base.network, ...(stored.network ?? {}) },
+        backupKey: stored.backupKey ?? null,
+        lastBackupAt: stored.lastBackupAt ?? null,
+        lastError: stored.lastError ?? null,
         highWater: { ...(stored.highWater ?? {}) },
       };
     } catch {
@@ -201,6 +192,7 @@ export class Core {
       const errors: string[] = [];
       for (const folder of folders) {
         try {
+          checkBackupFolder(folder, 'Sicherungsordner');
           fs.mkdirSync(folder, { recursive: true });
           writeFileAtomic(path.join(folder, name), data);
           pruneBackups(folder, this.config.backup.keep);
@@ -283,63 +275,13 @@ export class Core {
     throw new Error('Sicherung nicht gefunden.');
   }
 
-  // -------------------------------------------------------------------------
-  // Netzwerk
-  // -------------------------------------------------------------------------
-
-  async startNetwork(): Promise<void> {
-    await this.stopNetwork();
-    this.networkError = null;
-    if (!this.config.network.enabled) return;
-    try {
-      this.tls ??= await ensureCertificate(path.join(this.dataDir, 'tls'), this.config.serverName);
-      this.listener = await listen((req) => this.handle(req), { port: this.config.network.port, tls: this.tls });
-      this.log(`Netzwerkzugang aktiv auf Port ${this.listener.port}`);
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      this.networkError =
-        e.code === 'EADDRINUSE' ? `Port ${this.config.network.port} ist bereits belegt.` : `Netzwerkzugang nicht möglich: ${e.message}`;
-      this.log(this.networkError);
-    }
-  }
-
-  async stopNetwork(): Promise<void> {
-    if (this.listener) {
-      await this.listener.close();
-      this.listener = null;
-    }
-  }
-
-  async setNetwork(patch: Partial<ServerConfig['network']>): Promise<void> {
-    this.config.network = { ...this.config.network, ...patch };
-    this.writeConfig();
-    await this.startNetwork();
-  }
-
-  async fingerprint(): Promise<string> {
-    this.tls ??= await ensureCertificate(path.join(this.dataDir, 'tls'), this.config.serverName);
-    return this.tls.fingerprint;
-  }
-
   serverInfo(): ServerInfo {
-    return {
-      appVersion: this.appVersion,
-      serverName: this.config.serverName,
-      dataDir: this.dataDir,
-      network: {
-        enabled: Boolean(this.listener),
-        port: this.listener?.port ?? this.config.network.port,
-        addresses: localAddresses(),
-        fingerprint: this.tls ? shortFingerprint(this.tls.fingerprint) : null,
-        error: this.networkError,
-      },
-    };
+    return { appVersion: this.appVersion, dataDir: this.dataDir };
   }
 
   /** Beenden: bei ungesicherten Änderungen vorher sichern. */
   async close(opts: { backup?: boolean } = {}): Promise<void> {
     if (this.timer) clearInterval(this.timer);
-    await this.stopNetwork();
     if (opts.backup && this.revision !== this.backupRevision) {
       try {
         this.backupNow('beim-beenden');
