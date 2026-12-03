@@ -44,12 +44,32 @@ MatBew installiert ist**, und werden automatisch gesichert.
 
 ## Installation
 
-1. Die Installationsdatei `MatBew-Setup-<Version>.exe` laden:
-   GitHub → **Actions** → „Windows-Programm“ → neuester Lauf → Artefakt **MatBew-Windows**.
+1. Die Installationsdatei `MatBew-Setup-<Version>.exe` laden: auf der GitHub-Seite des Projekts
+   rechts unter **Releases** die neueste Version öffnen. Dort liegt auch `SHA256SUMS.txt` mit der
+   Prüfsumme der Datei.
+   (Testversionen aus Entwicklungszweigen: **Actions** → „Windows-Programm“ → Lauf → Artefakt
+   **MatBew-Windows**, 30 Tage verfügbar.)
 2. Installieren. Die Datei ist nicht signiert, daher meldet Windows einen „Unbekannten Herausgeber“:
    **Weitere Informationen → Trotzdem ausführen**.
 3. Beim ersten Start Organisation und Administrator-Konto anlegen. Danach unter
    **Einstellungen → Benutzer** die weiteren Benutzer anlegen.
+
+### Aktualisieren
+
+MatBew sucht nicht selbst nach Updates, denn es verbindet sich nicht mit dem Internet. So
+aktualisieren Sie:
+
+1. MatBew beenden. Dabei wird gesichert, falls sich etwas geändert hat.
+2. Die neue `MatBew-Setup-<Version>.exe` von **Releases** ausführen. Sie installiert über die
+   vorhandene Version.
+3. MatBew starten. Muss der Datenbankaufbau umgestellt werden, sichert MatBew vorher automatisch
+   (Sicherung „vor-update“) und stellt die Daten dann um.
+
+Die installierte Version steht auf der Anmeldeseite und unter **Einstellungen → Allgemein**.
+Zurück zu einer älteren Version: Hat die neue Version den Datenbankaufbau bereits umgestellt,
+startet die ältere nicht mit diesen Daten. Sie meldet dann „Datenbank stammt von einer neueren
+Programmversion“. Dann in der neuen Version die Sicherung „vor-update“ wiederherstellen und danach
+die ältere Version installieren.
 
 ### Wo liegen die Daten?
 
@@ -159,3 +179,13 @@ npm run icons           # Programmsymbol aus public/favicon.svg erzeugen
 
 Die Windows-Installationsdatei entsteht in GitHub Actions (`.github/workflows/desktop.yml`).
 Dort wird das fertig gepackte Programm vor dem Hochladen getestet.
+
+**Neue Version veröffentlichen:**
+
+1. Die Versionsnummer erhöhen: `npm version 0.2.0 --no-git-tag-version`. Das ändert
+   `package.json` und `package-lock.json`.
+2. Die Änderung nach `main` bringen.
+3. Ist der Windows-Test grün, legt der Workflow das Release `v0.2.0` mit Installationsdatei und
+   Prüfsumme an.
+
+Pushes auf `main` ohne neue Versionsnummer erzeugen kein Release.

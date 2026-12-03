@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AppSettings } from '../../../shared/types';
+import type { AppSettings, ServerInfo } from '../../../shared/types';
 import { Icon } from '../../components/Icons';
 import { useToast } from '../../components/Toast';
-import { apiPut, errorText } from '../../lib/api';
+import { apiPut, errorText, useApi } from '../../lib/api';
 import { getDesktop, type DesktopState } from '../../lib/desktop';
 import { readImage } from '../../lib/files';
 import { useSession } from '../../lib/session';
@@ -124,6 +124,7 @@ export function GeneralSettings({ desktop }: { desktop: DesktopState | null }) {
       </section>
 
       {desktop && <AutostartCard />}
+      <AboutCard />
 
       <div className="form-actions">
         <div className="spacer" />
@@ -162,6 +163,23 @@ function AutostartCard() {
           <strong>Mit Windows starten</strong> – MatBew öffnet sich nach der Anmeldung an Windows.
         </span>
       </label>
+    </section>
+  );
+}
+
+function AboutCard() {
+  const { data } = useApi<ServerInfo>('/server');
+  if (!data) return null;
+  return (
+    <section className="card">
+      <h2>Über MatBew</h2>
+      <p>
+        Version <strong data-testid="app-version">{data.appVersion}</strong>
+      </p>
+      <p className="muted small">
+        Daten: <span className="mono">{data.dataDir}</span>. Eine neue Version installieren Sie mit der Installationsdatei aus den GitHub-Releases über die
+        vorhandene – die Daten bleiben erhalten. MatBew selbst sucht nicht im Internet nach Updates.
+      </p>
     </section>
   );
 }

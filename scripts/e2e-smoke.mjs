@@ -280,6 +280,10 @@ async function main() {
       await page.getByRole('button', { name: 'Jetzt sichern' }).click();
       await page.getByText('Sicherung erstellt.').waitFor();
     }
+    if (tab === 'allgemein') {
+      const version = (await page.getByTestId('app-version').textContent()) ?? '';
+      if (!/^\d+\.\d+\.\d+/.test(version)) throw new Error(`Version fehlt unter Einstellungen → Allgemein: „${version}“`);
+    }
     if (tab === 'scanner') {
       await scan(`MB1.${radio.code}`);
       await page.locator('.scan-log').getByText(radio.number).waitFor();

@@ -94,3 +94,5 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
 - `.github/workflows/check.yml` (Ubuntu): typecheck, test, build, e2e.
 - `.github/workflows/desktop.yml` (Windows): Installer bauen, gepacktes Programm mit
   `desktop:smoke` testen, `MatBew-Setup-*.exe` als Artefakt hochladen.
+  Auf `main` legt der Job `release` für eine neue `version` aus `package.json` das GitHub-Release
+  `v<Version>` an (Installer + `SHA256SUMS.txt`). Gibt es das Release schon, passiert nichts.
