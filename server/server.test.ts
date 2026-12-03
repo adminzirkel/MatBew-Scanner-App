@@ -253,9 +253,56 @@ describe('Datensicherung', () => {
     await expect(call('PUT', '/backups/settings', { secondFolder: '//nas/sicherung' }, t)).rejects.toMatchObject({ status: 400 });
     await expect(call('PUT', '/backups/settings', { folder: 'relativ/ordner' }, t)).rejects.toMatchObject({ status: 400 });
     const second = path.join(dir, 'usb-festplatte');
+    // Zweiter Speicherort nur mit Sicherungspasswort
+    await expect(call('PUT', '/backups/settings', { secondFolder: second }, t)).rejects.toThrow(/Sicherungspasswort/);
+    await call('POST', '/backups/password', { password: 'Sicherung-Geheim-1' }, t);
     await call('PUT', '/backups/settings', { secondFolder: second }, t);
+    await expect(call('POST', '/backups/password', { password: null }, t)).rejects.toMatchObject({ status: 400 });
     await call('POST', '/backups', {}, t);
     expect(fs.readdirSync(second).filter((n) => n.endsWith('.mbk'))).toHaveLength(1);
+  });
+
+  it('meldet Probleme der Datensicherung und holt Sicherungen auf der externen Festplatte nach', async () => {
+    const t = await setup();
+    const ids = async () => (await call<{ issues: { id: string }[] }>('GET', '/status', undefined, t)).issues.map((i) => i.id);
+    // Nach der Einrichtung gibt es sofort eine Sicherung → keine Hinweise
+    expect(await ids()).toEqual([]);
+
+    // Externe Festplatte „nicht angeschlossen“: Ordner unter einer Datei lässt sich nicht anlegen
+    const blocker = path.join(dir, 'laufwerk-e');
+    fs.writeFileSync(blocker, '');
+    const usb = path.join(blocker, 'MatBew-Sicherung');
+    await call('POST', '/backups/password', { password: 'Sicherung-Geheim-1' }, t);
+    await call('PUT', '/backups/settings', { secondFolder: usb }, t);
+    expect(await ids()).toContain('folder-second');
+    await call('POST', '/backups', {}, t);
+    expect(core.config.lastErrorKind).toBe('partial');
+    expect(core.backupStatus().folders.find((f) => f.role === 'second')?.reachable).toBe(false);
+    // Hinweis lässt sich nicht ausblenden
+    await expect(call('POST', '/status/dismiss', { id: 'folder-second' }, t)).rejects.toMatchObject({ status: 400 });
+    // Ohne Fälligkeit wird nicht erneut gesichert …
+    expect(core.backupIfDue()).toBe(false);
+    // … aber sobald die Festplatte da ist
+    fs.rmSync(blocker);
+    expect(core.backupIfDue()).toBe(true);
+    expect(fs.readdirSync(usb).filter((n) => n.endsWith('.mbk'))).toHaveLength(1);
+    expect(await ids()).toEqual([]);
+
+    // Überfällig nach mehr als dem doppelten Intervall
+    const in3Days = Date.now() + 3 * 24 * 3_600_000;
+    expect(core.issues({ now: in3Days }).map((i) => i.id)).toContain('backup-overdue');
+  });
+
+  it('warnt bei ausgeschaltetem BitLocker, Administrator kann ausblenden', async () => {
+    await core.close();
+    core = Core.open({ dataDir: dir, appVersion: 'test', scheduler: false, driveEncryption: () => 'off' });
+    const t = await setup();
+    const status = await call<{ issues: { id: string; dismissible: boolean }[] }>('GET', '/status', undefined, t);
+    const bitlocker = status.issues.find((i) => i.id.startsWith('bitlocker-off-'));
+    expect(bitlocker?.dismissible).toBe(true);
+    await call('POST', '/status/dismiss', { id: bitlocker!.id }, t);
+    expect((await call<{ issues: unknown[] }>('GET', '/status', undefined, t)).issues).toEqual([]);
+    expect(core.backupStatus().dismissed).toContain(bitlocker!.id);
   });
 
   it('bietet keinen Netzwerkzugang an', async () => {

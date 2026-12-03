@@ -3,6 +3,7 @@ import { MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type DashboardData } from '../
 import { Empty } from '../components/Badges';
 import { Icon, type IconName } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
+import { StatusCard } from '../components/StatusIssues';
 import { useApi } from '../lib/api';
 import { formatDate, formatDateTime, formatQuantity, relativeDays, todayIso } from '../lib/format';
 import { useCan, useSession } from '../lib/session';
@@ -49,6 +50,7 @@ export function DashboardPage() {
         }
       />
       {error && <p className="error-box">{error}</p>}
+      <StatusCard />
       {data && (
         <>
           <div className="kpis">

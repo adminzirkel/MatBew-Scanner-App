@@ -239,3 +239,32 @@ export function checkBackupFolder(folder: string, label: string): void {
     throw new Error(`${label}: Netzwerkordner sind nicht erlaubt – alle Daten bleiben auf diesem Rechner. Bitte ein eingebautes oder angeschlossenes Laufwerk wählen (z. B. USB-Festplatte).`);
   }
 }
+
+/** Ordner erreichbar und beschreibbar? (Fehlt die externe Festplatte, ist ihr Laufwerk nicht da.) */
+export function folderReachable(folder: string): boolean {
+  if (!folder || isNetworkPath(folder)) return false;
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.accessSync(folder, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Freier Platz auf dem Laufwerk des Ordners (null, wenn nicht ermittelbar). */
+export function freeBytes(folder: string): number | null {
+  try {
+    const s = fs.statfsSync(folder);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return null;
+  }
+}
+
+/** Laufwerk eines Pfads: „E:“ unter Windows, sonst die Wurzel „/“. */
+export function driveOf(folder: string): string {
+  const root = path.parse(path.resolve(folder)).root;
+  const m = /^([A-Za-z]:)/.exec(root);
+  return m ? m[1]!.toUpperCase() : root || '/';
+}

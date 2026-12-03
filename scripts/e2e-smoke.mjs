@@ -258,6 +258,20 @@ async function main() {
     await shot(page, `einstellungen-${tab}`);
   }
 
+  // Hinweis, wenn die externe Festplatte fehlt (Ordner unter einer Datei lässt sich nicht anlegen)
+  log('Sicherungshinweis');
+  writeFileSync(path.join(dataDir, 'laufwerk-e'), '');
+  await api('POST', '/backups/password', { password: 'Sicherung-Geheim-1' });
+  await api('PUT', '/backups/settings', { secondFolder: path.join(dataDir, 'laufwerk-e', 'MatBew') });
+  await page.goto(`${BASE}#/`);
+  await page.reload(); // Einstellungen wurden direkt über die Schnittstelle geändert
+  await page.getByText('Externe Festplatte anschließen').waitFor();
+  await page.getByRole('link', { name: 'Datensicherung prüfen' }).waitFor();
+  await shot(page, 'uebersicht-sicherungshinweis');
+  await page.goto(`${BASE}#/einstellungen/sicherung`);
+  await page.getByText('nicht angeschlossen', { exact: true }).waitFor();
+  await shot(page, 'sicherung-festplatte-fehlt');
+
   // Dunkles Layout
   log('Dunkles Layout');
   await page.goto(`${BASE}#/`);

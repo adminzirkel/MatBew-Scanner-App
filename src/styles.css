@@ -565,6 +565,11 @@ svg {
   color: var(--warn-text);
 }
 
+.scanner-pill.tone-error {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
 .scanner-pill.tone-muted {
   background: var(--badge-bg);
   color: var(--muted);
@@ -1447,6 +1452,34 @@ h1 .badge {
 .info-box svg,
 .warn-box svg {
   margin-top: 1px;
+}
+
+/* Hinweise zur Datensicherung (Startseite) */
+.status-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.status-issues > div {
+  margin: 0;
+  align-items: center;
+}
+
+.status-issue-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.status-issue-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 /* Detail-/Listenbausteine */

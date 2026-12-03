@@ -356,7 +356,7 @@ export interface BackupSettings {
   /** So viele Sicherungen je Ordner aufbewahren. */
   keep: number;
   folder: string;
-  /** Zweiter Speicherort (z. B. NAS oder USB-Laufwerk), optional. */
+  /** Zweiter Speicherort auf einem Laufwerk dieses Rechners (z. B. externe Festplatte), optional. */
   secondFolder: string;
   /** Sicherungen werden verschlüsselt (Sicherungspasswort gesetzt). */
   encrypted: boolean;
@@ -370,6 +370,33 @@ export interface BackupFile {
   encrypted: boolean;
 }
 
+/** Verschlüsselung eines Laufwerks (BitLocker), soweit Windows sie mitteilt. */
+export type DriveEncryption = 'on' | 'off' | 'suspended' | 'unknown';
+
+export interface BackupFolderState {
+  path: string;
+  role: 'main' | 'second';
+  /** Ordner gerade erreichbar und beschreibbar (externe Festplatte angeschlossen)? */
+  reachable: boolean;
+  /** Letzte erfolgreiche Sicherung in diesen Ordner. */
+  lastBackupAt: string | null;
+  /** Freier Platz auf dem Laufwerk (nur wenn erreichbar). */
+  freeBytes: number | null;
+  /** Laufwerksbuchstabe, z. B. „E:“ (Windows), sonst Wurzel. */
+  drive: string;
+  encryption: DriveEncryption;
+}
+
+/** Hinweis zum Zustand von Datensicherung und Datenschutz (Startseite, Kopfleiste). */
+export interface StatusIssue {
+  id: string;
+  level: 'warn' | 'error';
+  title: string;
+  detail: string;
+  /** Darf ein Administrator den Hinweis ausblenden (z. B. BitLocker auf Windows Home nicht verfügbar)? */
+  dismissible: boolean;
+}
+
 export interface BackupStatus {
   settings: BackupSettings;
   lastBackupAt: string | null;
@@ -377,6 +404,12 @@ export interface BackupStatus {
   files: BackupFile[];
   dataDir: string;
   databaseSize: number;
+  folders: BackupFolderState[];
+  /** Verschlüsselung des Laufwerks mit dem Datenordner. */
+  dataDrive: { drive: string; encryption: DriveEncryption };
+  issues: StatusIssue[];
+  /** Ausgeblendete Hinweise (IDs). */
+  dismissed: string[];
 }
 
 /** Angaben zum Datenspeicher (liegt ausschließlich auf diesem Rechner). */

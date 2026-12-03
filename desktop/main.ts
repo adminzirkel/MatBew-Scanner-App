@@ -10,10 +10,11 @@
  * System nur über die wenigen, geprüften Funktionen in preload.cjs.
  */
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { DriveEncryption } from '../shared/types';
 import type { ApiResponse } from '../server/api';
 import { Core } from '../server/core';
 
@@ -112,11 +113,42 @@ function prepareDataDir(): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// BitLocker-Status der Laufwerke (ohne Administratorrechte, über die Windows-Shell)
+// ---------------------------------------------------------------------------
+
+const encryption = new Map<string, { state: DriveEncryption; at: number }>();
+const pendingChecks = new Set<string>();
+
+/**
+ * System.Volume.BitLockerProtection: 1 = an, 2 = aus, 3 = wird verschlüsselt, 4 = wird entschlüsselt,
+ * 5 = angehalten, 6 = an (gesperrt). Ohne BitLocker (z. B. Windows Home) bleibt der Wert leer.
+ */
+function checkEncryption(drive: string): void {
+  if (process.platform !== 'win32' || !/^[A-Z]:$/.test(drive) || pendingChecks.has(drive)) return;
+  pendingChecks.add(drive);
+  const script = `$v = (New-Object -ComObject Shell.Application).NameSpace('${drive}').Self.ExtendedProperty('System.Volume.BitLockerProtection'); if ($null -eq $v) { 'x' } else { [string]$v }`;
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { windowsHide: true, timeout: 20_000 }, (err, stdout) => {
+    pendingChecks.delete(drive);
+    const v = err ? '' : String(stdout).trim();
+    const state: DriveEncryption = ['1', '3', '6'].includes(v) ? 'on' : ['2', '4'].includes(v) ? 'off' : v === '5' ? 'suspended' : 'unknown';
+    encryption.set(drive, { state, at: Date.now() });
+  });
+}
+
+/** Zwischengespeicherter Stand; im Hintergrund alle 30 Minuten neu abgefragt. */
+function driveEncryption(drive: string): DriveEncryption {
+  const cached = encryption.get(drive);
+  if (!cached || Date.now() - cached.at > 30 * 60_000) checkEncryption(drive);
+  return cached?.state ?? 'unknown';
+}
+
 function startCore(): void {
   coreError = null;
   try {
     prepareDataDir();
-    core = Core.open({ dataDir: dataDir(), appVersion: __APP_VERSION__, log });
+    core = Core.open({ dataDir: dataDir(), appVersion: __APP_VERSION__, log, driveEncryption });
+    driveEncryption(path.parse(dataDir()).root.slice(0, 2).toUpperCase());
   } catch (err) {
     core = null;
     coreError = (err as Error).message;
@@ -189,6 +221,15 @@ async function quit(): Promise<void> {
   try {
     // Bei ungesicherten Änderungen beim Beenden noch eine Sicherung anlegen
     await core?.close({ backup: true });
+    if (core?.closeBackupFailed) {
+      dialog.showMessageBoxSync({
+        type: 'warning',
+        title: 'MatBew – Sicherung fehlgeschlagen',
+        message: 'Die Sicherung beim Beenden ist fehlgeschlagen.',
+        detail: `${core.config.lastError ?? ''}\n\nBitte beim nächsten Start unter Einstellungen → Datensicherung prüfen.`,
+        buttons: ['OK'],
+      });
+    }
   } catch (err) {
     log(`Fehler beim Beenden: ${(err as Error).message}`);
   }

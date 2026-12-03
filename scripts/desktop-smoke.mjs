@@ -107,6 +107,8 @@ try {
     window.matbew.api('PUT', '/backups/settings', { secondFolder: '//nas/sicherung' }, sessionStorage.getItem('matbew-sitzung')),
   );
   check(rejected.status === 400 && /Netzwerk/.test(rejected.body?.error ?? ''), 'Netzwerkordner als Sicherungsziel abgewiesen');
+  const backupInfo = await page.evaluate(() => window.matbew.api('GET', '/backups', undefined, sessionStorage.getItem('matbew-sitzung')));
+  check(backupInfo.status === 200 && Array.isArray(backupInfo.body.issues), `Zustand der Datensicherung abrufbar (BitLocker ${backupInfo.body.dataDrive?.drive}: ${backupInfo.body.dataDrive?.encryption})`);
   await page.evaluate(() => (location.hash = '#/einstellungen/sicherung'));
   await page.getByRole('button', { name: /Jetzt sichern/ }).click();
   await page.getByText('Sicherung erstellt').first().waitFor();

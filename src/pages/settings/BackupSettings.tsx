@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import type { BackupFile, BackupStatus } from '../../../shared/types';
+import type { BackupFile, BackupStatus, DriveEncryption } from '../../../shared/types';
 import { Icon } from '../../components/Icons';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../components/Toast';
 import { ApiError, apiPost, apiPut, errorText, useApi } from '../../lib/api';
 import { getDesktop, type DesktopState } from '../../lib/desktop';
 import { formatBytes, formatDateTime, relativeDays } from '../../lib/format';
+
+const ENCRYPTION_LABEL: Record<DriveEncryption, string> = { on: 'an', off: 'aus', suspended: 'angehalten', unknown: 'nicht ermittelbar' };
 
 type RestoreSource = { kind: 'folder'; file: BackupFile } | { kind: 'upload'; name: string; data: string };
 
@@ -69,11 +71,13 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
   if (error) return <p className="error-box">{error}</p>;
   if (!status) return <p className="muted">Lädt …</p>;
   const s = status.settings;
-  const stale = !status.lastBackupAt || Date.now() - new Date(status.lastBackupAt).getTime() > Math.max(s.intervalHours, 24) * 2 * 3600_000;
+  const hasError = status.issues.some((i) => i.level === 'error');
+  const toggleDismissed = (id: string, dismissed: boolean) =>
+    void run(() => apiPost('/status/dismiss', { id, dismissed }), dismissed ? 'Hinweis ausgeblendet.' : 'Hinweis wieder eingeblendet.');
 
   return (
     <div className="form-stack">
-      <section className={`card ${status.lastError || stale ? 'highlight-danger' : ''}`}>
+      <section className={`card ${hasError ? 'highlight-danger' : ''}`}>
         <div className="card-head">
           <h2>Status</h2>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(() => apiPost('/backups'), 'Sicherung erstellt.')}>
@@ -90,15 +94,73 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
             <strong>{formatBytes(status.databaseSize)}</strong>
           </div>
           <div>
-            <span className="muted small">Verschlüsselung</span>
+            <span className="muted small">Verschlüsselung der Sicherungen</span>
             <strong>{s.encrypted ? 'AES-256 (an)' : 'aus'}</strong>
           </div>
+          {/^[A-Z]:$/.test(status.dataDrive.drive) && (
+            <div>
+              <span className="muted small">BitLocker auf {status.dataDrive.drive}</span>
+              <strong>{ENCRYPTION_LABEL[status.dataDrive.encryption]}</strong>
+            </div>
+          )}
         </div>
-        {status.lastError && (
-          <p className="error-box small">
-            <Icon name="alert" size={16} /> Letzter Fehler: {status.lastError}
+        {status.issues.map((issue) => (
+          <div key={issue.id} className={`${issue.level === 'error' ? 'error-box' : 'warn-box'} small`}>
+            <Icon name="alert" size={16} />
+            <div className="status-issue-text">
+              <strong>{issue.title}</strong>
+              <span>{issue.detail}</span>
+            </div>
+            {issue.dismissible && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => toggleDismissed(issue.id, true)}>
+                Ausblenden
+              </button>
+            )}
+          </div>
+        ))}
+        {status.lastError && !status.issues.some((i) => i.id === 'backup-failed') && (
+          <p className="muted small">Hinweis der letzten Sicherung: {status.lastError}</p>
+        )}
+        {status.dismissed.length > 0 && (
+          <p className="muted small">
+            Ausgeblendet: {status.dismissed.join(', ')}{' '}
+            {status.dismissed.map((id) => (
+              <button key={id} type="button" className="link" onClick={() => toggleDismissed(id, false)}>
+                wieder einblenden
+              </button>
+            ))}
           </p>
         )}
+        <table className="table compact">
+          <thead>
+            <tr>
+              <th>Speicherort</th>
+              <th>Zustand</th>
+              <th>Letzte Sicherung dort</th>
+              <th className="num">Frei</th>
+            </tr>
+          </thead>
+          <tbody>
+            {status.folders.map((f) => (
+              <tr key={f.role}>
+                <td>
+                  <div className="cell-main">{f.role === 'main' ? 'Sicherungsordner' : 'Zweiter Speicherort'}</div>
+                  <div className="cell-sub mono">{f.path}</div>
+                </td>
+                <td>
+                  {f.reachable ? (
+                    <span className="badge badge-ok">{f.role === 'second' ? 'angeschlossen' : 'erreichbar'}</span>
+                  ) : (
+                    <span className={`badge ${f.role === 'second' ? 'badge-warn' : 'badge-danger'}`}>{f.role === 'second' ? 'nicht angeschlossen' : 'nicht erreichbar'}</span>
+                  )}
+                  {f.reachable && f.role === 'second' && /^[A-Z]:$/.test(f.drive) && <div className="cell-sub">BitLocker {ENCRYPTION_LABEL[f.encryption]}</div>}
+                </td>
+                <td className="nowrap">{f.lastBackupAt ? `${formatDateTime(f.lastBackupAt)} (${relativeDays(f.lastBackupAt)})` : 'noch nie'}</td>
+                <td className="num nowrap">{f.freeBytes !== null ? formatBytes(f.freeBytes) : '–'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
         <p className="muted small">
           Alle Daten liegen ausschließlich auf diesem Rechner in <span className="mono">{status.dataDir}</span>.{' '}
           {inApp && (
@@ -124,19 +186,35 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
             </div>
           </label>
           <label className="field wide">
-            <span>Zweiter Speicherort – z. B. USB-Festplatte (empfohlen)</span>
+            <span>Zweiter Speicherort – z. B. externe Festplatte (empfohlen)</span>
             <div className="input-with-btn">
-              <input value={form.secondFolder} onChange={(e) => setForm({ ...form, secondFolder: e.target.value })} className="mono" placeholder="z. B. E:\MatBew-Sicherung" />
+              <input
+                value={form.secondFolder}
+                onChange={(e) => setForm({ ...form, secondFolder: e.target.value })}
+                className="mono"
+                placeholder="z. B. E:\MatBew-Sicherung"
+                disabled={!s.encrypted && !form.secondFolder}
+              />
               {inApp && (
-                <button type="button" className="btn btn-sm" onClick={() => void chooseFolder('secondFolder')}>
+                <button type="button" className="btn btn-sm" disabled={!s.encrypted} onClick={() => void chooseFolder('secondFolder')}>
                   Wählen …
                 </button>
               )}
             </div>
-            {!form.secondFolder ? (
+            {!s.encrypted ? (
+              <small className="hint warn">
+                Für einen zweiten Speicherort ist ein Sicherungspasswort Pflicht – sonst wären die Daten bei Verlust der Festplatte lesbar.{' '}
+                <button type="button" className="link" onClick={() => setPw({ password: '', repeat: '' })}>
+                  Sicherungspasswort festlegen
+                </button>
+              </small>
+            ) : !form.secondFolder ? (
               <small className="hint warn">Ohne zweiten Speicherort gehen bei einem Festplattenschaden auch die Sicherungen verloren.</small>
             ) : (
-              <small className="hint">Nur Laufwerke dieses Rechners – Netzwerkordner sind nicht erlaubt.</small>
+              <small className="hint">
+                Nur Laufwerke dieses Rechners – Netzwerkordner sind nicht erlaubt. Ist die Festplatte nicht angeschlossen, holt MatBew die Sicherung nach,
+                sobald sie wieder da ist.
+              </small>
             )}
           </label>
           <label className="field">
@@ -159,8 +237,9 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
       <section className="card">
         <h2>Verschlüsselung der Sicherungen</h2>
         <p className="muted small">
-          Mit Sicherungspasswort werden alle Sicherungsdateien mit AES-256 verschlüsselt – wichtig, wenn sie auf einem USB-Laufwerk liegen, das auch außer Haus aufbewahrt wird. Das Passwort gut aufbewahren (z. B.
-          versiegelt im Tresor): Ohne es lassen sich verschlüsselte Sicherungen nicht wiederherstellen.
+          Mit Sicherungspasswort werden alle Sicherungsdateien mit AES-256 verschlüsselt – Pflicht für den zweiten Speicherort (externe Festplatte).
+          Das Passwort gut aufbewahren (z. B. versiegelt im Tresor): Ohne es lassen sich verschlüsselte Sicherungen auf einem anderen Rechner nicht
+          wiederherstellen.
         </p>
         <div className="row">
           <button type="button" className="btn" onClick={() => setPw({ password: '', repeat: '' })}>
@@ -170,6 +249,8 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
             <button
               type="button"
               className="btn btn-ghost"
+              disabled={Boolean(s.secondFolder)}
+              title={s.secondFolder ? 'Solange ein zweiter Speicherort eingestellt ist, bleibt die Verschlüsselung an.' : undefined}
               onClick={() =>
                 window.confirm('Verschlüsselung ausschalten? Künftige Sicherungen werden unverschlüsselt gespeichert.') &&
                 void run(() => apiPost('/backups/password', { password: null }), 'Verschlüsselung ausgeschaltet.')

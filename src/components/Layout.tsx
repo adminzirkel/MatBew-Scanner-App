@@ -6,6 +6,7 @@ import { useCan, useSession } from '../lib/session';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { Icon, type IconName } from './Icons';
 import { Modal } from './Modal';
+import { StatusPill } from './StatusIssues';
 import { useToast } from './Toast';
 import { toggleTheme, useTheme } from '../lib/theme';
 
@@ -165,6 +166,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
             />
           </form>
           <div className="topbar-right">
+            <StatusPill />
             <ScannerIndicator />
           </div>
         </header>

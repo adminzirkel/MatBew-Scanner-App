@@ -42,6 +42,12 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
 - `server/`: Datenkern, läuft im Electron-Hauptprozess (Aufruf nur über IPC).
   - `core.ts`: Datenordner, Datenbank öffnen und migrieren, Sicherungen und Zeitplan,
     Änderungsstand (`revision`, für „Sicherung beim Beenden“).
+  - `core.issues()`: Hinweise zu Datensicherung und Datenschutz (`GET /status`, Startseite und
+    Kopfleiste). Dazu gehören überfällige Sicherungen, eine fehlende externe Festplatte,
+    wenig Platz und BitLocker aus. Den BitLocker-Status liefert `desktop/main.ts` über PowerShell
+    (`driveEncryption`).
+  - Ein zweiter Speicherort ist nur mit Sicherungspasswort erlaubt. Ist er wieder erreichbar,
+    holt `backupIfDue` die Sicherung nach.
   - `db.ts`: Schema als `MIGRATIONS`-Liste. Neue Migration nur anhängen, nie ändern
     (`user_version`).
   - `api.ts`: Router `add(method, path, access, handler)`. `access` ist `public`, `auth` oder eine

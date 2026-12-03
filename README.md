@@ -31,7 +31,9 @@ MatBew installiert ist**, und werden automatisch gesichert.
   - Sperre nach Fehlversuchen, automatische Abmeldung, Änderungsprotokoll.
 - **Datensicherung**:
   - Automatisch, beim Beenden und auf Knopfdruck, wahlweise verschlüsselt.
-  - Optional zusätzlich auf ein zweites Laufwerk dieses Rechners, z. B. eine USB-Festplatte.
+  - Optional zusätzlich auf eine externe Festplatte an diesem Rechner (dann immer verschlüsselt).
+  - Hinweise auf der Startseite, wenn eine Sicherung fehlt, die externe Festplatte länger nicht
+    angeschlossen war oder BitLocker aus ist.
   - Wiederherstellen direkt im Programm.
 
 ## Installation
@@ -97,9 +99,19 @@ Unter **Einstellungen → Scanner** gibt es einen Testbereich, der jeden Scan an
   neuesten 30 bleiben erhalten.
 - Zusätzlich wird bei jedem Beenden von MatBew gesichert, wenn sich etwas geändert hat.
 - Mit einem **Sicherungspasswort** werden die Sicherungen mit AES-256-GCM verschlüsselt. Ohne das
-  Passwort lassen sie sich nicht wiederherstellen, also bitte sicher aufbewahren.
-- Ein **zweiter Speicherort** kann eingestellt werden, z. B. eine angeschlossene USB-Festplatte.
+  Passwort lassen sie sich auf einem anderen Rechner nicht wiederherstellen, also bitte sicher
+  aufbewahren.
+- Ein **zweiter Speicherort** kann eingestellt werden, z. B. eine externe Festplatte. Dafür ist ein
+  Sicherungspasswort Pflicht, damit die Daten bei Verlust der Festplatte nicht lesbar sind.
   Netzwerkordner (`\\Server\Freigabe`, verbundene Netzlaufwerke) sind nicht erlaubt.
+- Ist die externe Festplatte nicht angeschlossen, sichert MatBew in den ersten Ordner und holt die
+  Sicherung auf der Festplatte nach, sobald sie wieder angeschlossen ist (Prüfung alle 10 Minuten).
+- **Hinweise auf der Startseite und in der Kopfleiste** erscheinen, wenn
+  - noch keine Sicherung vorhanden ist oder die letzte Sicherung überfällig oder fehlgeschlagen ist,
+  - die externe Festplatte seit mehr als 7 Tagen keine Sicherung bekommen hat,
+  - auf einem Sicherungslaufwerk wenig Platz frei ist,
+  - BitLocker auf dem Laufwerk mit den Daten aus ist. Diesen Hinweis kann ein Administrator
+    ausblenden, z. B. wenn Windows Home kein BitLocker hat.
 - Jede Sicherung wird nach dem Schreiben geprüft.
 - Wiederherstellen geht im Programm. Vorher wird der aktuelle Stand automatisch gesichert.
 

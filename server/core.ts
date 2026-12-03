@@ -10,14 +10,17 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BackupFile, BackupSettings, BackupStatus, ServerInfo } from '../shared/types';
+import type { BackupFile, BackupFolderState, BackupSettings, BackupStatus, DriveEncryption, ServerInfo, StatusIssue } from '../shared/types';
 import { createRouter, type ApiRequest, type ApiResponse } from './api';
 import {
   backupFileName,
   checkBackupFolder,
   decodeBackup,
   deriveBackupKey,
+  driveOf,
   encodeBackup,
+  folderReachable,
+  freeBytes,
   listBackupFiles,
   pruneBackups,
   snapshotDatabase,
@@ -36,6 +39,12 @@ export interface ServerConfig {
   backupKey: BackupKey | null;
   lastBackupAt: string | null;
   lastError: string | null;
+  /** 'partial' = nicht alle Ordner erreichbar, 'failed' = gar nicht gesichert. */
+  lastErrorKind: 'partial' | 'failed' | null;
+  /** Letzte erfolgreiche Sicherung je Ordner. */
+  folderBackups: Record<string, string>;
+  /** Vom Administrator ausgeblendete Hinweise. */
+  dismissed: string[];
   highWater: Record<string, number>;
 }
 
@@ -45,6 +54,24 @@ export interface CoreOptions {
   log?: (message: string) => void;
   /** Automatische Sicherungen planen (in Tests aus). */
   scheduler?: boolean;
+  /** Verschlüsselung (BitLocker) eines Laufwerks – liefert die Programmhülle unter Windows. */
+  driveEncryption?: (drive: string) => DriveEncryption;
+}
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** Ab so vielen Tagen ohne Sicherung auf der externen Festplatte erscheint ein Hinweis. */
+export const SECOND_FOLDER_REMIND_DAYS = 7;
+
+function ago(iso: string, now: number): string {
+  const days = Math.floor((now - Date.parse(iso)) / DAY);
+  if (days <= 0) return 'heute';
+  if (days === 1) return 'gestern';
+  return `vor ${days} Tagen`;
+}
+
+function formatMb(bytes: number): string {
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1).replace('.', ',')} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
 }
 
 function defaultConfig(dataDir: string): ServerConfig {
@@ -53,6 +80,9 @@ function defaultConfig(dataDir: string): ServerConfig {
     backupKey: null,
     lastBackupAt: null,
     lastError: null,
+    lastErrorKind: null,
+    folderBackups: {},
+    dismissed: [],
     highWater: {},
   };
 }
@@ -70,6 +100,9 @@ export class Core {
   private readonly log: (m: string) => void;
   private readonly route: (req: ApiRequest) => Promise<ApiResponse>;
   private timer: NodeJS.Timeout | null = null;
+  private readonly driveEncryption: (drive: string) => DriveEncryption;
+  /** Ist die Sicherung beim Beenden fehlgeschlagen? (für den Hinweis der Programmhülle) */
+  closeBackupFailed = false;
   /** Fehlversuche bei der Anmeldung (Schutz gegen Durchprobieren). */
   readonly loginFailures = new Map<string, { count: number; since: number }>();
 
@@ -77,6 +110,7 @@ export class Core {
     this.dataDir = opts.dataDir;
     this.appVersion = opts.appVersion;
     this.log = opts.log ?? (() => undefined);
+    this.driveEncryption = opts.driveEncryption ?? (() => 'unknown');
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.config = this.readConfig();
     this.highWater = {
@@ -115,6 +149,9 @@ export class Core {
         backupKey: stored.backupKey ?? null,
         lastBackupAt: stored.lastBackupAt ?? null,
         lastError: stored.lastError ?? null,
+        lastErrorKind: stored.lastErrorKind ?? (stored.lastError ? 'failed' : null),
+        folderBackups: { ...(stored.folderBackups ?? {}) },
+        dismissed: Array.isArray(stored.dismissed) ? stored.dismissed.filter((d) => typeof d === 'string') : [],
         highWater: { ...(stored.highWater ?? {}) },
       };
     } catch {
@@ -156,22 +193,133 @@ export class Core {
     return [this.config.backup.folder, this.config.backup.secondFolder].filter((f) => f && f.trim());
   }
 
-  backupStatus(): BackupStatus {
-    const files = this.backupFolders().flatMap((f) => listBackupFiles(f));
-    let databaseSize = 0;
+  private databaseSize(): number {
     try {
-      databaseSize = fs.statSync(this.dbFile).size;
+      return fs.statSync(this.dbFile).size;
     } catch {
-      // ignorieren
+      return 0;
     }
+  }
+
+  folderStates(): BackupFolderState[] {
+    const out: BackupFolderState[] = [];
+    const add = (p: string, role: BackupFolderState['role']) => {
+      if (!p.trim()) return;
+      const reachable = folderReachable(p);
+      const drive = driveOf(p);
+      out.push({
+        path: p,
+        role,
+        reachable,
+        lastBackupAt: this.config.folderBackups[p] ?? null,
+        freeBytes: reachable ? freeBytes(p) : null,
+        drive,
+        encryption: reachable ? this.driveEncryption(drive) : 'unknown',
+      });
+    };
+    add(this.config.backup.folder, 'main');
+    add(this.config.backup.secondFolder, 'second');
+    return out;
+  }
+
+  backupStatus(): BackupStatus {
+    const folders = this.folderStates();
+    const files = this.backupFolders()
+      .flatMap((f) => listBackupFiles(f))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const dataDrive = driveOf(this.dataDir);
     return {
       settings: { ...this.config.backup, encrypted: Boolean(this.config.backupKey) },
       lastBackupAt: this.config.lastBackupAt,
       lastError: this.config.lastError,
-      files: files.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      files,
       dataDir: this.dataDir,
-      databaseSize,
+      databaseSize: this.databaseSize(),
+      folders,
+      dataDrive: { drive: dataDrive, encryption: this.driveEncryption(dataDrive) },
+      issues: this.issues({ folders, files }),
+      dismissed: [...this.config.dismissed],
     };
+  }
+
+  /**
+   * Hinweise zu Datensicherung und Datenschutz. Ausgeblendete (dismissible) Hinweise werden nur
+   * mit `includeDismissed` geliefert.
+   */
+  issues(opts: { now?: number; folders?: BackupFolderState[]; files?: BackupFile[]; includeDismissed?: boolean } = {}): StatusIssue[] {
+    const now = opts.now ?? Date.now();
+    const folders = opts.folders ?? this.folderStates();
+    const issues: StatusIssue[] = [];
+    const add = (issue: Omit<StatusIssue, 'dismissible'> & { dismissible?: boolean }) => issues.push({ dismissible: false, ...issue });
+    const c = this.config;
+    const hours = c.backup.intervalHours;
+
+    // Wann zuletzt gesichert?
+    if (!c.lastBackupAt) {
+      add({ id: 'backup-none', level: 'error', title: 'Noch keine Datensicherung', detail: 'Bitte jetzt eine Sicherung anlegen.' });
+    } else {
+      const age = now - Date.parse(c.lastBackupAt);
+      if (hours > 0 && age > Math.max(2 * hours, hours + 12) * HOUR) {
+        add({ id: 'backup-overdue', level: 'error', title: 'Datensicherung überfällig', detail: `Die letzte Sicherung war ${ago(c.lastBackupAt, now)}.` });
+      } else if (hours === 0 && age > 7 * DAY) {
+        add({ id: 'backup-manual-old', level: 'warn', title: 'Lange nicht gesichert', detail: `Die automatische Sicherung ist aus, die letzte Sicherung war ${ago(c.lastBackupAt, now)}.` });
+      }
+    }
+    if (c.lastErrorKind === 'failed' && c.lastError) {
+      add({ id: 'backup-failed', level: 'error', title: 'Letzte Sicherung fehlgeschlagen', detail: c.lastError });
+    }
+
+    // Speicherorte
+    const newest = (opts.files ?? []).reduce((max, f) => Math.max(max, f.size), 0) || this.databaseSize();
+    for (const f of folders) {
+      if (f.role === 'main' && !f.reachable) {
+        add({ id: 'folder-main', level: 'error', title: 'Sicherungsordner nicht erreichbar', detail: `${f.path} kann nicht beschrieben werden.` });
+      }
+      if (f.role === 'second' && !f.reachable) {
+        const old = !f.lastBackupAt || now - Date.parse(f.lastBackupAt) > SECOND_FOLDER_REMIND_DAYS * DAY;
+        if (old) {
+          add({
+            id: 'folder-second',
+            level: 'warn',
+            title: 'Externe Festplatte anschließen',
+            detail: `${f.lastBackupAt ? `Die letzte Sicherung auf ${f.path} war ${ago(f.lastBackupAt, now)}.` : `Auf ${f.path} wurde noch nie gesichert.`} Sobald die Festplatte angeschlossen ist, sichert MatBew automatisch.`,
+          });
+        }
+      }
+      if (f.reachable && f.freeBytes !== null && f.freeBytes < Math.max(3 * newest, 200 * 1024 ** 2)) {
+        add({ id: `space-${f.role}`, level: 'warn', title: `Wenig Speicherplatz auf ${f.drive}`, detail: `Nur noch ${formatMb(f.freeBytes)} frei für Sicherungen (${f.path}).` });
+      }
+    }
+
+    // Datenschutz: Sicherungen außer Haus nur verschlüsselt, Datenlaufwerk mit BitLocker
+    if (c.backup.secondFolder.trim() && !c.backupKey) {
+      add({
+        id: 'second-unencrypted',
+        level: 'error',
+        title: 'Sicherungen unverschlüsselt',
+        detail: 'Für den zweiten Speicherort ist ein Sicherungspasswort Pflicht – sonst sind die Daten bei Verlust der Festplatte lesbar.',
+      });
+    }
+    const drive = driveOf(this.dataDir);
+    const enc = this.driveEncryption(drive);
+    if (enc === 'off' || enc === 'suspended') {
+      add({
+        id: `bitlocker-${enc}-${drive}`,
+        level: 'warn',
+        title: enc === 'off' ? `BitLocker ist auf Laufwerk ${drive} aus` : `BitLocker ist auf Laufwerk ${drive} angehalten`,
+        detail: 'Bei Diebstahl des Rechners oder der Festplatte wären die Daten lesbar. BitLocker in den Windows-Einstellungen einschalten (bei Windows Home: „Geräteverschlüsselung“).',
+        dismissible: true,
+      });
+    }
+    return opts.includeDismissed ? issues : issues.filter((i) => !(i.dismissible && c.dismissed.includes(i.id)));
+  }
+
+  setDismissed(id: string, dismissed: boolean): void {
+    const set = new Set(this.config.dismissed);
+    if (dismissed) set.add(id);
+    else set.delete(id);
+    this.config.dismissed = [...set].slice(-50);
+    this.writeConfig();
   }
 
   /** Sicherung in alle eingestellten Ordner schreiben, prüfen und alte aufräumen. */
@@ -202,26 +350,35 @@ export class Core {
         }
       }
       if (!written.length) throw new Error(errors.join('; '));
-      this.config.lastBackupAt = new Date().toISOString();
+      const at = new Date().toISOString();
+      this.config.lastBackupAt = at;
+      for (const w of written) this.config.folderBackups[w.folder] = at;
       this.backupRevision = this.revision;
       this.config.lastError = errors.length ? `Nicht alle Ordner erreichbar: ${errors.join('; ')}` : null;
+      this.config.lastErrorKind = errors.length ? 'partial' : null;
       this.writeConfig();
       this.log(`Sicherung erstellt: ${name}`);
       return written;
     } catch (err) {
       this.config.lastError = (err as Error).message;
+      this.config.lastErrorKind = 'failed';
       this.writeConfig();
       this.log(`Sicherung fehlgeschlagen: ${(err as Error).message}`);
       throw err;
     }
   }
 
-  /** Automatisch sichern, wenn das eingestellte Intervall abgelaufen ist. */
+  /**
+   * Automatisch sichern, wenn das eingestellte Intervall abgelaufen ist – oder sobald ein
+   * Speicherort wieder erreichbar ist, der länger nicht gesichert wurde (externe Festplatte
+   * angeschlossen).
+   */
   backupIfDue(now = Date.now()): boolean {
     const hours = this.config.backup.intervalHours;
     if (!hours || !this.backupFolders().length) return false;
-    const last = this.config.lastBackupAt ? Date.parse(this.config.lastBackupAt) : 0;
-    if (now - last < hours * 3_600_000) return false;
+    const due = (iso: string | null | undefined) => !iso || now - Date.parse(iso) >= hours * HOUR;
+    const folderDue = this.backupFolders().some((f) => due(this.config.folderBackups[f]) && folderReachable(f));
+    if (!due(this.config.lastBackupAt) && !folderDue) return false;
     try {
       this.backupNow();
       return true;
@@ -287,6 +444,7 @@ export class Core {
         this.backupNow('beim-beenden');
       } catch {
         // Fehler steht in lastError
+        this.closeBackupFailed = true;
       }
     }
     this.db.close();

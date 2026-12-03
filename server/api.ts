@@ -132,6 +132,12 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     seedDefaults(db());
     audit({ ...ctx, userName: username }, 'setup', 'server', '', 'Ersteinrichtung abgeschlossen');
     core.bump();
+    // Gleich eine erste Sicherung anlegen
+    try {
+      core.backupNow('einrichtung');
+    } catch {
+      // Fehler erscheint als Hinweis
+    }
     return login(db(), username, String(admin.password), client);
   });
 
@@ -489,6 +495,18 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   // ---------------------------------------------------------------- Datenspeicher & Sicherung (Admin)
   add('GET', '/server', 'admin', () => core.serverInfo());
   add('GET', '/backups', 'admin', () => core.backupStatus());
+  // Hinweise zu Datensicherung und Datenschutz – für alle sichtbar (Startseite, Kopfleiste)
+  add('GET', '/status', 'auth', () => ({ issues: core.issues() }), { allowPasswordChange: true });
+  add('POST', '/status/dismiss', 'admin', ({ body, ctx }) => {
+    const b = obj(body);
+    const issueId = str(b.id, { required: 'Hinweis', max: 100 });
+    const issue = core.issues({ includeDismissed: true }).find((i) => i.id === issueId);
+    if (issue && !issue.dismissible) throw badRequest('Dieser Hinweis kann nicht ausgeblendet werden.');
+    const dismissed = b.dismissed !== false;
+    core.setDismissed(issueId, dismissed);
+    audit(ctx, 'update', 'backup', '', `Hinweis „${issue?.title ?? issueId}“ ${dismissed ? 'ausgeblendet' : 'wieder eingeblendet'}`);
+    return { issues: core.issues() };
+  });
   add('POST', '/backups', 'admin', ({ ctx }) => {
     try {
       const files = core.backupNow('manuell');
@@ -508,6 +526,9 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     } catch (err) {
       throw badRequest((err as Error).message);
     }
+    if (secondFolder && !core.config.backupKey) {
+      throw badRequest('Für einen zweiten Speicherort bitte zuerst ein Sicherungspasswort festlegen – sonst wären die Daten bei Verlust der Festplatte lesbar.');
+    }
     core.updateBackupSettings({
       ...(b.intervalHours === undefined ? {} : { intervalHours: int(b.intervalHours, 'Intervall', { min: 0, max: 24 * 30 }) }),
       ...(b.keep === undefined ? {} : { keep: int(b.keep, 'Anzahl', { min: 1, max: 1000 }) }),
@@ -521,6 +542,9 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const b = obj(body);
     const password = b.password ? String(b.password) : null;
     if (password && password.length < 10) throw badRequest('Das Sicherungspasswort muss mindestens 10 Zeichen lang sein.');
+    if (!password && core.config.backup.secondFolder.trim()) {
+      throw badRequest('Solange ein zweiter Speicherort eingestellt ist, bleiben die Sicherungen verschlüsselt. Bitte zuerst den zweiten Speicherort entfernen.');
+    }
     core.setBackupPassword(password);
     audit(ctx, 'update', 'backup', '', password ? 'Sicherungspasswort gesetzt (Sicherungen werden verschlüsselt)' : 'Sicherungsverschlüsselung ausgeschaltet');
     return core.backupStatus();
