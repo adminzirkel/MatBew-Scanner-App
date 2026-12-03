@@ -2025,6 +2025,155 @@ h1 .badge {
   place-items: center;
 }
 
+/* -------------------------------------------------------------- Inventur */
+
+.stocktake-running {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.stocktake-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    transform 0.12s,
+    box-shadow 0.12s,
+    border-color 0.12s;
+}
+
+.stocktake-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-lg);
+  border-color: var(--primary);
+}
+
+.stocktake-card h2 {
+  margin: 0;
+}
+
+.progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.progress > div {
+  height: 100%;
+  background: var(--primary);
+  border-radius: inherit;
+  transition: width 0.25s;
+}
+
+.stocktake-top {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+  align-items: start;
+}
+
+.stocktake-scan form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.stocktake-progress > .row {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.stocktake-progress h2 {
+  margin: 0;
+}
+
+.stocktake-progress > p {
+  margin: 12px 0 0;
+}
+
+.stocktake-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 0;
+}
+
+.stocktake-figures > div {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+}
+
+.stocktake-figures dt {
+  font-size: 0.8rem;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.stocktake-figures dd {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
+.scan-result svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.scan-result-ok {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.scan-result-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.scan-result-error {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.seg-count {
+  margin-left: 3px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.table td.num .cell-sub {
+  justify-content: flex-end;
+}
+
+.row-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row-actions .btn + .btn {
+  margin-left: 6px;
+}
+
 /* -------------------------------------------------------------- Anmeldung / Einrichtung */
 
 .auth-screen {
@@ -2962,6 +3111,40 @@ h1 .badge {
 .sheet-lines .mono {
   font-family: Consolas, 'Courier New', monospace;
   font-size: 9pt;
+}
+
+/* Inventurprotokoll */
+.sheet-section {
+  margin-bottom: 5mm;
+}
+
+.sheet-section h2 {
+  font-size: 11pt;
+  font-weight: 700;
+  margin: 0 0 1.5mm;
+  break-after: avoid;
+}
+
+.sheet-section h2 span {
+  font-weight: 400;
+  color: #4b5563;
+}
+
+.sheet-section .sheet-nr {
+  width: 22mm;
+  white-space: nowrap;
+}
+
+.sheet-section .sheet-lines th.num {
+  text-align: right;
+}
+
+.sheet-lines .sheet-blank {
+  width: 30mm;
+}
+
+.sheet-lines td.sheet-blank {
+  border-bottom-color: #111827;
 }
 
 .sheet-count {

@@ -57,6 +57,7 @@ interface MaterialRow {
   status: MaterialStatus;
   custom: string;
   label_printed_at: string | null;
+  last_seen_at: string | null;
   created_at: string;
   updated_at: string;
   issued_qty: number;
@@ -98,6 +99,7 @@ export function toMaterial(row: MaterialRow): Material {
     hasPhoto: row.has_photo === 1,
     issuedQty: Math.round(row.issued_qty * 1000) / 1000,
     labelPrintedAt: row.label_printed_at,
+    lastSeenAt: row.last_seen_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

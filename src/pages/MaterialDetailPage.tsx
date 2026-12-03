@@ -88,6 +88,7 @@ export function MaterialDetailPage() {
       return [f.label, (f.type === 'date' ? formatDate(v) : f.type === 'checkbox' ? (v === '1' ? 'Ja' : v ? 'Nein' : '') : v) || '–'] as [string, React.ReactNode];
     }),
     ['QR-Code', <span className="mono">{formatCode(m.code)}</span>],
+    ['Zuletzt bei Inventur', m.lastSeenAt ? formatDateTime(m.lastSeenAt) : '–'],
     ['Etikett gedruckt', m.labelPrintedAt ? formatDateTime(m.labelPrintedAt) : <span className="badge badge-warn">noch nicht</span>],
     ['Angelegt', formatDateTime(m.createdAt)],
   ];

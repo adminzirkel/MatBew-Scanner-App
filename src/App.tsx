@@ -24,6 +24,8 @@ import { PersonDetailPage, PersonsPage } from './pages/PersonsPage';
 import { ReturnPage } from './pages/ReturnPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
+import { StocktakePage } from './pages/StocktakePage';
+import { StocktakesPage } from './pages/StocktakesPage';
 
 interface Hello {
   app: string;
@@ -170,6 +172,8 @@ export function App() {
               <Route path="/personen" element={<PersonsPage />} />
               <Route path="/personen/import" element={<ImportPage kind="persons" />} />
               <Route path="/personen/:id" element={<PersonDetailPage />} />
+              <Route path="/inventur" element={<StocktakesPage />} />
+              <Route path="/inventur/:id" element={<StocktakePage />} />
               <Route path="/etiketten" element={<LabelsPage />} />
               <Route path="/etiketten/drucken" element={<LabelPrintPage />} />
               <Route path="/etiketten/layout/:id" element={<LabelEditorPage />} />

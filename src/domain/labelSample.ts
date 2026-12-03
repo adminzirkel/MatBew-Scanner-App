@@ -31,6 +31,7 @@ export function sampleMaterial(meta: Meta): Material {
     hasPhoto: false,
     issuedQty: 0,
     labelPrintedAt: null,
+    lastSeenAt: null,
     createdAt: now,
     updatedAt: now,
   };

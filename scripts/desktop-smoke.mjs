@@ -112,6 +112,16 @@ try {
   await page.getByRole('heading', { name: '1 Person importiert' }).waitFor();
   const imported = await page.evaluate(() => window.matbew.api('GET', '/persons?search=M%C3%BCller', undefined, sessionStorage.getItem('matbew-sitzung')));
   check(imported.body?.[0]?.firstName === 'Jörg', 'CSV-Import (ANSI-Datei mit Umlauten)');
+  // Inventur: beginnen und ein Material über die Nummer erfassen
+  await page.evaluate(() => (location.hash = '#/inventur'));
+  await page.getByRole('button', { name: 'Inventur beginnen' }).click();
+  await page.getByLabel('Lagerort').selectOption({ label: 'Alle Lagerorte' });
+  await page.getByRole('button', { name: 'Beginnen', exact: true }).click();
+  const camera = await page.evaluate(() => window.matbew.api('GET', '/materials?search=W%C3%A4rmebild', undefined, sessionStorage.getItem('matbew-sitzung')));
+  await page.getByLabel('Nummer oder Code').fill(camera.body[0].number);
+  await page.getByLabel('Nummer oder Code').press('Enter');
+  await page.locator('.scan-result-ok').getByText(/Wärmebildkamera erfasst/).waitFor();
+  check(true, 'Inventur begonnen, Material erfasst');
   const printers = await page.evaluate(() => window.matbew.printers());
   check(Array.isArray(printers), `Druckerliste abrufbar (${printers.length} Drucker)`);
   check(existsSync(join(dataDir, 'matbew.sqlite')), 'Datenbank liegt im Datenordner');
@@ -180,7 +190,9 @@ try {
   await page.getByText('Wärmebildkamera').waitFor();
   await page.evaluate(() => (location.hash = '#/personen'));
   await page.getByText('Vogel').first().waitFor();
-  check(true, 'Daten nach dem Neustart vorhanden');
+  await page.evaluate(() => (location.hash = '#/inventur'));
+  await page.locator('.stocktake-card').getByText('1 von 1 erfasst', { exact: false }).waitFor();
+  check(true, 'Daten nach dem Neustart vorhanden (auch die laufende Inventur)');
   await run.app.close();
   run = null;
 

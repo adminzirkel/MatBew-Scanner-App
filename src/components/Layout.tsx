@@ -35,6 +35,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/material', label: 'Material', icon: 'box' },
       { to: '/personen', label: 'Personen', icon: 'users' },
       { to: '/etiketten', label: 'Etiketten', icon: 'tag' },
+      { to: '/inventur', label: 'Inventur', icon: 'clipboard' },
     ],
   },
   { items: [{ to: '/einstellungen', label: 'Einstellungen', icon: 'settings' }] },
