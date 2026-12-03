@@ -28,9 +28,6 @@ export function ScannerSettings() {
       if (r.kind === 'material') {
         ok = true;
         result = `${r.material.number} – ${r.material.name}${r.via === 'old-code' ? ' (alter QR-Code!)' : ''}`;
-      } else if (r.kind === 'person') {
-        ok = true;
-        result = `Person: ${r.person.lastName}, ${r.person.firstName}`;
       } else {
         const code = parseMaterialCode(normalizeScan(scan.raw));
         result = code ? `MatBew-Code ${formatCode(code)} – nicht vergeben` : 'Kein MatBew-Code (z. B. Seriennummer oder Fremdcode)';

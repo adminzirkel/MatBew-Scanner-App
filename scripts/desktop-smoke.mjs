@@ -100,18 +100,18 @@ try {
   await page.getByRole('heading', { name: /Wärmebildkamera/ }).waitFor();
   check(true, 'Material angelegt');
   // CSV-Import über die echte Dateiauswahl, Datei in ANSI (Windows-1252) wie aus älterem Excel
-  await page.evaluate(() => (location.hash = '#/personen/import'));
+  await page.evaluate(() => (location.hash = '#/material/import'));
   await page.getByTestId('import-file').setInputFiles({
-    name: 'Personen.csv',
+    name: 'Bestand.csv',
     mimeType: 'text/csv',
-    buffer: Buffer.from('Name;Vorname;Abteilung\r\nMüller;Jörg;Lager\r\n', 'latin1'),
+    buffer: Buffer.from('Bezeichnung;VersNr\r\nSchraubstock Größe 3;5120-12-111-2222\r\n', 'latin1'),
   });
   await page.getByRole('button', { name: 'Prüfen', exact: true }).click();
-  await page.getByRole('button', { name: '1 Person importieren' }).click();
-  await page.getByRole('button', { name: '1 Person anlegen' }).click();
-  await page.getByRole('heading', { name: '1 Person importiert' }).waitFor();
-  const imported = await page.evaluate(() => window.matbew.api('GET', '/persons?search=M%C3%BCller', undefined, sessionStorage.getItem('matbew-sitzung')));
-  check(imported.body?.[0]?.firstName === 'Jörg', 'CSV-Import (ANSI-Datei mit Umlauten)');
+  await page.getByRole('button', { name: '1 Material importieren' }).click();
+  await page.getByRole('button', { name: '1 Material anlegen' }).click();
+  await page.getByRole('heading', { name: '1 Material importiert' }).waitFor();
+  const imported = await page.evaluate(() => window.matbew.api('GET', '/materials?search=Schraubstock', undefined, sessionStorage.getItem('matbew-sitzung')));
+  check(imported.body?.[0]?.name === 'Schraubstock Größe 3' && imported.body[0].supplyNumber === '5120-12-111-2222', 'CSV-Import (ANSI-Datei mit Umlauten)');
   // Inventur: beginnen und ein Material über die Nummer erfassen
   await page.evaluate(() => (location.hash = '#/inventur'));
   await page.getByRole('button', { name: 'Inventur beginnen' }).click();
@@ -164,11 +164,12 @@ try {
   check(restoredNames.includes('Wärmebildkamera') && !restoredNames.includes('Nach der Sicherung'), 'Sicherungsdatei von außerhalb wiederhergestellt');
 
   console.log('4) Beenden mit Sicherung');
-  await page.evaluate(() => (location.hash = '#/personen'));
-  await page.getByRole('button', { name: 'Person anlegen' }).click();
-  await page.getByLabel('Nachname *').fill('Vogel');
-  await page.getByRole('button', { name: 'Speichern' }).click();
-  await page.getByRole('heading', { name: /Vogel/ }).waitFor();
+  await page.evaluate(() => (location.hash = '#/ausgabe'));
+  await page.getByLabel('Material suchen').fill('Schraubstock');
+  await page.locator('.suggestion').getByText('Schraubstock Größe 3').click();
+  await page.getByLabel('Empfänger Zeile 1', { exact: true }).fill('Fw Vogel');
+  await page.getByRole('button', { name: 'Ausgabe buchen' }).click();
+  await page.getByRole('heading', { name: /Ausgabe A-\d{4}-0001 gebucht/ }).waitFor();
   await run.app.close();
   run = null;
   const backups = existsSync(join(dataDir, 'Sicherungen')) ? readdirSync(join(dataDir, 'Sicherungen')).filter((f) => f.endsWith('.mbk')) : [];
@@ -188,9 +189,10 @@ try {
   await page.getByText('Guten').first().waitFor();
   await page.evaluate(() => (location.hash = '#/material'));
   await page.getByText('Wärmebildkamera').waitFor();
-  await page.evaluate(() => (location.hash = '#/personen'));
-  await page.getByText('Vogel').first().waitFor();
+  await page.evaluate(() => (location.hash = '#/ausgaben'));
+  await page.getByText('Fw Vogel').first().waitFor();
   await page.evaluate(() => (location.hash = '#/inventur'));
+  // der ausgegebene Schraubstock wird in der Inventur nicht als offen gezählt
   await page.locator('.stocktake-card').getByText('1 von 1 erfasst', { exact: false }).waitFor();
   check(true, 'Daten nach dem Neustart vorhanden (auch die laufende Inventur)');
   await run.app.close();

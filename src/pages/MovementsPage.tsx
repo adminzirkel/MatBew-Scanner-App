@@ -77,7 +77,7 @@ export function MovementsPage() {
         </select>
         <div className="search-box">
           <Icon name="search" />
-          <input type="search" placeholder="Material, Person, Ausgabe, Bearbeiter …" value={search} onChange={(e) => setParam('suche', e.target.value)} aria-label="Bewegungen durchsuchen" />
+          <input type="search" placeholder="Material, Empfänger, Ausgabe, Bearbeiter …" value={search} onChange={(e) => setParam('suche', e.target.value)} aria-label="Bewegungen durchsuchen" />
         </div>
       </div>
       {error && <p className="error-box">{error}</p>}
@@ -92,7 +92,7 @@ export function MovementsPage() {
                 <th>Art</th>
                 <th>Material</th>
                 <th className="num">Menge</th>
-                <th>Person / Ausgabe</th>
+                <th>Empfänger / Ausgabe</th>
                 <th>Bearbeiter</th>
               </tr>
             </thead>
@@ -118,7 +118,7 @@ export function MovementsPage() {
                   </td>
                   <td className="num">{m.quantity ? formatQuantity(m.quantity) : ''}</td>
                   <td>
-                    {m.personId ? <Link to={`/personen/${m.personId}`}>{m.personName}</Link> : m.personName}
+                    {m.recipient}
                     {m.issueId && (
                       <div className="cell-sub">
                         <Link to={`/ausgaben/${m.issueId}`}>{m.issueNumber}</Link>

@@ -1,5 +1,5 @@
 /**
- * CSV-Import von Material oder Personen: Datei wählen → Spalten zuordnen → prüfen → importieren.
+ * CSV-Import von Material: Datei wählen → Spalten zuordnen → prüfen → importieren.
  * Die Datei wird hier gelesen; Umwandlung, Prüfung und Dublettenerkennung übernimmt der Datenkern.
  */
 import { useMemo, useRef, useState } from 'react';
@@ -45,15 +45,6 @@ const TEXT: Record<
     plural: 'Materialien',
     api: '/import/materials',
     template: 'MatBew-Vorlage-Material.csv',
-  },
-  persons: {
-    title: 'Personen importieren',
-    back: '/personen',
-    backLabel: 'Personen',
-    singular: 'Person',
-    plural: 'Personen',
-    api: '/import/persons',
-    template: 'MatBew-Vorlage-Personen.csv',
   },
 };
 
@@ -203,7 +194,7 @@ export function ImportPage({ kind }: { kind: ImportKind }) {
               </button>
             )}
             <Link to={text.back} className="btn">
-              Zu {text.backLabel === 'Material' ? 'den Materialien' : 'den Personen'}
+              Zu den Materialien
             </Link>
             <button type="button" className="btn btn-ghost" onClick={reset}>
               Weitere Datei importieren

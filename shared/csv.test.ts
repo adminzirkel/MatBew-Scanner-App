@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decodeCsvBytes, parseCsv, toCsv } from './csv';
-import { MATERIAL_IMPORT_FIELDS, PERSON_IMPORT_FIELDS, suggestMapping } from './importSpec';
+import { MATERIAL_IMPORT_FIELDS, suggestMapping } from './importSpec';
 
 describe('CSV lesen', () => {
   it('liest den eigenen Export wieder ein (Semikolon, BOM, Anführungszeichen, entschärfte Formeln)', () => {
@@ -44,7 +44,18 @@ describe('CSV lesen', () => {
       '',
       '',
     ]);
-    // „Name“ gehört bei Personen zum Nachnamen, ein Feld nur einmal
-    expect(suggestMapping(['Name', 'Vorname', 'Abteilung', 'Nachname'], PERSON_IMPORT_FIELDS)).toEqual(['lastName', 'firstName', 'unit', '']);
+    // Versorgungsnummer unter üblichen Überschriften, ein Feld nur einmal
+    expect(suggestMapping(['VersNr', 'Fertigungsnummer', 'Versorgungsnummer'], MATERIAL_IMPORT_FIELDS)).toEqual(['supplyNumber', 'serialNumber', '']);
+  });
+});
+
+describe('Ausgabeliste: Seiten', () => {
+  it('verteilt Zeilen auf 19 + 21 je Seite und füllt mit Leerzeilen auf', async () => {
+    const { paginateSheet } = await import('./issueSheet');
+    expect(paginateSheet([]).map((p) => p.length)).toEqual([19]);
+    const pages = paginateSheet(Array.from({ length: 25 }, (_, i) => i));
+    expect(pages.map((p) => p.length)).toEqual([19, 21]);
+    expect(pages[1]!.filter((r) => r !== null)).toEqual([19, 20, 21, 22, 23, 24]);
+    expect(paginateSheet(Array.from({ length: 40 }, (_, i) => i)).map((p) => p.length)).toEqual([19, 21]);
   });
 });

@@ -47,8 +47,8 @@ export interface MovementInput {
   materialNumber: string;
   materialName: string;
   quantity: number;
-  personId?: number | null;
-  personName?: string;
+  /** Empfänger (bei Ausgabe und Rücknahme). */
+  recipient?: string;
   issueId?: number | null;
   issueNumber?: string;
   note?: string;
@@ -68,8 +68,8 @@ export function addMovement(ctx: Ctx, m: MovementInput): void {
       m.materialNumber,
       m.materialName,
       m.quantity,
-      m.personId ?? null,
-      m.personName ?? '',
+      null,
+      (m.recipient ?? '').slice(0, 300),
       m.issueId ?? null,
       m.issueNumber ?? '',
       ctx.userName,
@@ -90,17 +90,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultLoanDays: null,
   autoLogoutMinutes: 30,
   issueSheet: {
-    title: 'Materialausgabe',
-    intro: 'Folgendes Material wurde ausgegeben:',
-    terms:
-      'Der Empfänger bestätigt mit seiner Unterschrift den Erhalt des oben aufgeführten Materials in einwandfreiem Zustand. ' +
-      'Das Material ist pfleglich zu behandeln und spätestens zum angegebenen Rückgabedatum vollständig zurückzugeben. ' +
-      'Verlust oder Beschädigung sind unverzüglich zu melden.',
-    signatureIssuer: 'Ausgegeben durch',
-    signatureRecipient: 'Empfangen durch',
-    footer: '',
-    showLogo: true,
-    showSerial: true,
+    title: 'Materialausgabeliste',
+    unitName: '',
+    formCode: 'Bw-2522/V-02.04',
   },
 };
 
@@ -110,7 +102,11 @@ export function getSettings(db: DB): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
-    issueSheet: { ...DEFAULT_SETTINGS.issueSheet, ...(stored.issueSheet ?? {}) },
+    issueSheet: {
+      title: stored.issueSheet?.title && stored.issueSheet.title !== 'Materialausgabe' ? stored.issueSheet.title : DEFAULT_SETTINGS.issueSheet.title,
+      unitName: stored.issueSheet?.unitName ?? DEFAULT_SETTINGS.issueSheet.unitName,
+      formCode: stored.issueSheet?.formCode ?? DEFAULT_SETTINGS.issueSheet.formCode,
+    },
   };
 }
 

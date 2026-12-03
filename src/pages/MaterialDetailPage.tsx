@@ -79,7 +79,7 @@ export function MaterialDetailPage() {
     ['Hersteller', m.manufacturer || '–'],
     ['Modell / Typ', m.model || '–'],
     ...(m.kind === 'single' ? ([['Seriennummer', m.serialNumber || '–']] as [string, React.ReactNode][]) : []),
-    ['Inventarnummer', m.inventoryNumber || '–'],
+    ['Versorgungsnummer', m.supplyNumber || '–'],
     ['Kaufdatum', formatDate(m.purchaseDate) || '–'],
     ['Preis', m.price !== null ? m.price.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }) : '–'],
     ['Nächste Prüfung', formatDate(m.inspectionDue) || '–'],
@@ -220,12 +220,9 @@ export function MaterialDetailPage() {
                     <tr key={l.id}>
                       <td>
                         <Link to={`/ausgaben/${l.issueId}`} className="cell-main">
-                          {l.personName}
+                          {l.recipient || 'ohne Empfänger'}
                         </Link>
-                        <div className="cell-sub">
-                          {l.issueNumber}
-                          {l.personUnit ? ` · ${l.personUnit}` : ''}
-                        </div>
+                        <div className="cell-sub">{l.issueNumber}</div>
                       </td>
                       <td>
                         {formatQuantity(l.quantity - l.returnedQty)} {l.unit}
@@ -274,7 +271,7 @@ export function MaterialDetailPage() {
                     <span className={`mv mv-${mv.type}`}>{MOVEMENT_LABELS[mv.type]}</span>
                     <div>
                       <div>
-                        {mv.personName && <strong>{mv.personName} </strong>}
+                        {mv.recipient && <strong>{mv.recipient} </strong>}
                         {mv.issueNumber && (
                           <Link to={`/ausgaben/${mv.issueId}`} className="muted">
                             {mv.issueNumber}

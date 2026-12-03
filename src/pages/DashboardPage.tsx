@@ -97,12 +97,9 @@ export function DashboardPage() {
                           </td>
                           <td>
                             <Link to={`/ausgaben/${l.issueId}`} className="cell-main">
-                              {l.personName}
+                              {l.recipient || 'ohne Empfänger'}
                             </Link>
-                            <div className="cell-sub">
-                              {l.issueNumber}
-                              {l.personUnit ? ` · ${l.personUnit}` : ''}
-                            </div>
+                            <div className="cell-sub">{l.issueNumber}</div>
                           </td>
                           <td>{relativeDays(l.issuedAt)}</td>
                           <td>{l.dueAt ? <span className={overdue ? 'badge badge-danger' : ''}>{formatDate(l.dueAt)}</span> : <span className="muted">–</span>}</td>
@@ -166,7 +163,7 @@ export function DashboardPage() {
                           {m.materialId ? <Link to={`/material/${m.materialId}`}>{m.materialName}</Link> : m.materialName}{' '}
                           <span className="muted">{m.materialNumber}</span>
                         </td>
-                        <td>{m.personName}</td>
+                        <td>{m.recipient}</td>
                         <td className="muted">{m.userName}</td>
                       </tr>
                     ))}

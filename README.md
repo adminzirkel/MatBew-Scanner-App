@@ -7,7 +7,7 @@ MatBew installiert ist**, und werden automatisch gesichert.
 
 ## Funktionen
 
-- **Material**: Bezeichnung, Kategorie, Lagerort, Hersteller, Modell, Seriennummer, Inventarnummer,
+- **Material**: Bezeichnung, Kategorie, Lagerort, Hersteller, Modell, Seriennummer, Versorgungsnummer,
   Anschaffung, Preis, Prüftermin, Foto, Notizen und frei definierbare Zusatzfelder. Einzelstücke
   oder Mengenartikel mit Mindestbestand, auch Verbrauchsmaterial.
 - **QR-Codes**: `MB1.` + 10 Zeichen. Jeder Code wird nur einmal vergeben, auch nicht nach dem
@@ -18,15 +18,15 @@ MatBew installiert ist**, und werden automatisch gesichert.
   Foto, Bild und Rahmen; freie Größe und Vorlagen. Gedruckt wird auf Etikettendrucker (ein Etikett
   pro Seite), auf A4-Etikettenbögen (z. B. Avery Zweckform, mit Startposition und
   Feinjustierung) oder auf Normalpapier.
-- **Ausgabe und Rücknahme**: Person wählen, Material scannen, fertig. Teilrückgaben,
+- **Ausgabe und Rücknahme**: Material scannen, Empfänger je Zeile eintragen, buchen. Personen werden
+  nicht verwaltet; früher eingetragene Empfänger erscheinen nur als Vorschläge. Teilrückgaben,
   Rückgabefristen und Überfällig-Hinweise sind möglich.
-- **Materialausgabeliste**: Wird beim Ausgeben erzeugt und auf A4 zum Unterschreiben gedruckt oder
-  als PDF gespeichert. Texte, Bedingungen und Logo lassen sich einstellen. Unterschriebene Listen
-  werden vermerkt.
-- **CSV-Import**: Vorhandene Material- und Personenlisten aus Excel übernehmen (Material bzw.
-  Personen → **CSV-Import**). Spalten werden automatisch zugeordnet, deutsche Datums- und
-  Zahlenformate erkannt und Dubletten (gleiche Serien-, Inventar- oder Personalnummer)
-  übersprungen. Vor dem Import zeigt eine Prüfung jede Zeile mit Ergebnis; importiert wird ganz
+- **Materialausgabeliste**: Nach Vordruck Bw-2522/V-02.04 (A4 quer), wird beim Ausgeben erzeugt und
+  zum Unterschreiben gedruckt oder als PDF gespeichert. Alle Zeilen bleiben änderbar, Empfänger
+  lassen sich wie in Excel herunterziehen (siehe [Materialausgabeliste](#materialausgabeliste)).
+- **CSV-Import**: Vorhandene Materiallisten aus Excel übernehmen (Material → **CSV-Import**).
+  Spalten werden automatisch zugeordnet, deutsche Datums- und Zahlenformate erkannt und Dubletten
+  (gleiche Seriennummer) übersprungen. Vor dem Import zeigt eine Prüfung jede Zeile mit Ergebnis; importiert wird ganz
   oder gar nicht, vorher wird automatisch gesichert. Danach lassen sich die Etiketten der neuen
   Materialien direkt drucken.
 - **Inventur per Scanner**: Lagerort wählen, alles scannen, Mengenartikel zählen. MatBew zeigt
@@ -34,8 +34,7 @@ MatBew installiert ist**, und werden automatisch gesichert.
   lassen sich gezählte Mengen und Lagerorte übernehmen; das Inventurprotokoll wird auf A4 zum
   Unterschreiben gedruckt (siehe [Inventur](#inventur)).
 - **Übersichten**: Startseite mit Kennzahlen; außerdem offene, überfällige und unsignierte
-  Ausgaben, eine Bewegungsliste (alle Aus- und Rückgaben, Export als CSV) und Personen samt
-  ausgeliehenem Material.
+  Ausgaben und eine Bewegungsliste (alle Aus- und Rückgaben mit Empfänger, Export als CSV).
 - **Benutzer und Rechte**:
   - Rollen: Administrator, Lager (Ausgabe & Pflege), Nur lesen.
   - Sperre nach Fehlversuchen, automatische Abmeldung, Änderungsprotokoll.
@@ -183,10 +182,41 @@ Pro Lagerort läuft höchstens eine Inventur gleichzeitig.
 
 ## Materialausgabeliste
 
-Die Liste ist vorerst nach einem eigenen Entwurf gestaltet: Kopf mit Logo, Empfängerdaten,
-Positionen mit Rückgabespalte, Bedingungen und Unterschriften für Ausgabe und Rückgabe.
-Die Texte lassen sich unter **Einstellungen → Ausgabeliste** anpassen. Die **endgültige Vorlage
-folgt noch** und wird dann übernommen.
+Die Liste folgt dem Vordruck **Bw-2522/V-02.04** (DIN A4 quer): Seite 1 mit Überschrift und
+Einheit/Teileinheit hat 19 Zeilen, jede weitere Seite 21 Zeilen. Freie Zeilen bleiben für
+Handeinträge leer. In der Fußzeile stehen Formularnummer, Seite und die Nummer der Ausgabe in MatBew.
+
+| Spalte | Inhalt |
+| --- | --- |
+| Menge | automatisch (bei Mengenartikeln mit Einheit, wenn nicht „Stück“) |
+| Versorgungsartikelbezeichnung | automatisch: Bezeichnung des Materials |
+| Versorgungsnummer/Fertigungsnummer/Y-Nummer | automatisch: Seriennummer, sonst Versorgungsnummer |
+| Empfänger (Dienstgrad, Name) | je Zeile eintragen, Vorschläge aus früheren Ausgaben |
+| Unterschrift | von Hand |
+| Datum, Namenszeichen – Ausgabe | automatisch: Ausgabedatum; Namenszeichen von Hand |
+| Datum, Namenszeichen – Rückgabe | Rückgabedatum, sobald zurückgebucht („Verbrauch“ bei Verbrauchsmaterial) |
+
+So wird gearbeitet:
+
+1. **Material ausgeben**: Einheit/Teileinheit, Zweck und Rückgabefrist eintragen, Material scannen
+   oder suchen. Ein zweiter Scan desselben Mengenartikels erhöht die Menge; mit **+** entsteht eine
+   weitere Zeile für einen anderen Empfänger.
+2. **Empfänger eintragen** wie in Excel: in die erste Zeile schreiben und das Kästchen unten rechts
+   in der Zelle nach unten ziehen (Doppelklick: bis zur letzten Zeile). Strg+D übernimmt den Wert
+   der Zeile darüber. Alternativ Zeilen markieren (Umschalt für Bereiche) und Empfänger oder Datum
+   für alle markierten setzen. Das funktioniert in jeder Spalte.
+3. **Buchen und drucken**. Die Liste wird unterschrieben und abgelegt, der Vermerk „unterschrieben“
+   wird in MatBew gesetzt.
+4. **Korrigieren**: Auf der Seite der Ausgabe bleiben alle Zeilen änderbar und werden sofort
+   gespeichert. Eine geänderte Menge wird auch im Bestand gebucht. Material lässt sich ergänzen
+   (scannen oder suchen) und Zeilen lassen sich stornieren, solange nichts davon zurückgegeben
+   wurde. Eine als unterschrieben vermerkte Liste ist gegen versehentliche Änderungen gesperrt
+   („Trotzdem bearbeiten“).
+
+Überschrift, Vorschlag für die Einheit/Teileinheit und Formularnummer stehen unter
+**Einstellungen → Ausgabeliste**.
+
+Die **Rücknahme** läuft per Scan oder über die Suche nach Empfänger, Ausgabeliste oder Material.
 
 ## Entwicklung
 

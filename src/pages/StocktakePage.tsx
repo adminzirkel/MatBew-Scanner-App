@@ -288,7 +288,7 @@ export function StocktakePage() {
         </div>
         <div className="search-box">
           <Icon name="search" />
-          <input type="search" placeholder="Nummer, Bezeichnung, Person …" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Inventur durchsuchen" />
+          <input type="search" placeholder="Nummer, Bezeichnung, Empfänger …" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Inventur durchsuchen" />
         </div>
       </div>
 

@@ -20,7 +20,6 @@ import { MaterialDetailPage } from './pages/MaterialDetailPage';
 import { MaterialFormPage } from './pages/MaterialFormPage';
 import { MaterialsPage } from './pages/MaterialsPage';
 import { MovementsPage } from './pages/MovementsPage';
-import { PersonDetailPage, PersonsPage } from './pages/PersonsPage';
 import { ReturnPage } from './pages/ReturnPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
@@ -169,9 +168,6 @@ export function App() {
               <Route path="/material/import" element={<ImportPage kind="materials" />} />
               <Route path="/material/:id" element={<MaterialDetailPage />} />
               <Route path="/material/:id/bearbeiten" element={<MaterialFormPage />} />
-              <Route path="/personen" element={<PersonsPage />} />
-              <Route path="/personen/import" element={<ImportPage kind="persons" />} />
-              <Route path="/personen/:id" element={<PersonDetailPage />} />
               <Route path="/inventur" element={<StocktakesPage />} />
               <Route path="/inventur/:id" element={<StocktakePage />} />
               <Route path="/etiketten" element={<LabelsPage />} />

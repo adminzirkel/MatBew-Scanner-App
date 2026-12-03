@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseMaterialCode, qrPayload } from '../shared/qrCode';
-import type { Issue, LoginResult, Material, MaterialDetail, Person, ScanLookup } from '../shared/types';
+import type { Issue, LoginResult, Material, MaterialDetail, ScanLookup } from '../shared/types';
 import type { ApiResponse } from './api';
 import { backupsToKeep, decodeBackup, encodeBackup, deriveBackupKey, isNetworkPath, PasswordRequiredError } from './backup';
 import { Core } from './core';
@@ -127,33 +127,32 @@ describe('Ausgabe und Rücknahme', () => {
     const [radio] = await call<Material[]>('POST', '/materials', { name: 'Funkgerät' }, t);
     const [cable] = await call<Material[]>('POST', '/materials', { name: 'Kabel', kind: 'bulk', quantity: 10, unit: 'Stück' }, t);
     const [battery] = await call<Material[]>('POST', '/materials', { name: 'Batterie AA', kind: 'bulk', quantity: 50, consumable: true }, t);
-    const person = await call<Person>('POST', '/persons', { rank: 'Hptm', firstName: 'Max', lastName: 'Mustermann', unit: '1./Test', badge: 'AUSWEIS-7' }, t);
-    return { t, radio: radio!, cable: cable!, battery: battery!, person };
+    return { t, radio: radio!, cable: cable!, battery: battery! };
   }
 
   it('bucht aus und wieder ein, Einzelstück nur einmal', async () => {
-    const { t, radio, cable, battery, person } = await prepare();
+    const { t, radio, cable, battery } = await prepare();
+    const to = 'Hptm Mustermann';
     const issue = await call<Issue>(
       'POST',
       '/issues',
       {
-        personId: person.id,
         dueAt: '2030-01-31',
         purpose: 'Übung',
         lines: [
-          { materialId: radio.id, quantity: 1 },
-          { materialId: cable.id, quantity: 4 },
-          { materialId: battery.id, quantity: 8 },
+          { materialId: radio.id, quantity: 1, recipient: to },
+          { materialId: cable.id, quantity: 4, recipient: to },
+          { materialId: battery.id, quantity: 8, recipient: to },
         ],
       },
       t,
     );
     expect(issue.number).toMatch(/^A-\d{4}-0001$/);
-    expect(issue.personName).toBe('Hptm Max Mustermann');
+    expect(issue.recipients).toBe('Hptm Mustermann');
     expect(issue.closedAt).toBeNull();
 
-    await expect(call('POST', '/issues', { personId: person.id, lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/bereits ausgegeben/);
-    await expect(call('POST', '/issues', { personId: person.id, lines: [{ materialId: cable.id, quantity: 7 }] }, t)).rejects.toThrow(/nur 6/);
+    await expect(call('POST', '/issues', { lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/bereits ausgegeben \(A-\d{4}-0001, Hptm Mustermann\)/);
+    await expect(call('POST', '/issues', { lines: [{ materialId: cable.id, quantity: 7 }] }, t)).rejects.toThrow(/nur 6/);
 
     const detail = await call<MaterialDetail>('GET', `/materials/${cable.id}`, undefined, t);
     expect(detail.material.issuedQty).toBe(4);
@@ -175,10 +174,9 @@ describe('Ausgabe und Rücknahme', () => {
     const r = await call<MaterialDetail>('GET', `/materials/${radio.id}`, undefined, t);
     expect(r.material.status).toBe('defect');
     expect(r.material.issuedQty).toBe(0);
-    await expect(call('POST', '/issues', { personId: person.id, lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/nicht einsatzbereit/);
-
-    const persons = await call<{ kind: string }>('GET', '/scan?code=AUSWEIS-7', undefined, t);
-    expect(persons.kind).toBe('person');
+    await expect(call('POST', '/issues', { lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/nicht einsatzbereit/);
+    // Personen werden nicht verwaltet
+    await expect(call('GET', '/persons', undefined, t)).rejects.toMatchObject({ status: 404 });
 
     const movements = await call<{ type: string }[]>('GET', '/movements', undefined, t);
     expect(movements.filter((m) => m.type === 'issue')).toHaveLength(2);

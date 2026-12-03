@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ImportCheckResult, ImportResult } from '../shared/importSpec';
-import type { LoginResult, Material, Meta, Person } from '../shared/types';
+import type { LoginResult, Material, Meta } from '../shared/types';
 import { Core } from './core';
 import { normalizeNumberDe, parseDateDe } from './importer';
 
@@ -176,31 +176,5 @@ describe('CSV-Import', () => {
       /Höchstens 5000/,
     );
     expect(await call<Material[]>('GET', '/materials', undefined, t)).toHaveLength(1);
-  });
-
-  it('importiert Personen und erkennt Dubletten', async () => {
-    const t = await setup();
-    await call('POST', '/persons', { firstName: 'Erika', lastName: 'Beispiel', unit: 'Logistik' }, t);
-    const persons = [
-      { lastName: 'Mustermann, Max', unit: 'Werkstatt', personnelNo: 'P-1' },
-      { firstName: 'Erika', lastName: 'beispiel', unit: 'logistik' },
-      { firstName: 'Moritz', lastName: 'Muster', personnelNo: 'p-1' },
-      { firstName: 'Ohne', lastName: '' },
-      { firstName: 'Anna', lastName: 'Probe', badge: 'A-7' },
-    ];
-    const check = await call<ImportCheckResult>('POST', '/import/persons/check', { rows: persons }, t);
-    expect(check.rows.map((r) => r.status)).toEqual(['ok', 'duplicate', 'duplicate', 'error', 'ok']);
-    const result = await call<ImportResult>('POST', '/import/persons', { rows: persons }, t);
-    expect(result.createdIds).toHaveLength(2);
-    const list = await call<Person[]>('GET', '/persons', undefined, t);
-    expect(list.find((p) => p.lastName === 'Mustermann')).toMatchObject({
-      firstName: 'Max',
-      unit: 'Werkstatt',
-      personnelNo: 'P-1',
-    });
-    const exported = await call<{ content: string }>('GET', '/export/persons', undefined, t);
-    expect(exported.content).toContain('Mustermann');
-    const audit = await call<{ summary: string }[]>('GET', '/audit?limit=5', undefined, t);
-    expect(audit.some((a) => a.summary === 'CSV-Import: 2 Personen angelegt, 3 Zeilen übersprungen')).toBe(true);
   });
 });
