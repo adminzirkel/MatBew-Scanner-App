@@ -57,8 +57,10 @@ export async function ensureCertificate(dir: string, serverName: string): Promis
     notBeforeDate: new Date(now.getTime() - 86_400_000),
     notAfterDate: new Date(now.getTime() + 10 * 365 * 86_400_000),
     extensions: [
-      { name: 'basicConstraints', cA: false },
-      { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+      // Selbst signierte Wurzel: Der Arbeitsplatz vertraut genau diesem Zertifikat (ca + Fingerabdruck).
+      // Ohne keyCertSign lehnt BoringSSL (Electron) das Zertifikat als eigenen Aussteller ab.
+      { name: 'basicConstraints', cA: true, critical: true },
+      { name: 'keyUsage', digitalSignature: true, keyCertSign: true, critical: true },
       { name: 'extKeyUsage', serverAuth: true },
       {
         name: 'subjectAltName',

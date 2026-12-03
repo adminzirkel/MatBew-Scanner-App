@@ -124,8 +124,7 @@ function ModeSetup({ desktop, onDone }: { desktop: DesktopState; onDone: () => v
           }}
         >
           <p className="muted">
-            Adresse des Server-PCs (Rechnername oder IP-Adresse, optional mit Port). Sie steht auf dem Server unter Einstellungen →
-            Verbindung.
+            Adresse des Server-PCs (Rechnername oder IP-Adresse, optional mit Port). Sie steht auf dem Server unter Einstellungen → Server & Netzwerk.
           </p>
           <label className="field">
             <span>Server-Adresse</span>
@@ -147,7 +146,7 @@ function ModeSetup({ desktop, onDone }: { desktop: DesktopState; onDone: () => v
             <p>
               Gefunden: <strong>{probe.serverName}</strong> ({probe.host}:{probe.port}, Version {probe.version})
             </p>
-            <p>Bitte den Fingerabdruck mit der Anzeige auf dem Server vergleichen (Einstellungen → Verbindung):</p>
+            <p>Bitte den Fingerabdruck mit der Anzeige auf dem Server vergleichen (Einstellungen → Server & Netzwerk):</p>
             <p className="fingerprint">{probe.fingerprint}</p>
             <p className="muted small">
               Nur wenn beide übereinstimmen, ist sichergestellt, dass sich dieser Arbeitsplatz mit dem richtigen Server verbindet. Die

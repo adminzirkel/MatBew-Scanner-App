@@ -459,6 +459,18 @@ export function LabelEditorPage() {
         </span>
         {dirty && <span className="badge badge-warn">Nicht gespeichert</span>}
         <div className="spacer" />
+        <div className="editor-zoom">
+          <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.max(0.5, z - 0.5))} aria-label="Verkleinern">
+            −
+          </button>
+          <span>{Math.round(zoom * 100)} %</span>
+          <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.min(12, z + 0.5))} aria-label="Vergrößern">
+            +
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={fit}>
+            Einpassen
+          </button>
+        </div>
         <button type="button" className="icon-btn" onClick={undo} disabled={!canUndo} title="Rückgängig (Strg+Z)">
           <Icon name="undo" />
         </button>
@@ -504,18 +516,6 @@ export function LabelEditorPage() {
                 )}
               />
             </div>
-          </div>
-          <div className="editor-zoom" onPointerDown={(e) => e.stopPropagation()}>
-            <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.max(0.5, z - 0.5))} aria-label="Verkleinern">
-              −
-            </button>
-            <span>{Math.round(zoom * 100)} %</span>
-            <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.min(12, z + 0.5))} aria-label="Vergrößern">
-              +
-            </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={fit}>
-              Einpassen
-            </button>
           </div>
           <div className="editor-hint muted small" onPointerDown={(e) => e.stopPropagation()}>
             Ziehen zum Verschieben · Ecke ziehen für Größe · Pfeiltasten 0,5 mm (mit Umschalt 0,1 mm) · Alt beim Ziehen: feines Raster · Entf löscht

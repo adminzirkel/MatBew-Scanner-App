@@ -1,0 +1,283 @@
+/**
+ * Ende-zu-Ende-Rauchtest im Browser (Playwright/Chromium):
+ * Datenserver (frische Testdaten) + Vite-Vorschau des Builds starten, dann die wichtigsten Abläufe
+ * durchklicken – Einrichtung, Material anlegen, Ausgabe per Scanner-Eingabe, Ausgabeliste,
+ * Rücknahme, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
+ *
+ *   npm run build && node scripts/bundle.mjs dev && npm run e2e
+ *   E2E_SHOTS=<Ordner> legt die Bildschirmfotos woanders ab (Standard: .e2e/).
+ */
+import { spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const shots = path.resolve(process.env.E2E_SHOTS ?? path.join(root, '.e2e'));
+mkdirSync(shots, { recursive: true });
+const dataDir = mkdtempSync(path.join(os.tmpdir(), 'matbew-e2e-'));
+const API_PORT = 47911;
+const WEB_PORT = 4179;
+const BASE = `http://127.0.0.1:${WEB_PORT}/`;
+
+const procs = [];
+function start(cmd, args, env) {
+  const p = spawn(cmd, args, { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  p.stdout.on('data', (d) => process.env.E2E_VERBOSE && process.stdout.write(`[${cmd}] ${d}`));
+  p.stderr.on('data', (d) => process.env.E2E_VERBOSE && process.stderr.write(`[${cmd}] ${d}`));
+  procs.push(p);
+  return p;
+}
+
+async function waitFor(url, timeoutMs = 30000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try {
+      const r = await fetch(url);
+      if (r.status < 500) return;
+    } catch {
+      // noch nicht bereit
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Zeitüberschreitung: ${url}`);
+}
+
+function cleanup() {
+  for (const p of procs) p.kill('SIGTERM');
+  try {
+    rmSync(dataDir, { recursive: true, force: true });
+  } catch {
+    // ignorieren
+  }
+}
+
+let step = 0;
+async function shot(page, name) {
+  step += 1;
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: path.join(shots, `${String(step).padStart(2, '0')}-${name}.png`), fullPage: false });
+}
+
+const errors = [];
+let browser = null;
+
+const t0 = Date.now();
+const log = (m) => console.log(`[e2e ${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`);
+
+async function main() {
+  log('Starte Datenserver und Vorschau');
+  start('node', ['build/dev-server.cjs'], { MATBEW_DATA_DIR: dataDir, MATBEW_DEV_PORT: String(API_PORT) });
+  start('npx', ['vite', 'preview', '--port', String(WEB_PORT), '--strictPort', '--host', '127.0.0.1'], { MATBEW_DEV_API: `http://127.0.0.1:${API_PORT}` });
+  await waitFor(`http://127.0.0.1:${API_PORT}/api/hello`);
+  await waitFor(BASE);
+  log('Server bereit, starte Browser');
+
+  browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+  await context.addInitScript(() => {
+    window.__printed = 0;
+    window.print = () => {
+      window.__printed += 1;
+    };
+  });
+  context.setDefaultTimeout(15000);
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !/401|Failed to load resource/.test(m.text())) errors.push(`console: ${m.text()}`);
+  });
+
+  // ------------------------------------------------------------ Einrichtung
+  log('Einrichtung');
+  await page.goto(BASE);
+  await page.getByText('Organisation und Administrator').waitFor();
+  await page.getByLabel('Name der Organisation').fill('Materialgruppe Nord');
+  await page.getByLabel('Anzeigename').fill('Anna Admin');
+  await page.getByLabel('Passwort (mind. 8 Zeichen)').fill('Sicher-1234');
+  await page.getByLabel('Passwort wiederholen').fill('Sicher-1234');
+  await shot(page, 'einrichtung');
+  await page.getByRole('button', { name: 'Einrichtung abschließen' }).click();
+  await page.getByText('Guten').first().waitFor();
+
+  const api = (method, p, body) =>
+    page.evaluate(
+      async ({ method, p, body }) => {
+        const token = sessionStorage.getItem('matbew-sitzung');
+        const r = await fetch(`/api${p}`, {
+          method,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const data = await r.json();
+        if (r.status !== 200) throw new Error(`${method} ${p}: ${data.error}`);
+        return data;
+      },
+      { method, p, body },
+    );
+
+  // ------------------------------------------------------------ Testdaten
+  log('Testdaten');
+  const meta = await api('GET', '/meta');
+  const cat = (name) => meta.categories.find((c) => c.name.startsWith(name))?.id ?? null;
+  const base = {
+    kind: 'single', quantity: 1, unit: 'Stück', consumable: false, minQuantity: null, locationId: meta.locations[0]?.id ?? null,
+    manufacturer: '', model: '', serialNumber: '', inventoryNumber: '', purchaseDate: null, price: null, inspectionDue: null,
+    description: '', notes: '', status: 'active', custom: {},
+  };
+  await api('POST', '/materials', { material: { ...base, name: 'Akkuschrauber 18 V', categoryId: cat('Werkzeug'), manufacturer: 'Makita', serialNumber: 'MK-55821' } });
+  await api('POST', '/materials', { material: { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funk'), manufacturer: 'Sepura', model: 'SC20' }, count: 3 });
+  await api('POST', '/materials', { material: { ...base, name: 'Warnweste Gr. L', kind: 'bulk', quantity: 40, minQuantity: 10, categoryId: cat('Schutz') } });
+  await api('POST', '/materials', { material: { ...base, name: 'Kabelbinder 300 mm', kind: 'bulk', quantity: 500, unit: 'Stück', consumable: true, categoryId: cat('Verbrauch') } });
+  await api('POST', '/materials', { material: { ...base, name: 'Messgerät Isolation', categoryId: cat('Elektronik'), inspectionDue: '2020-01-01', status: 'repair' } });
+  await api('POST', '/persons', { rank: '', firstName: 'Lena', lastName: 'Becker', unit: 'Logistik', personnelNo: '1042', phone: '0151 234567', email: '', badge: 'AUSWEIS-1042', note: '' });
+  await api('POST', '/persons', { rank: 'OFw', firstName: 'Tom', lastName: 'Krüger', unit: 'Fernmelder', personnelNo: '2077', phone: '', email: '', badge: '', note: '' });
+
+  // ------------------------------------------------------------ Material anlegen (Oberfläche)
+  log('Material anlegen');
+  await page.goto(`${BASE}#/material/neu`);
+  await page.getByLabel('Bezeichnung *').fill('Stromerzeuger 2,2 kW');
+  await page.getByLabel('Hersteller', { exact: true }).fill('Honda');
+  await page.getByRole('textbox', { name: /^Seriennummer/ }).fill('EU22-778812');
+  await shot(page, 'material-anlegen');
+  await page.getByRole('button', { name: 'Anlegen' }).click();
+  await page.getByRole('heading', { name: 'Etiketten drucken' }).waitFor();
+  await shot(page, 'etiketten-drucken');
+  await page.getByRole('button', { name: /^Drucken$/ }).click();
+  await page.getByText('Druckauftrag gesendet').waitFor();
+  if ((await page.evaluate(() => window.__printed)) < 1) throw new Error('Etikettendruck wurde nicht ausgelöst');
+
+  await page.getByText('A4-Etikettenbogen').click();
+  await shot(page, 'etiketten-bogen');
+
+  // ------------------------------------------------------------ Übersicht und Liste
+  log('Listen');
+  await page.goto(`${BASE}#/material`);
+  await page.getByText('Akkuschrauber 18 V').waitFor();
+  await shot(page, 'materialliste');
+
+  const materials = await api('GET', '/materials');
+  const drill = materials.find((m) => m.name === 'Akkuschrauber 18 V');
+  const radio = materials.find((m) => m.name === 'Handfunkgerät HRT');
+  const vest = materials.find((m) => m.name === 'Warnweste Gr. L');
+  const ties = materials.find((m) => m.name === 'Kabelbinder 300 mm');
+
+  await page.goto(`${BASE}#/material/${drill.id}`);
+  await page.getByRole('heading', { name: /Akkuschrauber/ }).waitFor();
+  await shot(page, 'material-detail');
+
+  // ------------------------------------------------------------ Ausgabe mit Scanner (Tastatur-Modus)
+  log('Ausgabe');
+  const scan = async (text) => {
+    await page.keyboard.type(text, { delay: 6 });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+  };
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan('AUSWEIS-1042'); // Ausweis der Person
+  await page.getByText('Lena Becker').first().waitFor();
+  await scan(`MB1.${drill.code}`);
+  await scan(`MB1.${radio.code}`);
+  await scan(`MB1.${vest.code}`);
+  await scan(`MB1.${vest.code}`);
+  await scan(`MB1.${ties.code}`);
+  await page.getByText('Akkuschrauber 18 V').waitFor();
+  const rows = await page.locator('.table.cart tbody tr').count();
+  if (rows !== 4) throw new Error(`Erwartet 4 Positionen im Warenkorb, gefunden ${rows}`);
+  await page.getByLabel('Zweck / Einsatz').fill('Übung Nord');
+  await shot(page, 'ausgabe');
+  await page.getByRole('button', { name: 'Ausgabe buchen' }).click();
+  await page.getByText(/Ausgabe A-\d{4}-0001 gebucht/).first().waitFor();
+  await shot(page, 'ausgabe-gebucht');
+  await page.getByRole('link', { name: 'Ausgabeliste drucken' }).click();
+  await page.getByRole('heading', { name: /Ausgabe/ }).first().waitFor();
+  await page.waitForFunction(() => window.__printed >= 2, null, { timeout: 5000 });
+  await shot(page, 'ausgabe-detail');
+  await page.emulateMedia({ media: 'print' });
+  await page.pdf({ path: path.join(shots, 'ausgabeliste.pdf'), format: 'A4', margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' } });
+  await page.emulateMedia({ media: 'screen' });
+
+  // ------------------------------------------------------------ Rücknahme
+  log('Rücknahme');
+  await page.goto(`${BASE}#/ruecknahme`);
+  await page.getByRole('heading', { name: 'Rücknahme' }).waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${drill.code}`);
+  await page.locator('.table.cart').getByText('Akkuschrauber 18 V').waitFor();
+  await shot(page, 'ruecknahme');
+  await page.getByRole('button', { name: 'Rücknahme buchen' }).click();
+  await page.getByText('vollständig zurückgegeben').or(page.getByText('noch Teile offen')).first().waitFor();
+
+  // ------------------------------------------------------------ Weitere Seiten
+  log('Weitere Seiten');
+  for (const [hash, name, text] of [
+    ['#/', 'uebersicht', 'Aktuell ausgegeben'],
+    ['#/ausgaben', 'ausgaben', 'Ausgaben'],
+    ['#/bewegungen', 'bewegungen', 'Bewegungen'],
+    ['#/personen', 'personen', 'Lena Becker'],
+    ['#/etiketten', 'etiketten', 'Standard'],
+  ]) {
+    await page.goto(`${BASE}${hash}`);
+    await page.getByText(text).first().waitFor();
+    await shot(page, name);
+  }
+
+  // Etiketten-Editor: Element verschieben und speichern
+  log('Etiketten-Editor');
+  const layouts = await api('GET', '/label-layouts');
+  await page.goto(`${BASE}#/etiketten/layout/${layouts[0].id}`);
+  await page.locator('.el-overlay').first().waitFor();
+  const overlay = page.locator('.el-overlay').nth(1);
+  const box = await overlay.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 12, { steps: 6 });
+  await page.mouse.up();
+  await page.getByText('Nicht gespeichert').waitFor();
+  await shot(page, 'etiketten-editor');
+  await page.getByRole('button', { name: 'Speichern' }).click();
+  await page.getByText('Layout gespeichert.').waitFor();
+
+  for (const tab of ['allgemein', 'stammdaten', 'ausgabeliste', 'scanner', 'benutzer', 'sicherung', 'verbindung', 'protokoll']) {
+    await page.goto(`${BASE}#/einstellungen/${tab}`);
+    await page.locator('.settings-body .card').first().waitFor();
+    if (tab === 'sicherung') {
+      await page.getByRole('button', { name: 'Jetzt sichern' }).click();
+      await page.getByText('Sicherung erstellt.').waitFor();
+    }
+    if (tab === 'scanner') {
+      await scan(`MB1.${radio.code}`);
+      await page.locator('.scan-log').getByText(radio.number).waitFor();
+    }
+    await shot(page, `einstellungen-${tab}`);
+  }
+
+  // Dunkles Layout
+  log('Dunkles Layout');
+  await page.goto(`${BASE}#/`);
+  await page.getByTitle('Dunkles Layout').click();
+  await page.getByText('Aktuell ausgegeben').waitFor();
+  await shot(page, 'uebersicht-dunkel');
+
+  await browser.close();
+  writeFileSync(path.join(shots, 'fehler.txt'), errors.join('\n'));
+  if (errors.length) throw new Error(`Fehler in der Oberfläche:\n${errors.join('\n')}`);
+  console.log(`E2E erfolgreich – ${step} Bildschirmfotos in ${shots}`);
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await browser?.close().catch(() => undefined);
+    cleanup();
+    setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();
+  });

@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,6 +43,15 @@ describe('Netzwerkzugang (HTTPS mit Zertifikat-Pinning)', () => {
 
     const wrong = { host: '127.0.0.1', port, certPem: probe.certPem, fingerprint: probe.fingerprint.replace(/^../, '00') };
     await expect(remoteRequest(wrong, { method: 'GET', path: '/hello' })).rejects.toBeInstanceOf(CertificateMismatchError);
+  });
+
+  it('erzeugt ein Zertifikat, das auch BoringSSL (Electron) als eigene Wurzel annimmt', async () => {
+    const { certPem } = await probeCertificate('127.0.0.1', port);
+    const cert = new X509Certificate(certPem);
+    expect(cert.ca).toBe(true);
+    expect(cert.checkIssued(cert)).toBe(true);
+    expect(cert.keyUsage ?? []).toEqual(expect.arrayContaining(['1.3.6.1.5.5.7.3.1']));
+    expect(cert.subjectAltName).toContain('IP Address:127.0.0.1');
   });
 
   it('liest Adressen mit und ohne Port', () => {
