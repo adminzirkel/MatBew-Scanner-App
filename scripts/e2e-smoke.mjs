@@ -2,7 +2,7 @@
  * Ende-zu-Ende-Rauchtest im Browser (Playwright/Chromium):
  * Datenserver (frische Testdaten) + Vite-Vorschau des Builds starten, dann die wichtigsten Abläufe
  * durchklicken – Einrichtung, Material anlegen, Ausgabe per Scanner-Eingabe, Ausgabeliste,
- * Rücknahme, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
+ * Rücknahme, CSV-Import, Inventur, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
  *
  *   npm run build && npm run e2e
  *   E2E_SHOTS=<Ordner> legt die Bildschirmfotos woanders ab (Standard: .e2e/).
@@ -256,6 +256,53 @@ async function main() {
   }
   await page.getByRole('button', { name: 'Etiketten drucken' }).click();
   await page.getByText('Messschieber digital').first().waitFor();
+
+  // ------------------------------------------------------------ Inventur
+  log('Inventur');
+  await page.goto(`${BASE}#/inventur`);
+  await page.getByText('Noch keine Inventur abgeschlossen').waitFor();
+  await page.getByRole('button', { name: 'Inventur beginnen' }).click();
+  await page.getByRole('dialog', { name: 'Inventur beginnen' }).getByRole('button', { name: 'Beginnen' }).click();
+  await page.getByText('Inventur INV-0001 begonnen.').waitFor();
+  await page.locator('.stocktake-scan').waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${drill.code}`);
+  await page.locator('.scan-result-ok').getByText(`${drill.number} Akkuschrauber 18 V erfasst.`).waitFor();
+  await scan(`MB1.${radio.code}`);
+  await page.locator('.scan-result-warn').getByText(/ausgegeben an Lena Becker/).waitFor();
+  await scan(`MB1.${imported[0].code}`);
+  await page.locator('.scan-result-warn').getByText('gehört zum Lagerort „Werkstatt“').waitFor();
+  await scan(`MB1.${vest.code}`);
+  const countDialog = page.getByRole('dialog', { name: 'Zählen: Warnweste Gr. L' });
+  await countDialog.getByLabel('Gezählte Menge').fill('36');
+  await shot(page, 'inventur-zaehlen');
+  await countDialog.getByRole('button', { name: 'Übernehmen' }).click();
+  await page.locator('.scan-result-warn').getByText(/36 Stück gezählt \(erwartet 38 Stück\)/).waitFor();
+  await shot(page, 'inventur-erfassung');
+  await page.locator('.segmented').getByRole('button', { name: /Abweichungen/ }).click();
+  await page.locator('.stocktake-table').getByText('Falscher Lagerort').waitFor();
+  await shot(page, 'inventur-abweichungen');
+  await page.getByRole('button', { name: 'Abschließen' }).click();
+  const closeDialog = page.getByRole('dialog', { name: 'Inventur INV-0001 abschließen' });
+  await closeDialog.getByText(/als fehlend vermerkt/).waitFor();
+  await shot(page, 'inventur-abschliessen');
+  await closeDialog.getByRole('button', { name: 'Inventur abschließen' }).click();
+  await page.getByText('Inventur INV-0001 abgeschlossen.').waitFor();
+  await page.locator('.title-number + .badge').getByText('Abgeschlossen').waitFor();
+  const printedBefore = await page.evaluate(() => window.__printed);
+  await page.getByRole('button', { name: 'Protokoll drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedBefore, { timeout: 5000 });
+  await shot(page, 'inventur-ergebnis');
+  await page.emulateMedia({ media: 'print' });
+  await page.pdf({ path: path.join(shots, 'inventurprotokoll.pdf'), format: 'A4', margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' } });
+  await page.emulateMedia({ media: 'screen' });
+  const vestAfter = await api('GET', `/materials/${vest.id}`);
+  if (vestAfter.material.quantity !== 36 + vestAfter.material.issuedQty) throw new Error(`Inventur: Bestand Warnweste nicht übernommen (${vestAfter.material.quantity})`);
+  const shifted = await api('GET', `/materials/${imported[0].id}`);
+  if (shifted.material.locationId !== meta.locations[0].id || !shifted.material.lastSeenAt) throw new Error('Inventur: Lagerort nicht zugeordnet');
+  await page.goto(`${BASE}#/inventur`);
+  await page.locator('.table').getByText('INV-0001').waitFor();
+  await shot(page, 'inventur-liste');
 
   // Etiketten-Editor: Element verschieben und speichern
   log('Etiketten-Editor');

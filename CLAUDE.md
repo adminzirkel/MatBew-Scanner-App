@@ -59,6 +59,9 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   - `api.ts`: Router `add(method, path, access, handler)`. `access` ist `public`, `auth` oder eine
     Mindestrolle (`roleAllows`).
   - Fachlogik in `materials.ts`, `issues.ts`, `persons.ts`, `meta.ts`.
+  - `stocktakes.ts`: Inventur. Beim Beginnen wird das Material im Umfang festgehalten
+    (`stocktake_items`); solange sie läuft, gelten die aktuellen Materialdaten, beim Abschluss
+    werden sie eingefroren. Der Zustand je Position kommt aus `itemState()`.
   - `importer.ts`: CSV-Import (Material, Personen). Felder und Spaltenzuordnung in
     `shared/importSpec.ts`, CSV lesen in `shared/csv.ts`. `…/check`-Routen sind `readOnly`
     (kein neuer Änderungsstand). Der Import läuft in einer Transaktion, vorher wird gesichert.
@@ -90,6 +93,8 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     `server/common.ts`). Sie verhindern Wiederholungen auch nach dem Zurückspielen einer älteren
     Sicherung.
 - Jede Änderung über die API schreibt ins Änderungsprotokoll (`audit`) und erhöht den Änderungsstand.
+  Ausnahme: Einzelne Inventur-Scans stehen nicht im Protokoll, sondern mit Person und Zeit in
+  `stocktake_items`. Beginn, Abschluss und Abbruch einer Inventur werden protokolliert.
 - Zeiten werden in der Datenbank als ISO-UTC gespeichert. Formatiert wird in `src/lib/format.ts`
   (de-DE).
 - Maße von Etiketten und Bögen sind in mm angegeben. Damit Rundungen keine Leerseiten erzeugen,

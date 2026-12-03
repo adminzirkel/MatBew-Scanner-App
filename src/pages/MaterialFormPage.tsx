@@ -31,7 +31,7 @@ const EMPTY: MaterialInput = {
 };
 
 function toInput(m: Material): MaterialInput {
-  const { id: _i, number: _n, code: _c, hasPhoto: _h, issuedQty: _q, labelPrintedAt: _l, createdAt: _ca, updatedAt: _u, ...rest } = m;
+  const { id: _i, number: _n, code: _c, hasPhoto: _h, issuedQty: _q, labelPrintedAt: _l, lastSeenAt: _ls, createdAt: _ca, updatedAt: _u, ...rest } = m;
   return rest;
 }
 

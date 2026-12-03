@@ -57,6 +57,7 @@ import {
   updateSettings,
 } from './meta';
 import { createPerson, getPerson, listPersons, parsePersonInput, updatePerson } from './persons';
+import { cancelStocktake, closeStocktake, getStocktake, listStocktakes, scanStocktake, setStocktakeCount, startStocktake } from './stocktakes';
 import { ApiError, badRequest, bool, id, int, num, obj, oneOf, optDate, optId, str } from './validate';
 
 export interface ApiRequest {
@@ -331,6 +332,33 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       limit: int(query.get('limit'), 'Anzahl', { fallback: 1000, min: 1, max: 50000 }),
     }),
   );
+
+  // ---------------------------------------------------------------- Inventur
+  add('GET', '/stocktakes', 'viewer', ({ query }) => listStocktakes(db(), { includeCancelled: bool(query.get('all')) }));
+  add('POST', '/stocktakes', 'staff', ({ body, ctx }) => {
+    const b = obj(body);
+    return startStocktake(ctx, optId(b.locationId), str(b.note, { max: 1000 }));
+  });
+  add('GET', '/stocktakes/:id', 'viewer', ({ params }) => getStocktake(db(), id(params.id)));
+  add('POST', '/stocktakes/:id/scan', 'staff', ({ params, body, ctx }) => {
+    const b = obj(body);
+    const materialId = optId(b.materialId);
+    return scanStocktake(ctx, id(params.id), materialId ? { materialId } : { code: str(b.code, { required: 'Code', max: 500, trim: false }) });
+  });
+  add('PUT', '/stocktakes/:id/items/:item', 'staff', ({ params, body, ctx }) => {
+    const b = obj(body);
+    const counted = b.countedQty === null || b.countedQty === undefined || b.countedQty === '' ? null : num(b.countedQty, 'Menge', { min: 0, max: 1e9 });
+    return setStocktakeCount(ctx, id(params.id), id(params.item), counted);
+  });
+  add('POST', '/stocktakes/:id/close', 'staff', ({ params, body, ctx }) => {
+    const b = obj(body);
+    return closeStocktake(ctx, id(params.id), {
+      applyQuantities: b.applyQuantities === undefined ? true : bool(b.applyQuantities),
+      applyLocations: b.applyLocations === undefined ? true : bool(b.applyLocations),
+      note: str(b.note, { max: 1000 }),
+    });
+  });
+  add('POST', '/stocktakes/:id/cancel', 'staff', ({ params, ctx }) => cancelStocktake(ctx, id(params.id)));
 
   // ---------------------------------------------------------------- CSV-Import
   // Kategorien und Lagerorte neu anlegen dürfen nur Administratoren (wie in den Stammdaten).

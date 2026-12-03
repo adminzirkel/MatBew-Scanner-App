@@ -76,13 +76,15 @@ export interface Material {
   /** Derzeit ausgegebene Menge (offene Ausgaben ohne Verbrauch). */
   issuedQty: number;
   labelPrintedAt: string | null;
+  /** Zuletzt bei einer Inventur vorgefunden. */
+  lastSeenAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export type MaterialInput = Omit<
   Material,
-  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'labelPrintedAt' | 'createdAt' | 'updatedAt'
+  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'labelPrintedAt' | 'lastSeenAt' | 'createdAt' | 'updatedAt'
 >;
 
 export interface Category {
@@ -429,4 +431,99 @@ export interface LoginResult {
 
 export interface ApiErrorBody {
   error: string;
+}
+
+// ---------------------------------------------------------------------------
+// Inventur
+// ---------------------------------------------------------------------------
+
+export type StocktakeStatus = 'open' | 'closed' | 'cancelled';
+
+export const STOCKTAKE_STATUS_LABELS: Record<StocktakeStatus, string> = { open: 'Läuft', closed: 'Abgeschlossen', cancelled: 'Abgebrochen' };
+
+/**
+ * Ergebnis je Material:
+ * open – noch nicht erfasst (nur während der Inventur), found – vorgefunden, missing – fehlt,
+ * uncounted – Mengenartikel nicht gezählt, issued – ausgegeben (nicht im Lager erwartet),
+ * issued-found – laut MatBew ausgegeben, aber im Lager vorgefunden, counted – Menge stimmt,
+ * difference – Menge weicht ab, wrong-location – gehört zu einem anderen Lagerort,
+ * retired – ausgemustert, aber vorgefunden.
+ */
+export type StocktakeItemState =
+  | 'open'
+  | 'found'
+  | 'missing'
+  | 'uncounted'
+  | 'issued'
+  | 'issued-found'
+  | 'counted'
+  | 'difference'
+  | 'wrong-location'
+  | 'retired';
+
+export const STOCKTAKE_STATE_LABELS: Record<StocktakeItemState, string> = {
+  open: 'Noch offen',
+  found: 'Vorgefunden',
+  missing: 'Fehlt',
+  uncounted: 'Nicht gezählt',
+  issued: 'Ausgegeben',
+  'issued-found': 'Ausgegeben, aber vorgefunden',
+  counted: 'Menge stimmt',
+  difference: 'Mengenabweichung',
+  'wrong-location': 'Falscher Lagerort',
+  retired: 'Ausgemustert, aber vorgefunden',
+};
+
+export interface StocktakeItem {
+  id: number;
+  materialId: number | null;
+  number: string;
+  name: string;
+  kind: MaterialKind;
+  unit: string;
+  /** Gehört zum Umfang der Inventur (Lagerort beim Start bzw. beim Erfassen). */
+  inScope: boolean;
+  /** Im Lager erwartete Menge (Bestand minus ausgegeben). */
+  expectedQty: number;
+  issuedQty: number;
+  /** An wen ausgegeben (Namen, durch Komma getrennt). */
+  issuedTo: string;
+  /** Lagerort laut MatBew. */
+  locationName: string;
+  status: MaterialStatus;
+  /** Gezählte bzw. vorgefundene Menge – null: noch nicht erfasst. */
+  countedQty: number | null;
+  scannedAt: string | null;
+  scannedBy: string;
+  state: StocktakeItemState;
+}
+
+export type StocktakeSummary = Record<StocktakeItemState, number>;
+
+export interface Stocktake {
+  id: number;
+  number: string;
+  locationId: number | null;
+  /** Leer: alle Lagerorte. */
+  locationName: string;
+  status: StocktakeStatus;
+  note: string;
+  /** Zusammenfassung des Abschlusses (übernommene Mengen, Lagerorte). */
+  result: string;
+  startedAt: string;
+  startedBy: string;
+  closedAt: string | null;
+  closedBy: string;
+  summary: StocktakeSummary;
+}
+
+export interface StocktakeDetail {
+  stocktake: Stocktake;
+  items: StocktakeItem[];
+}
+
+export interface StocktakeScanResult {
+  result: 'found' | 'again' | 'count' | 'issued' | 'wrong-location' | 'retired';
+  message: string;
+  item: StocktakeItem;
 }

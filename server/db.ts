@@ -195,6 +195,45 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX audit_at ON audit_log(at);
   `,
+  // 2 – Inventur
+  `
+  CREATE TABLE stocktakes (
+    id INTEGER PRIMARY KEY,
+    number TEXT NOT NULL UNIQUE,
+    location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
+    location_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed', 'cancelled')),
+    note TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL,
+    started_by TEXT NOT NULL DEFAULT '',
+    closed_at TEXT,
+    closed_by TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX stocktakes_status ON stocktakes(status, started_at);
+
+  CREATE TABLE stocktake_items (
+    id INTEGER PRIMARY KEY,
+    stocktake_id INTEGER NOT NULL REFERENCES stocktakes(id) ON DELETE CASCADE,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    material_number TEXT NOT NULL DEFAULT '',
+    material_name TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'single',
+    unit TEXT NOT NULL DEFAULT '',
+    in_scope INTEGER NOT NULL DEFAULT 1,
+    expected_qty REAL NOT NULL DEFAULT 0,
+    issued_qty REAL NOT NULL DEFAULT 0,
+    issued_to TEXT NOT NULL DEFAULT '',
+    location_name TEXT NOT NULL DEFAULT '',
+    material_status TEXT NOT NULL DEFAULT 'active',
+    counted_qty REAL,
+    scanned_at TEXT,
+    scanned_by TEXT NOT NULL DEFAULT ''
+  );
+  CREATE UNIQUE INDEX stocktake_items_material ON stocktake_items(stocktake_id, material_id);
+
+  ALTER TABLE materials ADD COLUMN last_seen_at TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

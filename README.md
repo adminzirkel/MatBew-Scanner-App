@@ -29,6 +29,10 @@ MatBew installiert ist**, und werden automatisch gesichert.
   übersprungen. Vor dem Import zeigt eine Prüfung jede Zeile mit Ergebnis; importiert wird ganz
   oder gar nicht, vorher wird automatisch gesichert. Danach lassen sich die Etiketten der neuen
   Materialien direkt drucken.
+- **Inventur per Scanner**: Lagerort wählen, alles scannen, Mengenartikel zählen. MatBew zeigt
+  laufend, was noch fehlt, was am falschen Lagerort liegt und wo Mengen abweichen. Beim Abschluss
+  lassen sich gezählte Mengen und Lagerorte übernehmen; das Inventurprotokoll wird auf A4 zum
+  Unterschreiben gedruckt (siehe [Inventur](#inventur)).
 - **Übersichten**: Startseite mit Kennzahlen; außerdem offene, überfällige und unsignierte
   Ausgaben, eine Bewegungsliste (alle Aus- und Rückgaben, Export als CSV) und Personen samt
   ausgeliehenem Material.
@@ -154,6 +158,28 @@ Unter **Einstellungen → Scanner** gibt es einen Testbereich, der jeden Scan an
   bei Diebstahl nicht lesbar.
 - Ab und zu eine Wiederherstellung ausprobieren: **Einstellungen → Datensicherung →
   Wiederherstellen**.
+
+## Inventur
+
+1. **Inventur → Inventur beginnen**, Lagerort wählen (oder „Alle Lagerorte“). MatBew merkt sich,
+   welches Material dort sein sollte. Ausgegebenes Material wird nicht im Lager erwartet.
+2. Alles im Lager scannen. Einzelstücke sind damit erfasst, bei Mengenartikeln fragt MatBew nach
+   der gezählten Menge. Statt zu scannen geht auch die Nummer im Eingabefeld oder **Erfassen** bzw.
+   **Zählen** in der Liste. Ein Ton und eine Meldung zeigen sofort, wenn etwas auffällt:
+   - Material eines anderen Lagerorts,
+   - Material, das laut MatBew ausgegeben ist (dann die Rücknahme buchen),
+   - ausgemustertes Material.
+3. Mit den Filtern **Noch offen**, **Abweichungen**, **Erfasst** und **Ausgegeben** behält man den
+   Überblick. **Zählliste drucken** gibt den Zwischenstand mit einer Spalte zum Eintragen aus.
+4. **Abschließen**: Nicht gescannte Einzelstücke gelten als fehlend. Auf Wunsch werden gezählte
+   Mengen als Bestand übernommen (ausgegebene Mengen werden dazugerechnet und als Bewegung
+   „Inventur“ vermerkt). Falsch einsortiertes Material lässt sich dem Lagerort zuordnen.
+   Vorgefundenes Material bekommt das Datum „Zuletzt bei Inventur“.
+5. **Protokoll drucken**: Fehlbestand, Abweichungen und Vorgefundenes mit Unterschriftsfeldern.
+   Abgeschlossene Inventuren bleiben unverändert gespeichert.
+
+Eine laufende Inventur lässt sich unterbrechen und später fortsetzen, auch nach einem Neustart.
+Pro Lagerort läuft höchstens eine Inventur gleichzeitig.
 
 ## Materialausgabeliste
 
