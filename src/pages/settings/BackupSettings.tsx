@@ -6,6 +6,7 @@ import { useToast } from '../../components/Toast';
 import { ApiError, apiPost, apiPut, errorText, useApi } from '../../lib/api';
 import { getDesktop, type DesktopState } from '../../lib/desktop';
 import { formatBytes, formatDateTime, relativeDays } from '../../lib/format';
+import { useSession } from '../../lib/session';
 
 const ENCRYPTION_LABEL: Record<DriveEncryption, string> = { on: 'an', off: 'aus', suspended: 'angehalten', unknown: 'nicht ermittelbar' };
 
@@ -373,6 +374,7 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
 
 function RestoreDialog({ source, onClose }: { source: RestoreSource; onClose: () => void }) {
   const toast = useToast();
+  const { logout } = useSession();
   const [password, setPassword] = useState('');
   const [needPassword, setNeedPassword] = useState(source.kind === 'folder' && source.file.encrypted);
   const [confirm, setConfirm] = useState('');
@@ -393,8 +395,8 @@ function RestoreDialog({ source, onClose }: { source: RestoreSource; onClose: ()
       await apiPost('/backups/restore', body);
       toast('Sicherung eingespielt. Bitte neu anmelden.');
       onClose();
-      // Sitzungen wurden beendet – neu laden führt zur Anmeldung
-      setTimeout(() => window.location.reload(), 800);
+      // Alle Sitzungen wurden beendet: sofort zur Anmeldung; danach werden alle Daten neu geladen.
+      logout();
     } catch (err) {
       if (err instanceof ApiError && err.status === 422) {
         setNeedPassword(true);
