@@ -1,0 +1,55 @@
+# Prüft jeden Push: Typen, Tests, Build und den Oberflächentest im Browser.
+name: Prüfen
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Prüfen & Bauen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+        env:
+          # Electron wird hier nicht gebraucht
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          BUILD_ID: ${{ github.run_number }} · ${{ github.ref_name }}
+
+      - name: Oberflächentest im Browser
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          npm run e2e
+        env:
+          E2E_SHOTS: e2e-bilder
+
+      - name: Bildschirmfotos bei Fehler
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-bilder
+          path: e2e-bilder
+          retention-days: 7

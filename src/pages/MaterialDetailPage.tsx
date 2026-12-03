@@ -1,0 +1,424 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { labelValues } from '../../shared/labelLayout';
+import { formatCode } from '../../shared/qrCode';
+import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type Material, type MaterialDetail, type MaterialStatus } from '../../shared/types';
+import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
+import { Icon } from '../components/Icons';
+import { PageHeader } from '../components/Layout';
+import { ScaledLabel } from '../components/LabelView';
+import { Modal } from '../components/Modal';
+import { useToast } from '../components/Toast';
+import { availability } from '../domain/availability';
+import { apiDelete, apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
+import { readImage } from '../lib/files';
+import { formatDate, formatDateTime, formatQuantity, relativeDays } from '../lib/format';
+import { useCan, useSession } from '../lib/session';
+
+export function MaterialDetailPage() {
+  const { id } = useParams();
+  const { data, error, reload } = useApi<MaterialDetail>(`/materials/${id}`);
+  const { meta } = useSession();
+  const staff = useCan('staff');
+  const admin = useCan('admin');
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<'status' | 'stock' | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const m = data?.material;
+  useEffect(() => {
+    if (!m?.hasPhoto) return setPhoto(null);
+    apiGet<{ data: string | null }>(`/materials/${m.id}/photo`)
+      .then((r) => setPhoto(r.data))
+      .catch(() => setPhoto(null));
+  }, [m?.id, m?.hasPhoto, m?.updatedAt]);
+
+  if (error) return <div className="page"><p className="error-box">{error}</p></div>;
+  if (!data || !m) return <div className="page muted">Lädt …</div>;
+
+  const layout = meta.labelLayouts.find((l) => l.isDefault) ?? meta.labelLayouts[0];
+  const category = meta.categories.find((c) => c.id === m.categoryId);
+  const location = meta.locations.find((l) => l.id === m.locationId);
+  const avail = availability(m);
+
+  const action = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      toast(ok);
+      reload();
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  };
+
+  const onPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const data = await readImage(file, 900);
+      await apiPut(`/materials/${m.id}/photo`, { data });
+      toast('Foto gespeichert.');
+      reload();
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  };
+
+  const details: [string, React.ReactNode][] = [
+    ['Art', `${MATERIAL_KIND_LABELS[m.kind]}${m.consumable ? ' (Verbrauchsmaterial)' : ''}`],
+    ...(m.kind === 'bulk'
+      ? ([
+          ['Bestand', `${formatQuantity(m.quantity)} ${m.unit}`],
+          ['Ausgegeben', m.consumable ? '–' : `${formatQuantity(m.issuedQty)} ${m.unit}`],
+          ['Mindestbestand', m.minQuantity !== null ? `${formatQuantity(m.minQuantity)} ${m.unit}` : '–'],
+        ] as [string, React.ReactNode][])
+      : []),
+    ['Kategorie', category ? <CategoryBadge category={category} /> : '–'],
+    ['Lagerort', location?.name ?? '–'],
+    ['Hersteller', m.manufacturer || '–'],
+    ['Modell / Typ', m.model || '–'],
+    ...(m.kind === 'single' ? ([['Seriennummer', m.serialNumber || '–']] as [string, React.ReactNode][]) : []),
+    ['Inventarnummer', m.inventoryNumber || '–'],
+    ['Kaufdatum', formatDate(m.purchaseDate) || '–'],
+    ['Preis', m.price !== null ? m.price.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }) : '–'],
+    ['Nächste Prüfung', formatDate(m.inspectionDue) || '–'],
+    ...meta.fields.map((f) => {
+      const v = m.custom[f.key] ?? '';
+      return [f.label, (f.type === 'date' ? formatDate(v) : f.type === 'checkbox' ? (v === '1' ? 'Ja' : v ? 'Nein' : '') : v) || '–'] as [string, React.ReactNode];
+    }),
+    ['QR-Code', <span className="mono">{formatCode(m.code)}</span>],
+    ['Etikett gedruckt', m.labelPrintedAt ? formatDateTime(m.labelPrintedAt) : <span className="badge badge-warn">noch nicht</span>],
+    ['Angelegt', formatDateTime(m.createdAt)],
+  ];
+
+  return (
+    <div className="page">
+      <PageHeader
+        back={
+          <Link to="/material" className="back-link">
+            <Icon name="chevronLeft" size={16} /> Material
+          </Link>
+        }
+        title={
+          <>
+            <span className="mono title-number">{m.number}</span> {m.name}
+          </>
+        }
+        subtitle={<AvailabilityBadge material={m} />}
+        actions={
+          <>
+            <Link to={`/etiketten/drucken?ids=${m.id}`} className="btn">
+              <Icon name="printer" /> Etikett
+            </Link>
+            {staff && (
+              <Link to={`/material/${m.id}/bearbeiten`} className="btn">
+                <Icon name="edit" /> Bearbeiten
+              </Link>
+            )}
+            {staff && m.issuedQty > 0 && (
+              <Link to={`/ruecknahme?material=${m.id}`} className="btn">
+                <Icon name="return" /> Zurücknehmen
+              </Link>
+            )}
+            {staff && avail.available > 0 && (
+              <Link to={`/ausgabe?material=${m.id}`} className="btn btn-primary">
+                <Icon name="issue" /> Ausgeben
+              </Link>
+            )}
+          </>
+        }
+      />
+
+      <div className="detail-grid">
+        <div className="detail-side">
+          {layout && (
+            <section className="card">
+              <h2>Etikett</h2>
+              <div className="label-preview">
+                <ScaledLabel
+                  scale={Math.min(1.6, 72 / layout.widthMm, 48 / layout.heightMm)}
+                  layout={layout}
+                  data={{ values: labelValues(m, { ...meta, settings: meta.settings }), code: m.code, photo }}
+                  logo={meta.settings.orgLogo}
+                  className="shadow"
+                />
+              </div>
+            </section>
+          )}
+          <section className="card">
+            <h2>Foto</h2>
+            {photo ? <img src={photo} alt={m.name} className="material-photo" /> : <p className="muted small">Kein Foto hinterlegt.</p>}
+            {staff && (
+              <div className="row">
+                <button type="button" className="btn btn-sm" onClick={() => fileRef.current?.click()}>
+                  <Icon name="camera" /> {photo ? 'Ersetzen' : 'Foto hinzufügen'}
+                </button>
+                {photo && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void action(() => apiPut(`/materials/${m.id}/photo`, { data: null }), 'Foto entfernt.')}>
+                    Entfernen
+                  </button>
+                )}
+                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void onPhoto(e.target.files?.[0])} />
+              </div>
+            )}
+          </section>
+          {staff && (
+            <section className="card">
+              <h2>Aktionen</h2>
+              <div className="action-list">
+                <button type="button" className="btn btn-block" onClick={() => setDialog('status')}>
+                  <Icon name="wrench" /> Zustand ändern
+                </button>
+                {m.kind === 'bulk' && (
+                  <button type="button" className="btn btn-block" onClick={() => setDialog('stock')}>
+                    <Icon name="plus" /> Zugang / Inventur
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-block"
+                  onClick={() => {
+                    if (window.confirm('Neuen QR-Code erzeugen? Das bisherige Etikett wird ungültig (beim Scannen erscheint „Alter QR-Code“). Danach neues Etikett drucken.')) {
+                      void action(() => apiPost(`/materials/${m.id}/new-code`), 'Neuer QR-Code erzeugt – bitte neues Etikett drucken.');
+                    }
+                  }}
+                >
+                  <Icon name="qr" /> Neuer QR-Code (Etikett verloren)
+                </button>
+                {admin && (
+                  <button
+                    type="button"
+                    className="btn btn-block btn-danger-ghost"
+                    onClick={() => {
+                      if (window.confirm(`${m.number} „${m.name}“ endgültig löschen? (Nur möglich, wenn es nie ausgegeben wurde – sonst bitte ausmustern.)`)) {
+                        apiDelete(`/materials/${m.id}`)
+                          .then(() => {
+                            toast('Material gelöscht.');
+                            navigate('/material');
+                          })
+                          .catch((err) => toast(errorText(err), 'error'));
+                      }
+                    }}
+                  >
+                    <Icon name="trash" /> Löschen
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="detail-main">
+          {data.openLines.length > 0 && (
+            <section className="card highlight">
+              <h2>Ausgegeben an</h2>
+              <table className="table">
+                <tbody>
+                  {data.openLines.map((l) => (
+                    <tr key={l.id}>
+                      <td>
+                        <Link to={`/ausgaben/${l.issueId}`} className="cell-main">
+                          {l.personName}
+                        </Link>
+                        <div className="cell-sub">
+                          {l.issueNumber}
+                          {l.personUnit ? ` · ${l.personUnit}` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        {formatQuantity(l.quantity - l.returnedQty)} {l.unit}
+                      </td>
+                      <td>seit {formatDate(l.issuedAt.slice(0, 10))} ({relativeDays(l.issuedAt)})</td>
+                      <td>{l.dueAt ? `bis ${formatDate(l.dueAt)}` : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
+          <section className="card">
+            <h2>Angaben</h2>
+            <dl className="details">
+              {details.map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {m.description && (
+              <>
+                <h3>Beschreibung</h3>
+                <p className="pre">{m.description}</p>
+              </>
+            )}
+            {m.notes && (
+              <>
+                <h3>Notizen</h3>
+                <p className="pre">{m.notes}</p>
+              </>
+            )}
+          </section>
+
+          <section className="card">
+            <h2>Verlauf</h2>
+            {data.movements.length === 0 ? (
+              <Empty title="Keine Bewegungen" />
+            ) : (
+              <ol className="timeline">
+                {data.movements.map((mv) => (
+                  <li key={mv.id}>
+                    <span className={`mv mv-${mv.type}`}>{MOVEMENT_LABELS[mv.type]}</span>
+                    <div>
+                      <div>
+                        {mv.personName && <strong>{mv.personName} </strong>}
+                        {mv.issueNumber && (
+                          <Link to={`/ausgaben/${mv.issueId}`} className="muted">
+                            {mv.issueNumber}
+                          </Link>
+                        )}
+                        {(mv.type !== 'status' && mv.type !== 'code' && (m.kind === 'bulk' || mv.quantity !== 1)) && mv.quantity !== 0 && (
+                          <span> · {formatQuantity(mv.quantity)} {m.unit}</span>
+                        )}
+                        {mv.note && <span className="muted"> · {mv.note}</span>}
+                      </div>
+                      <div className="muted small">
+                        {formatDateTime(mv.at)} · {mv.userName}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+
+          {data.codes.length > 1 && (
+            <section className="card">
+              <h2>QR-Codes</h2>
+              <table className="table compact">
+                <tbody>
+                  {data.codes.map((c) => (
+                    <tr key={c.code}>
+                      <td className="mono">{formatCode(c.code)}</td>
+                      <td>{c.retiredAt ? <span className="badge badge-muted">ersetzt am {formatDate(c.retiredAt.slice(0, 10))}</span> : <span className="badge badge-ok">aktuell</span>}</td>
+                      <td className="muted">vergeben {formatDateTime(c.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+        </div>
+      </div>
+
+      {dialog === 'status' && <StatusDialog material={m} onClose={() => setDialog(null)} onDone={(text) => void action(async () => undefined, text)} />}
+      {dialog === 'stock' && <StockDialog material={m} onClose={() => setDialog(null)} onDone={(text) => void action(async () => undefined, text)} />}
+    </div>
+  );
+}
+
+function StatusDialog({ material, onClose, onDone }: { material: Material; onClose: () => void; onDone: (text: string) => void }) {
+  const [status, setStatus] = useState<MaterialStatus>(material.status);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    try {
+      await apiPost(`/materials/${material.id}/status`, { status, note });
+      onClose();
+      onDone(`Zustand: ${MATERIAL_STATUS_LABELS[status]}`);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <Modal
+      title="Zustand ändern"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => void save()}>
+            Speichern
+          </button>
+        </>
+      }
+    >
+      <div className="choice-list">
+        {(Object.keys(MATERIAL_STATUS_LABELS) as MaterialStatus[]).map((s) => (
+          <label key={s} className={`choice ${status === s ? 'active' : ''}`}>
+            <input type="radio" name="status" checked={status === s} onChange={() => setStatus(s)} />
+            <span>
+              <strong>{MATERIAL_STATUS_LABELS[s]}</strong>
+              <small>
+                {s === 'active' ? 'kann ausgegeben werden' : s === 'retired' ? 'nicht mehr im Bestand (bleibt im Verlauf erhalten)' : 'kann nicht ausgegeben werden'}
+              </small>
+            </span>
+          </label>
+        ))}
+      </div>
+      <label className="field">
+        <span>Bemerkung</span>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="z. B. Display gesprungen" />
+      </label>
+      {error && <p className="error-box">{error}</p>}
+    </Modal>
+  );
+}
+
+function StockDialog({ material, onClose, onDone }: { material: Material; onClose: () => void; onDone: (text: string) => void }) {
+  const [mode, setMode] = useState<'receive' | 'count'>('receive');
+  const [quantity, setQuantity] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    try {
+      await apiPost(`/materials/${material.id}/stock`, { mode, quantity: Number(quantity.replace(',', '.')), note });
+      onClose();
+      onDone(mode === 'receive' ? 'Zugang gebucht.' : 'Bestand korrigiert.');
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <Modal
+      title="Bestand ändern"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={!quantity}>
+            Buchen
+          </button>
+        </>
+      }
+    >
+      <div className="segmented">
+        <button type="button" className={mode === 'receive' ? 'active' : ''} onClick={() => setMode('receive')}>
+          Zugang
+        </button>
+        <button type="button" className={mode === 'count' ? 'active' : ''} onClick={() => setMode('count')}>
+          Inventur (gezählt)
+        </button>
+      </div>
+      <p className="muted small">
+        Aktueller Bestand: {formatQuantity(material.quantity)} {material.unit}
+        {material.issuedQty > 0 ? `, davon ${formatQuantity(material.issuedQty)} ausgegeben` : ''}
+      </p>
+      <label className="field">
+        <span>{mode === 'receive' ? `Hinzugekommene Menge (${material.unit})` : `Gezählter Gesamtbestand (${material.unit})`}</span>
+        <input type="number" step="any" min={0} value={quantity} onChange={(e) => setQuantity(e.target.value)} autoFocus />
+      </label>
+      <label className="field">
+        <span>Bemerkung</span>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="z. B. Lieferschein 4711" />
+      </label>
+      {error && <p className="error-box">{error}</p>}
+    </Modal>
+  );
+}

@@ -1,0 +1,205 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import type { Material } from '../../shared/types';
+import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
+import { Icon } from '../components/Icons';
+import { PageHeader } from '../components/Layout';
+import { useToast } from '../components/Toast';
+import { apiGet, errorText, useApi } from '../lib/api';
+import { saveTextFile } from '../lib/files';
+import { formatDate } from '../lib/format';
+import { useCan, useSession } from '../lib/session';
+
+const STATUS_FILTERS: { value: string; label: string }[] = [
+  { value: '', label: 'Alle (ohne ausgemustert)' },
+  { value: 'available', label: 'Verfügbar' },
+  { value: 'issued', label: 'Ausgegeben' },
+  { value: 'unavailable', label: 'Defekt / Reparatur' },
+  { value: 'retired', label: 'Ausgemustert' },
+  { value: 'all', label: 'Wirklich alle' },
+];
+
+export function MaterialsPage() {
+  const [params, setParams] = useSearchParams();
+  const search = params.get('suche') ?? '';
+  const status = params.get('status') ?? '';
+  const category = params.get('kategorie') ?? '';
+  const location = params.get('lagerort') ?? '';
+  const [input, setInput] = useState(search);
+  const { meta } = useSession();
+  const staff = useCan('staff');
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+
+  const query = new URLSearchParams();
+  if (search) query.set('search', search);
+  if (status) query.set('status', status);
+  if (category) query.set('category', category);
+  if (location) query.set('location', location);
+  const { data, loading, error } = useApi<Material[]>(`/materials?${query.toString()}`);
+  const materials = useMemo(() => data ?? [], [data]);
+  const categories = useMemo(() => new Map(meta.categories.map((c) => [c.id, c])), [meta.categories]);
+  const locations = useMemo(() => new Map(meta.locations.map((l) => [l.id, l.name])), [meta.locations]);
+
+  const setParam = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  };
+
+  const allSelected = materials.length > 0 && materials.every((m) => selected.has(m.id));
+  const toggle = (id: number) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  const exportCsv = async () => {
+    try {
+      const r = await apiGet<{ filename: string; content: string }>('/export/materials');
+      const saved = await saveTextFile(r.filename, r.content);
+      if (saved) toast('Materialliste exportiert.');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  };
+
+  return (
+    <div className="page">
+      <PageHeader
+        title="Material"
+        subtitle={loading ? 'Lädt …' : `${materials.length} Einträge`}
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => void exportCsv()}>
+              <Icon name="download" /> CSV-Export
+            </button>
+            {staff && (
+              <Link to="/material/import" className="btn">
+                <Icon name="file" /> CSV-Import
+              </Link>
+            )}
+            {staff && (
+              <Link to="/material/neu" className="btn btn-primary">
+                <Icon name="plus" /> Material anlegen
+              </Link>
+            )}
+          </>
+        }
+      />
+      <div className="toolbar">
+        <form
+          className="search-box"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setParam('suche', input.trim());
+          }}
+        >
+          <Icon name="search" />
+          <input
+            type="search"
+            value={input}
+            placeholder="Nummer, Bezeichnung, Seriennummer …"
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (!e.target.value) setParam('suche', '');
+            }}
+          />
+        </form>
+        <select value={status} onChange={(e) => setParam('status', e.target.value)} aria-label="Zustand">
+          {STATUS_FILTERS.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <select value={category} onChange={(e) => setParam('kategorie', e.target.value)} aria-label="Kategorie">
+          <option value="">Alle Kategorien</option>
+          {meta.categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select value={location} onChange={(e) => setParam('lagerort', e.target.value)} aria-label="Lagerort">
+          <option value="">Alle Lagerorte</option>
+          {meta.locations.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {selected.size > 0 && (
+        <div className="selection-bar">
+          <strong>{selected.size} ausgewählt</strong>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate(`/etiketten/drucken?ids=${[...selected].join(',')}`)}>
+            <Icon name="printer" /> Etiketten drucken
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>
+            Auswahl aufheben
+          </button>
+        </div>
+      )}
+
+      {error && <p className="error-box">{error}</p>}
+      <div className="card flush">
+        {!loading && materials.length === 0 ? (
+          <Empty title="Kein Material gefunden" text={search || status || category || location ? 'Filter anpassen oder zurücksetzen.' : 'Legen Sie das erste Material an.'}>
+            {staff && !search && (
+              <Link to="/material/neu" className="btn btn-primary">
+                <Icon name="plus" /> Material anlegen
+              </Link>
+            )}
+          </Empty>
+        ) : (
+          <table className="table hover">
+            <thead>
+              <tr>
+                <th className="check-col">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    aria-label="Alle auswählen"
+                    onChange={() => setSelected(allSelected ? new Set() : new Set(materials.map((m) => m.id)))}
+                  />
+                </th>
+                <th>Nummer</th>
+                <th>Bezeichnung</th>
+                <th>Kategorie</th>
+                <th>Lagerort</th>
+                <th>Status</th>
+                <th>Etikett</th>
+              </tr>
+            </thead>
+            <tbody>
+              {materials.map((m) => (
+                <tr key={m.id} onClick={() => navigate(`/material/${m.id}`)} className={selected.has(m.id) ? 'selected' : ''}>
+                  <td className="check-col" onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" checked={selected.has(m.id)} onChange={() => toggle(m.id)} aria-label={`${m.number} auswählen`} />
+                  </td>
+                  <td className="mono nowrap">{m.number}</td>
+                  <td>
+                    <div className="cell-main">{m.name}</div>
+                    <div className="cell-sub">{[m.manufacturer, m.model, m.serialNumber && `SN ${m.serialNumber}`].filter(Boolean).join(' · ')}</div>
+                  </td>
+                  <td>{m.categoryId ? <CategoryBadge category={categories.get(m.categoryId)} /> : <span className="muted">–</span>}</td>
+                  <td>{m.locationId ? locations.get(m.locationId) : <span className="muted">–</span>}</td>
+                  <td>
+                    <AvailabilityBadge material={m} />
+                  </td>
+                  <td className="muted small nowrap">{m.labelPrintedAt ? formatDate(m.labelPrintedAt.slice(0, 10)) : <span className="badge badge-warn">offen</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

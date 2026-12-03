@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.DS_Store
+.vscode/
+.idea/
+# lokale Test- und Entwicklungsdaten
+test-results/
+.e2e/
+.devdata/
+# Installationsdateien entstehen in GitHub Actions
+release/

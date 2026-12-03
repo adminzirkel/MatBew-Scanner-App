@@ -1,0 +1,352 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import type { Issue, MaterialDetail, OpenLine, Person, ScanLookup } from '../../shared/types';
+import { Empty } from '../components/Badges';
+import { Icon } from '../components/Icons';
+import { PageHeader } from '../components/Layout';
+import { Modal } from '../components/Modal';
+import { PersonPicker, personLabel } from '../components/PersonPicker';
+import { useToast } from '../components/Toast';
+import { apiGet, apiPost, errorText } from '../lib/api';
+import { formatDate, formatQuantity, relativeDays, todayIso } from '../lib/format';
+import { useCan } from '../lib/session';
+import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
+
+interface Entry {
+  line: OpenLine;
+  quantity: number;
+  defect: boolean;
+  note: string;
+}
+
+const open = (l: OpenLine) => Math.round((l.quantity - l.returnedQty) * 1000) / 1000;
+const INSTANT_KEY = 'matbew-ruecknahme-sofort';
+
+export function ReturnPage() {
+  const staff = useCan('staff');
+  const toast = useToast();
+  const { settings } = useScanner();
+  const [params] = useSearchParams();
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [choice, setChoice] = useState<OpenLine[] | null>(null);
+  const [person, setPerson] = useState<{ person: Person; openLines: OpenLine[] } | null>(null);
+  const [showPicker, setShowPicker] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<Issue[] | null>(null);
+  const [lastError, setLastError] = useState<string | null>(null);
+  const [instant, setInstant] = useState(() => {
+    try {
+      return localStorage.getItem(INSTANT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+
+  const book = async (items: Entry[]) => {
+    setBusy(true);
+    try {
+      const r = await apiPost<{ issues: Issue[]; returned: number }>('/returns', {
+        items: items.map((e) => ({ lineId: e.line.id, quantity: e.quantity, defect: e.defect, note: e.note })),
+      });
+      const booked = new Set(items.map((e) => e.line.id));
+      setEntries((list) => list.filter((e) => !booked.has(e.line.id)));
+      setResult(r.issues);
+      toast(`${r.returned} Position${r.returned === 1 ? '' : 'en'} zurückgenommen.`);
+      return true;
+    } catch (err) {
+      toast(errorText(err), 'error');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addLine = (line: OpenLine) => {
+    if (entriesRef.current.some((e) => e.line.id === line.id)) {
+      setLastError(`${line.materialNumber} ist bereits in der Liste.`);
+      if (settings.beep) beep('error');
+      return;
+    }
+    setLastError(null);
+    if (settings.beep) beep('ok');
+    const entry = { line, quantity: open(line), defect: false, note: '' };
+    if (instant) {
+      void book([entry]);
+      return;
+    }
+    const next = [...entriesRef.current, entry];
+    entriesRef.current = next;
+    setEntries(next);
+  };
+
+  const handleMaterial = async (materialId: number) => {
+    const d = await apiGet<MaterialDetail>(`/materials/${materialId}`);
+    if (d.openLines.length === 0) {
+      if (settings.beep) beep('error');
+      setLastError(`${d.material.number} „${d.material.name}“ ist nicht ausgegeben.`);
+      return;
+    }
+    const notListed = d.openLines.filter((l) => !entriesRef.current.some((e) => e.line.id === l.id));
+    if (d.openLines.length === 1 || notListed.length === 1) addLine(notListed[0] ?? d.openLines[0]!);
+    else setChoice(notListed);
+  };
+
+  const loadPerson = async (personId: number) => {
+    const r = await apiGet<{ person: Person; openLines: OpenLine[] }>(`/persons/${personId}`);
+    setPerson(r);
+    setShowPicker(false);
+    if (r.openLines.length === 0) setLastError(`${personLabel(r.person)} hat kein Material offen.`);
+  };
+
+  useEffect(() => {
+    const id = params.get('material');
+    if (id) void handleMaterial(Number(id)).catch(() => undefined);
+    // nur beim Öffnen
+  }, []); // eslint-disable-line
+
+  useScanHandler(async (scan) => {
+    setResult(null);
+    try {
+      const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(scan.raw)}`);
+      if (r.kind === 'material') await handleMaterial(r.material.id);
+      else if (r.kind === 'person') {
+        if (settings.beep) beep('ok');
+        await loadPerson(r.person.id);
+      } else {
+        if (settings.beep) beep('error');
+        setLastError(`Unbekannter Code: ${scan.raw}`);
+      }
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  });
+
+  if (!staff) return <div className="page"><p className="error-box">Für die Rücknahme fehlt die Berechtigung.</p></div>;
+  const today = todayIso();
+
+  return (
+    <div className="page">
+      <PageHeader
+        title="Rücknahme"
+        subtitle="Zurückgegebenes Material scannen – oder Person wählen und offene Teile zurückbuchen."
+        actions={
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={instant}
+              onChange={(e) => {
+                setInstant(e.target.checked);
+                try {
+                  localStorage.setItem(INSTANT_KEY, e.target.checked ? '1' : '0');
+                } catch {
+                  // ignorieren
+                }
+              }}
+            />
+            <span>Beim Scannen sofort zurückbuchen</span>
+          </label>
+        }
+      />
+      <div className="issue-grid">
+        <section className="card">
+          <div className="step-head">
+            <h2>Zurückgegeben</h2>
+            <span className="scan-hint">
+              <Icon name="scan" size={16} /> QR-Code scannen
+            </span>
+          </div>
+          {lastError && <p className="error-box small">{lastError}</p>}
+          {result && result.length > 0 && entries.length === 0 && (
+            <div className="info-box ok">
+              <Icon name="check" />
+              <div>
+                {result.map((i) => (
+                  <div key={i.id}>
+                    <Link to={`/ausgaben/${i.id}`}>{i.number}</Link> ({i.personName}): {i.closedAt ? 'vollständig zurückgegeben' : 'noch Teile offen'}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {entries.length === 0 ? (
+            <Empty title="Noch nichts gescannt" text={instant ? 'Jeder Scan wird sofort zurückgebucht.' : 'Gescanntes Material erscheint hier und wird gemeinsam zurückgebucht.'} />
+          ) : (
+            <table className="table cart">
+              <thead>
+                <tr>
+                  <th>Material</th>
+                  <th>Von</th>
+                  <th className="num">Menge</th>
+                  <th>Zustand</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((e) => (
+                  <tr key={e.line.id}>
+                    <td>
+                      <div className="cell-main">{e.line.materialName}</div>
+                      <div className="cell-sub">
+                        {e.line.materialNumber}
+                        {e.line.serialNumber ? ` · SN ${e.line.serialNumber}` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="cell-main">{e.line.personName}</div>
+                      <div className="cell-sub">
+                        {e.line.issueNumber}
+                        {e.line.dueAt && e.line.dueAt < today ? <span className="badge badge-danger">überfällig</span> : ''}
+                      </div>
+                    </td>
+                    <td className="num">
+                      {open(e.line) !== 1 || e.line.unit !== 'Stück' ? (
+                        <span className="qty">
+                          <input
+                            type="number"
+                            min={0.001}
+                            step="any"
+                            max={open(e.line)}
+                            value={e.quantity}
+                            onChange={(ev) => {
+                              const q = Math.min(open(e.line), Math.max(0, Number(ev.target.value)));
+                              setEntries((list) => list.map((x) => (x.line.id === e.line.id ? { ...x, quantity: q } : x)));
+                            }}
+                          />
+                          <small>von {formatQuantity(open(e.line))}</small>
+                        </span>
+                      ) : (
+                        '1'
+                      )}
+                    </td>
+                    <td>
+                      <label className="check small">
+                        <input
+                          type="checkbox"
+                          checked={e.defect}
+                          onChange={(ev) => setEntries((list) => list.map((x) => (x.line.id === e.line.id ? { ...x, defect: ev.target.checked } : x)))}
+                        />
+                        <span>Mangel</span>
+                      </label>
+                      {e.defect && (
+                        <input
+                          className="small-input"
+                          placeholder="Was ist defekt?"
+                          value={e.note}
+                          onChange={(ev) => setEntries((list) => list.map((x) => (x.line.id === e.line.id ? { ...x, note: ev.target.value } : x)))}
+                        />
+                      )}
+                    </td>
+                    <td className="right">
+                      <button type="button" className="icon-btn" onClick={() => setEntries((list) => list.filter((x) => x.line.id !== e.line.id))} aria-label="Entfernen">
+                        <Icon name="x" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {entries.length > 0 && (
+            <div className="issue-submit">
+              <div className="muted small">{entries.length} Position(en)</div>
+              <button type="button" className="btn btn-primary btn-lg" disabled={busy || entries.some((e) => !(e.quantity > 0))} onClick={() => void book(entries)}>
+                <Icon name="check" /> Rücknahme buchen
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <div className="step-head">
+            <h2>Nach Person</h2>
+          </div>
+          {person ? (
+            <>
+              <div className="picked-person">
+                <div className="avatar">{(person.person.lastName[0] ?? '?').toUpperCase()}</div>
+                <div>
+                  <strong>{personLabel(person.person)}</strong>
+                  <div className="muted small">{person.person.unit}</div>
+                </div>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPerson(null)}>
+                  Andere Person
+                </button>
+              </div>
+              {person.openLines.length === 0 ? (
+                <Empty title="Nichts offen" />
+              ) : (
+                <>
+                  <ul className="mini-list">
+                    {person.openLines.map((l) => {
+                      const listed = entries.some((e) => e.line.id === l.id);
+                      return (
+                        <li key={l.id} className="with-action">
+                          <div>
+                            <strong>{l.materialName}</strong>
+                            <span>
+                              {l.materialNumber} · {formatQuantity(open(l))} {l.unit} · seit {relativeDays(l.issuedAt)}
+                              {l.dueAt ? ` · bis ${formatDate(l.dueAt)}` : ''}
+                            </span>
+                          </div>
+                          <button type="button" className="btn btn-sm" disabled={listed} onClick={() => addLine(l)}>
+                            {listed ? 'In Liste' : 'Zurück'}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {!instant && (
+                    <button
+                      type="button"
+                      className="btn btn-block"
+                      onClick={() => {
+                        const add = person.openLines.filter((l) => !entriesRef.current.some((e) => e.line.id === l.id));
+                        setEntries((list) => [...list, ...add.map((line) => ({ line, quantity: open(line), defect: false, note: '' }))]);
+                      }}
+                    >
+                      Alle in die Liste übernehmen
+                    </button>
+                  )}
+                </>
+              )}
+            </>
+          ) : showPicker ? (
+            <PersonPicker onPick={(p) => void loadPerson(p.id)} canCreate={false} />
+          ) : (
+            <button type="button" className="btn btn-block" onClick={() => setShowPicker(true)}>
+              <Icon name="user" /> Person auswählen
+            </button>
+          )}
+        </section>
+      </div>
+
+      {choice && (
+        <Modal title="Von wem wird zurückgegeben?" onClose={() => setChoice(null)}>
+          <div className="choice-list">
+            {choice.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                className="choice"
+                onClick={() => {
+                  setChoice(null);
+                  addLine(l);
+                }}
+              >
+                <Icon name="user" />
+                <span>
+                  <strong>{l.personName}</strong>
+                  <small>
+                    {l.issueNumber} · {formatQuantity(open(l))} {l.unit} offen · seit {formatDate(l.issuedAt.slice(0, 10))}
+                  </small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

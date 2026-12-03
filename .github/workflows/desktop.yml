@@ -1,0 +1,115 @@
+# Windows-Programm: baut bei jedem Push die Installationsdatei auf einem Windows-Rechner,
+# testet das fertig gepackte Programm (Einrichtung, nur lokale Daten, kein Netzwerkdienst,
+# Sicherungen, Neustart) und stellt MatBew-Setup-<Version>.exe als Download beim Lauf bereit (Artefakte, 30 Tage).
+#
+# Auf main wird jede neue Version (Feld "version" in package.json) zusätzlich als GitHub-Release
+# v<Version> veröffentlicht – mit Installationsdatei und Prüfsumme, dauerhaft herunterladbar.
+name: Windows-Programm
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  # auf main nicht abbrechen, damit eine Veröffentlichung nicht mittendrin endet
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  windows:
+    name: Installationsdatei bauen und testen
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Installationsdatei bauen (ohne Signatur)
+        run: npm run desktop:build
+        env:
+          BUILD_ID: ${{ github.run_number }} · ${{ github.ref_name }} · Windows
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Gepacktes Programm testen
+        run: |
+          npm install --no-save playwright@1.63.0
+          npm run desktop:smoke
+        env:
+          MATBEW_DESKTOP_EXE: ${{ github.workspace }}\release\win-unpacked\MatBew.exe
+          # echter Datenordner C:\ProgramData\MatBew inkl. Prüfung der Windows-Rechte
+          MATBEW_SMOKE_SYSTEM_DIR: '1'
+
+      - name: Als Download beim Lauf bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: MatBew-Windows
+          path: release/*.exe
+          retention-days: 30
+
+  release:
+    name: Version veröffentlichen
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Version ermitteln
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "Release v$VERSION gibt es schon – nichts zu tun. Für eine neue Version package.json anpassen."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.exists == 'false'
+        with:
+          name: MatBew-Windows
+          path: release
+
+      - name: Release anlegen
+        if: steps.version.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd release
+          SETUP="MatBew-Setup-$VERSION.exe"
+          test -f "$SETUP" || { echo "::error::$SETUP fehlt"; ls -l; exit 1; }
+          sha256sum "$SETUP" > SHA256SUMS.txt
+          HASH=$(cut -d' ' -f1 SHA256SUMS.txt)
+          cat > notes.md <<NOTES
+          ## MatBew $VERSION
+
+          **Installieren oder aktualisieren:** \`$SETUP\` herunterladen und ausführen. Windows meldet
+          „Unbekannter Herausgeber“, weil die Datei nicht signiert ist: **Weitere Informationen →
+          Trotzdem ausführen**.
+
+          - Die Daten in \`C:\\ProgramData\\MatBew\\Daten\` bleiben bei einer Aktualisierung erhalten.
+          - Muss der Datenbankaufbau umgestellt werden, sichert MatBew vorher automatisch
+            (Sicherung „vor-update“).
+          - Prüfsumme (SHA-256): \`$HASH\`
+
+          Alle Änderungen: siehe Commits seit der letzten Version.
+          NOTES
+          gh release create "v$VERSION" "$SETUP" SHA256SUMS.txt \
+            --title "MatBew $VERSION" --notes-file notes.md --target "$GITHUB_SHA"

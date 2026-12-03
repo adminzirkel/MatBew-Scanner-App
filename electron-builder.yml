@@ -1,0 +1,41 @@
+# Windows-Programm (Electron) → Installationsdatei MatBew-Setup-<Version>.exe
+#   npm run desktop:build      (läuft in GitHub Actions auf windows-latest, siehe .github/workflows/desktop.yml)
+appId: app.matbew.desktop
+productName: MatBew
+copyright: MatBew
+directories:
+  output: release
+# Nur die fertig gebaute Oberfläche und das gebündelte Programm – keine node_modules,
+# keine nativen Module (SQLite ist in Electron eingebaut)
+files:
+  - dist/**/*
+  - build/main.cjs
+  - desktop/preload.cjs
+  - desktop/icon.png
+  - package.json
+  - "!**/node_modules/**/*"
+asar: true
+win:
+  icon: desktop/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: MatBew-Setup-${version}.${ext}
+  # ohne Signaturzertifikat (Windows zeigt beim Installieren „Unbekannter Herausgeber“)
+  signAndEditExecutable: true
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MatBew
+  # Datenbank, Sicherungen und Einstellungen bleiben beim Deinstallieren erhalten
+  deleteAppDataOnUninstall: false
+  installerLanguages: [de_DE]
+  language: "1031"
+# Nur für den Programmtest unter Linux in GitHub Actions (kein ausgeliefertes Paket)
+linux:
+  icon: desktop/icon.png
+  executableName: matbew
+  target: dir
