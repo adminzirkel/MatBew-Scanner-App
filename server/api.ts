@@ -23,6 +23,7 @@ import { checkBackupFolder, PasswordRequiredError } from './backup';
 import { audit, getSettings, saveSettings, type Ctx } from './common';
 import type { Core } from './core';
 import { nowIso } from './db';
+import { checkMaterialImport, checkPersonImport, importMaterials, importPersons } from './importer';
 import { createIssue, dashboard, getIssue, listIssues, listMovements, openLinesFor, returnLines, updateIssue } from './issues';
 import {
   changeStock,
@@ -93,6 +94,8 @@ interface Route {
   access: Access;
   /** Darf auch ausgeführt werden, solange das Passwort noch geändert werden muss. */
   allowPasswordChange?: boolean;
+  /** Ändert nichts (z. B. Importprüfung) – kein neuer Änderungsstand. */
+  readOnly?: boolean;
   handler: (a: HandlerArgs) => unknown;
 }
 
@@ -329,6 +332,37 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     }),
   );
 
+  // ---------------------------------------------------------------- CSV-Import
+  // Kategorien und Lagerorte neu anlegen dürfen nur Administratoren (wie in den Stammdaten).
+  const importArgs = (body: unknown, user: SessionUser | null) => {
+    const b = obj(body);
+    return { rows: b.rows, createMissing: bool(b.createMissing) && !!user && roleAllows(user.role, 'admin') };
+  };
+  add('POST', '/import/materials/check', 'staff', ({ body, user }) => {
+    const a = importArgs(body, user);
+    return checkMaterialImport(db(), a.rows, a.createMissing);
+  }, { readOnly: true });
+  // Vor dem Import wird gesichert, damit sich ein versehentlicher Import zurückspielen lässt.
+  const backupBeforeImport = (): boolean => {
+    try {
+      return core.backupNow('vor-import').length > 0;
+    } catch {
+      // Fehlgeschlagene Sicherung erscheint als Hinweis auf der Startseite – Import trotzdem möglich
+      return false;
+    }
+  };
+  add('POST', '/import/materials', 'staff', ({ body, user, ctx }) => {
+    const a = importArgs(body, user);
+    const backedUp = checkMaterialImport(db(), a.rows, a.createMissing).ok > 0 && backupBeforeImport();
+    return { ...importMaterials(ctx, a.rows, a.createMissing), backedUp };
+  });
+  add('POST', '/import/persons/check', 'staff', ({ body }) => checkPersonImport(db(), obj(body).rows), { readOnly: true });
+  add('POST', '/import/persons', 'staff', ({ body, ctx }) => {
+    const rows = obj(body).rows;
+    const backedUp = checkPersonImport(db(), rows).ok > 0 && backupBeforeImport();
+    return { ...importPersons(ctx, rows), backedUp };
+  });
+
   // ---------------------------------------------------------------- Export
   add('GET', '/export/materials', 'viewer', () => {
     const meta = getMeta(db());
@@ -386,6 +420,13 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       ),
     };
   });
+  add('GET', '/export/persons', 'viewer', () => ({
+    filename: `MatBew-Personen_${nowIso().slice(0, 10)}.csv`,
+    content: toCsv(
+      ['Dienstgrad', 'Vorname', 'Nachname', 'Einheit/Abteilung', 'Personalnummer', 'Telefon', 'E-Mail', 'Ausweisnummer', 'Notiz', 'Offene Teile'],
+      listPersons(db()).map((p) => [p.rank, p.firstName, p.lastName, p.unit, p.personnelNo, p.phone, p.email, p.badge, p.note, p.openItems]),
+    ),
+  }));
   add('GET', '/export/movements', 'viewer', ({ query }) => {
     const rows = listMovements(db(), { from: query.get('from') || null, to: query.get('to') || null, limit: 50000 });
     return {
@@ -600,7 +641,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       }
       const ctx: Ctx = { db: core.db, highWater: core.highWater, userName: user?.displayName ?? '', client: req.client };
       const result = await route.handler({ core, user, params, query: url.searchParams, body: req.body, token: req.token, client: req.client, ctx });
-      if (method !== 'GET') core.bump();
+      if (method !== 'GET' && !route.readOnly) core.bump();
       return { status: 200, body: result ?? { ok: true } };
     } catch (err) {
       if (err instanceof ApiError) return { status: err.status, body: { error: err.message } };

@@ -228,6 +228,35 @@ async function main() {
     await shot(page, name);
   }
 
+  // ------------------------------------------------------------ CSV-Import
+  log('CSV-Import');
+  await page.goto(`${BASE}#/material`);
+  await page.getByRole('link', { name: 'CSV-Import' }).click();
+  await page.getByRole('heading', { name: 'Material importieren' }).waitFor();
+  const csv =
+    '\ufeffBezeichnung;Menge;Lagerort;Kategorie;Seriennr.;Kaufdatum;Preis;QR-Code\r\n' +
+    'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;01.02.2024;39,90;MB1.ALT\r\n' +
+    'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;;;\r\n' +
+    'Atemschutzmaske FFP2;200;Hauptlager;Schutzausrüstung;;;;\r\n' +
+    ';1;Werkstatt;;;;;\r\n';
+  await page.getByTestId('import-file').setInputFiles({ name: 'Bestand.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf8') });
+  await page.getByText('Spalten zuordnen').waitFor();
+  await shot(page, 'import-zuordnen');
+  await page.getByRole('button', { name: 'Prüfen', exact: true }).click();
+  await page.getByTestId('import-summary').getByText('2 werden angelegt').waitFor();
+  await page.getByText('Wird neu angelegt: Kategorie „Messtechnik“').waitFor();
+  await shot(page, 'import-pruefung');
+  await page.getByRole('button', { name: '2 Materialien importieren' }).click();
+  await page.getByRole('button', { name: '2 Materialien anlegen' }).click();
+  await page.getByRole('heading', { name: '2 Materialien importiert' }).waitFor();
+  await shot(page, 'import-fertig');
+  const imported = await api('GET', '/materials?search=Messschieber');
+  if (imported.length !== 1 || imported[0].price !== 39.9 || imported[0].purchaseDate !== '2024-02-01' || imported[0].code === 'MB1.ALT') {
+    throw new Error(`CSV-Import fehlerhaft: ${JSON.stringify(imported)}`);
+  }
+  await page.getByRole('button', { name: 'Etiketten drucken' }).click();
+  await page.getByText('Messschieber digital').first().waitFor();
+
   // Etiketten-Editor: Element verschieben und speichern
   log('Etiketten-Editor');
   const layouts = await api('GET', '/label-layouts');

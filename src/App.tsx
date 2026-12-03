@@ -11,6 +11,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { IssueDetailPage } from './pages/IssueDetailPage';
 import { IssuePage } from './pages/IssuePage';
 import { IssuesPage } from './pages/IssuesPage';
+import { ImportPage } from './pages/ImportPage';
 import { LabelEditorPage } from './pages/LabelEditorPage';
 import { LabelPrintPage } from './pages/LabelPrintPage';
 import { LabelsPage } from './pages/LabelsPage';
@@ -163,9 +164,11 @@ export function App() {
               <Route path="/bewegungen" element={<MovementsPage />} />
               <Route path="/material" element={<MaterialsPage />} />
               <Route path="/material/neu" element={<MaterialFormPage />} />
+              <Route path="/material/import" element={<ImportPage kind="materials" />} />
               <Route path="/material/:id" element={<MaterialDetailPage />} />
               <Route path="/material/:id/bearbeiten" element={<MaterialFormPage />} />
               <Route path="/personen" element={<PersonsPage />} />
+              <Route path="/personen/import" element={<ImportPage kind="persons" />} />
               <Route path="/personen/:id" element={<PersonDetailPage />} />
               <Route path="/etiketten" element={<LabelsPage />} />
               <Route path="/etiketten/drucken" element={<LabelPrintPage />} />

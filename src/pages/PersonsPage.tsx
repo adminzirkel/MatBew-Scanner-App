@@ -6,7 +6,8 @@ import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
 import { PersonDialog, personLabel } from '../components/PersonPicker';
 import { useToast } from '../components/Toast';
-import { useApi } from '../lib/api';
+import { apiGet, errorText, useApi } from '../lib/api';
+import { saveTextFile } from '../lib/files';
 import { formatDate, formatDateTime, formatQuantity, relativeDays, todayIso } from '../lib/format';
 import { useCan } from '../lib/session';
 import { issueState } from './IssueDetailPage';
@@ -21,6 +22,15 @@ export function PersonsPage() {
   const { data, error, loading, reload } = useApi<Person[]>(`/persons?search=${encodeURIComponent(search)}${all ? '&all=1' : ''}`);
   const [creating, setCreating] = useState(false);
 
+  const exportCsv = async () => {
+    try {
+      const r = await apiGet<{ filename: string; content: string }>('/export/persons');
+      if (await saveTextFile(r.filename, r.content)) toast('Personenliste exportiert.');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  };
+
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -34,11 +44,21 @@ export function PersonsPage() {
         title="Personen"
         subtitle="Empfänger von Material – mit offenen Teilen und Ausgabeverlauf."
         actions={
-          staff && (
-            <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-              <Icon name="plus" /> Person anlegen
+          <>
+            <button type="button" className="btn" onClick={() => void exportCsv()}>
+              <Icon name="download" /> CSV-Export
             </button>
-          )
+            {staff && (
+              <Link to="/personen/import" className="btn">
+                <Icon name="file" /> CSV-Import
+              </Link>
+            )}
+            {staff && (
+              <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+                <Icon name="plus" /> Person anlegen
+              </button>
+            )}
+          </>
         }
       />
       <div className="toolbar">

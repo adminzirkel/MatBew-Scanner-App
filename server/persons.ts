@@ -101,7 +101,8 @@ function checkBadge(db: DB, badge: string, exceptId: number): void {
   if (other) throw conflict('Diese Ausweisnummer ist bereits einer anderen Person zugeordnet.');
 }
 
-export function createPerson(ctx: Ctx, input: PersonInput): Person {
+/** Eine Person anlegen (ohne Protokolleintrag – den schreibt der Aufrufer). */
+export function insertPerson(ctx: Ctx, input: PersonInput): number {
   checkBadge(ctx.db, input.badge, 0);
   const at = nowIso();
   const result = ctx.db
@@ -110,7 +111,11 @@ export function createPerson(ctx: Ctx, input: PersonInput): Person {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     )
     .run(input.rank, input.firstName, input.lastName, input.unit, input.personnelNo, input.phone, input.email, input.badge, input.note, at, at);
-  const person = getPerson(ctx.db, Number(result.lastInsertRowid));
+  return Number(result.lastInsertRowid);
+}
+
+export function createPerson(ctx: Ctx, input: PersonInput): Person {
+  const person = getPerson(ctx.db, insertPerson(ctx, input));
   audit(ctx, 'create', 'person', person.id, `${personName(person)} angelegt`);
   return person;
 }

@@ -247,7 +247,8 @@ export function parseMaterialInput(db: DB, body: unknown): MaterialInput {
   };
 }
 
-function insertMaterial(ctx: Ctx, input: MaterialInput): number {
+/** Ein Material anlegen (ohne Protokolleintrag – den schreibt der Aufrufer). */
+export function insertMaterial(ctx: Ctx, input: MaterialInput): number {
   const settings = getSettings(ctx.db);
   const seq = nextCounter(ctx, 'material');
   const number = formatNumber(settings.numberPrefix, settings.numberDigits, seq);

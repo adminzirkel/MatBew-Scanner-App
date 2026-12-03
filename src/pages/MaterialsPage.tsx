@@ -79,6 +79,11 @@ export function MaterialsPage() {
               <Icon name="download" /> CSV-Export
             </button>
             {staff && (
+              <Link to="/material/import" className="btn">
+                <Icon name="file" /> CSV-Import
+              </Link>
+            )}
+            {staff && (
               <Link to="/material/neu" className="btn btn-primary">
                 <Icon name="plus" /> Material anlegen
               </Link>

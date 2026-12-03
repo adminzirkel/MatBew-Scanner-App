@@ -23,6 +23,12 @@ MatBew installiert ist**, und werden automatisch gesichert.
 - **Materialausgabeliste**: Wird beim Ausgeben erzeugt und auf A4 zum Unterschreiben gedruckt oder
   als PDF gespeichert. Texte, Bedingungen und Logo lassen sich einstellen. Unterschriebene Listen
   werden vermerkt.
+- **CSV-Import**: Vorhandene Material- und Personenlisten aus Excel übernehmen (Material bzw.
+  Personen → **CSV-Import**). Spalten werden automatisch zugeordnet, deutsche Datums- und
+  Zahlenformate erkannt und Dubletten (gleiche Serien-, Inventar- oder Personalnummer)
+  übersprungen. Vor dem Import zeigt eine Prüfung jede Zeile mit Ergebnis; importiert wird ganz
+  oder gar nicht, vorher wird automatisch gesichert. Danach lassen sich die Etiketten der neuen
+  Materialien direkt drucken.
 - **Übersichten**: Startseite mit Kennzahlen; außerdem offene, überfällige und unsignierte
   Ausgaben, eine Bewegungsliste (alle Aus- und Rückgaben, Export als CSV) und Personen samt
   ausgeliehenem Material.

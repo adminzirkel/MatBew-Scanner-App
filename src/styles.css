@@ -3179,3 +3179,19 @@ h1 .badge {
     grid-template-columns: 1fr;
   }
 }
+
+/* CSV-Import */
+.step-head.flat {
+  margin-bottom: 0;
+}
+
+.import-warn {
+  margin: 12px 18px;
+}
+
+.import-sample {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

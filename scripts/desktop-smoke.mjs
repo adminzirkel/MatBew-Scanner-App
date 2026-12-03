@@ -98,6 +98,19 @@ try {
   await page.getByRole('button', { name: 'Anlegen' }).click();
   await page.getByRole('heading', { name: /Wärmebildkamera/ }).waitFor();
   check(true, 'Material angelegt');
+  // CSV-Import über die echte Dateiauswahl, Datei in ANSI (Windows-1252) wie aus älterem Excel
+  await page.evaluate(() => (location.hash = '#/personen/import'));
+  await page.getByTestId('import-file').setInputFiles({
+    name: 'Personen.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Name;Vorname;Abteilung\r\nMüller;Jörg;Lager\r\n', 'latin1'),
+  });
+  await page.getByRole('button', { name: 'Prüfen', exact: true }).click();
+  await page.getByRole('button', { name: '1 Person importieren' }).click();
+  await page.getByRole('button', { name: '1 Person anlegen' }).click();
+  await page.getByRole('heading', { name: '1 Person importiert' }).waitFor();
+  const imported = await page.evaluate(() => window.matbew.api('GET', '/persons?search=M%C3%BCller', undefined, sessionStorage.getItem('matbew-sitzung')));
+  check(imported.body?.[0]?.firstName === 'Jörg', 'CSV-Import (ANSI-Datei mit Umlauten)');
   const printers = await page.evaluate(() => window.matbew.printers());
   check(Array.isArray(printers), `Druckerliste abrufbar (${printers.length} Drucker)`);
   check(existsSync(join(dataDir, 'matbew.sqlite')), 'Datenbank liegt im Datenordner');

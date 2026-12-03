@@ -53,6 +53,9 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   - `api.ts`: Router `add(method, path, access, handler)`. `access` ist `public`, `auth` oder eine
     Mindestrolle (`roleAllows`).
   - Fachlogik in `materials.ts`, `issues.ts`, `persons.ts`, `meta.ts`.
+  - `importer.ts`: CSV-Import (Material, Personen). Felder und Spaltenzuordnung in
+    `shared/importSpec.ts`, CSV lesen in `shared/csv.ts`. `…/check`-Routen sind `readOnly`
+    (kein neuer Änderungsstand). Der Import läuft in einer Transaktion, vorher wird gesichert.
   - `auth.ts`: scrypt, Sitzungen, Sperre.
   - `backup.ts`: VACUUM INTO, gzip, AES-256-GCM, Prüfung, nur lokale Sicherungsordner.
   - `dev.ts` und `devHttp.ts`: HTTP auf 127.0.0.1 nur für die Entwicklung im Browser.

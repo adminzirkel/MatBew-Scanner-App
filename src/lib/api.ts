@@ -89,7 +89,8 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     const message = (res.body as { error?: string } | null)?.error ?? `Fehler ${res.status}`;
     throw new ApiError(res.status, message);
   }
-  if (method !== 'GET' && !path.startsWith('/auth/')) onChanged?.();
+  // Prüfungen (…/check) ändern nichts
+  if (method !== 'GET' && !path.startsWith('/auth/') && !/\/check$/.test(path)) onChanged?.();
   return res.body as T;
 }
 
