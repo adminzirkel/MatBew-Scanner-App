@@ -18,7 +18,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm test && npm run build",
-    "e2e": "node scripts/e2e-smoke.mjs",
+    "e2e": "node scripts/bundle.mjs dev && node scripts/e2e-smoke.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "desktop": "npm run build && electron .",
     "desktop:smoke": "node scripts/desktop-smoke.mjs",

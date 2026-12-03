@@ -4,7 +4,7 @@
  * durchklicken – Einrichtung, Material anlegen, Ausgabe per Scanner-Eingabe, Ausgabeliste,
  * Rücknahme, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
  *
- *   npm run build && node scripts/bundle.mjs dev && npm run e2e
+ *   npm run build && npm run e2e
  *   E2E_SHOTS=<Ordner> legt die Bildschirmfotos woanders ab (Standard: .e2e/).
  */
 import { spawn } from 'node:child_process';

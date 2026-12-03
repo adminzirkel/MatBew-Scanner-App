@@ -1,0 +1,52 @@
+# Windows-Programm: baut bei jedem Push die Installationsdatei auf einem Windows-Rechner,
+# testet das fertig gepackte Programm (Server-PC + Arbeitsplatz, TLS, Sicherung beim Beenden)
+# und stellt MatBew-Setup-<Version>.exe als Download beim Lauf bereit (Artefakte, 30 Tage).
+name: Windows-Programm
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Installationsdatei bauen und testen
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Installationsdatei bauen (ohne Signatur)
+        run: npm run desktop:build
+        env:
+          BUILD_ID: ${{ github.run_number }} · ${{ github.ref_name }} · Windows
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Gepacktes Programm testen
+        run: |
+          npm install --no-save playwright@1.63.0
+          npm run desktop:smoke
+        env:
+          MATBEW_DESKTOP_EXE: ${{ github.workspace }}\release\win-unpacked\MatBew.exe
+
+      - name: Als Download beim Lauf bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: MatBew-Windows
+          path: release/*.exe
+          retention-days: 30
