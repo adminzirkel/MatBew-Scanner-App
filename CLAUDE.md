@@ -11,6 +11,9 @@ Cloud und keine Netzwerkordner für Sicherungen (`checkBackupFolder` in `server/
 ## Grundregeln
 
 - Oberfläche, Doku und Commit-Nachrichten auf **Deutsch**, Bezeichner im Code auf Englisch.
+- **Änderungen immer als Pull Request nach `main`** (Wunsch des Nutzers): auf dem Arbeitszweig
+  committen, Zweig pushen und einen Pull Request anlegen bzw. den offenen ergänzen. Nie direkt
+  nach `main` pushen.
 - Vor jedem Commit: `npm run check` (Typen, Tests, Build).
   Bei Änderungen an der Oberfläche zusätzlich `npm run build && npm run e2e`,
   an Programm oder Datenkern zusätzlich `xvfb-run -a npm run desktop:smoke`.
