@@ -158,7 +158,8 @@ export function App() {
           <Layout offline={offline}>
             <Routes>
               <Route path="/" element={<DashboardPage />} />
-              <Route path="/ausgabe" element={<IssuePage />} />
+              <Route path="/ausgabe" element={<IssuePage key="issue" kind="issue" />} />
+              <Route path="/leihe" element={<IssuePage key="loan" kind="loan" />} />
               <Route path="/ruecknahme" element={<ReturnPage />} />
               <Route path="/ausgaben" element={<IssuesPage />} />
               <Route path="/ausgaben/:id" element={<IssueDetailPage />} />

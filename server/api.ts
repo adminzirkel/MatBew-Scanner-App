@@ -51,6 +51,8 @@ import {
   materialDetail,
   parseMaterialInput,
   reissueCode,
+  parseStatusValue,
+  setMaterialComment,
   setMaterialStatus,
   setPhoto,
   updateMaterial,
@@ -263,8 +265,17 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   });
   add('POST', '/materials/:id/status', 'staff', ({ params, body, ctx }) => {
     const b = obj(body);
-    return setMaterialStatus(ctx, id(params.id), oneOf(b.status, ['active', 'defect', 'repair', 'retired'] as const, 'Zustand'), str(b.note, { max: 500 }));
+    return setMaterialStatus(
+      ctx,
+      id(params.id),
+      parseStatusValue(b.status),
+      str(b.note, { max: 500 }),
+      b.comment === undefined ? undefined : str(b.comment, { max: 4000 }),
+    );
   });
+  add('PUT', '/materials/:id/comment', 'staff', ({ params, body, ctx }) =>
+    setMaterialComment(ctx, id(params.id), str(obj(body).comment, { max: 4000 })),
+  );
   add('POST', '/materials/:id/stock', 'staff', ({ params, body, ctx }) => {
     const b = obj(body);
     return changeStock(ctx, id(params.id), oneOf(b.mode, ['receive', 'count'] as const, 'Art'), num(b.quantity, 'Menge', { min: 0, max: 1e9 }), str(b.note, { max: 500 }));
@@ -294,6 +305,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('GET', '/issues', 'viewer', ({ query }) =>
     listIssues(db(), {
       status: oneOf(query.get('status'), ['open', 'closed', 'all'] as const, 'Status', 'all'),
+      kind: query.get('kind') ? oneOf(query.get('kind'), ['issue', 'loan'] as const, 'Art') : undefined,
       search: str(query.get('search'), { max: 200 }),
       overdue: bool(query.get('overdue')),
       limit: int(query.get('limit'), 'Anzahl', { fallback: 500, min: 1, max: 5000 }),
@@ -303,6 +315,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('POST', '/issues', 'staff', ({ body, ctx }) => {
     const b = obj(body);
     return createIssue(ctx, {
+      kind: oneOf(b.kind, ['issue', 'loan'] as const, 'Art', 'issue'),
       unitName: str(b.unitName, { max: 200 }),
       dueAt: optDate(b.dueAt, 'Rückgabe bis'),
       purpose: str(b.purpose, { max: 300 }),
@@ -318,6 +331,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       purpose: b.purpose === undefined ? undefined : str(b.purpose, { max: 300 }),
       note: b.note === undefined ? undefined : str(b.note, { max: 2000 }),
       signed: b.signed === undefined ? undefined : bool(b.signed),
+      recipient: b.recipient === undefined ? undefined : str(b.recipient, { max: 200 }),
     });
   });
   // Ausgabeliste korrigieren: mehrere Zeilen auf einmal (Herunterziehen, markierte Zeilen)
@@ -447,7 +461,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       'Preis',
       'Nächste Prüfung',
       'Beschreibung',
-      'Notizen',
+      'Kommentar',
       ...meta.fields.map((f) => f.label),
       'QR-Code',
     ];

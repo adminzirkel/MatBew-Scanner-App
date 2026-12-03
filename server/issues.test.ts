@@ -183,6 +183,94 @@ describe('Ausgabeliste mit Empfänger je Zeile', () => {
   });
 });
 
+describe('Leihe', () => {
+  it('verleiht mit eigener Nummer, Entleiher und Rückgabedatum', async () => {
+    const { t, radio, lamp, vest, battery } = await prepare();
+    const due = todayIso(new Date(Date.now() + 7 * 86_400_000));
+    await expect(call('POST', '/issues', { kind: 'loan', dueAt: due, lines: [{ materialId: lamp.id }] }, t)).rejects.toThrow(/Entleiher/);
+    await expect(call('POST', '/issues', { kind: 'loan', lines: [{ materialId: lamp.id, recipient: 'Fw Vogel' }] }, t)).rejects.toThrow(/bis wann/);
+    await expect(
+      call('POST', '/issues', { kind: 'loan', dueAt: due, lines: [{ materialId: battery.id, recipient: 'Fw Vogel' }] }, t),
+    ).rejects.toThrow(/Verbrauchsmaterial/);
+
+    const mal = await call<Issue>('POST', '/issues', { lines: [{ materialId: radio.id, recipient: 'OFw Krüger' }] }, t);
+    const loan = await call<Issue>(
+      'POST',
+      '/issues',
+      {
+        kind: 'loan',
+        unitName: '2./Versorgungsbataillon 7',
+        dueAt: due,
+        purpose: 'Übung der Nachbareinheit',
+        lines: [
+          { materialId: lamp.id, recipient: 'Fw Vogel (3./Beispielbataillon)' },
+          { materialId: vest.id, quantity: 4, recipient: 'Fw Vogel (3./Beispielbataillon)' },
+        ],
+      },
+      t,
+    );
+    expect(mal.kind).toBe('issue');
+    expect(mal.number).toMatch(/^A-\d{4}-0001$/);
+    expect(loan.kind).toBe('loan');
+    expect(loan.number).toMatch(/^L-\d{4}-0001$/); // eigener Zähler
+    expect(loan.recipients).toBe('Fw Vogel (3./Beispielbataillon)');
+
+    // Einzelstück verliehen: nicht ausgebbar, eigener Hinweis
+    await expect(call('POST', '/issues', { lines: [{ materialId: lamp.id, recipient: 'X' }] }, t)).rejects.toThrow(/bereits verliehen \(L-/);
+    const lampNow = (await call<MaterialDetail>('GET', `/materials/${lamp.id}`, undefined, t)).material;
+    expect([lampNow.issuedQty, lampNow.loanedQty]).toEqual([1, 1]);
+    const vestNow = (await call<MaterialDetail>('GET', `/materials/${vest.id}`, undefined, t)).material;
+    expect([vestNow.issuedQty, vestNow.loanedQty]).toEqual([4, 4]);
+
+    // Filter: Ausgegeben (MAL) und Leihe getrennt
+    const names = async (status: string) => (await call<Material[]>('GET', `/materials?status=${status}`, undefined, t)).map((m) => m.name).sort();
+    expect(await names('issued')).toEqual(['Funkgerät SEM 52']);
+    expect(await names('loan')).toEqual(['Stirnlampe', 'Warnweste']);
+    expect((await call<Issue[]>('GET', '/issues?kind=loan', undefined, t)).map((i) => i.number)).toEqual([loan.number]);
+    const open = await call<OpenLine[]>('GET', '/open-lines?search=Vogel', undefined, t);
+    expect(open.map((l) => l.issueKind)).toEqual(['loan', 'loan']);
+    const dash = await call<{ totals: { issued: number; loaned: number } }>('GET', '/dashboard', undefined, t);
+    expect([dash.totals.issued, dash.totals.loaned]).toEqual([1, 2]);
+
+    // Entleiher ändern gilt für alle Zeilen; ohne Rückgabedatum geht es nicht
+    const renamed = await call<Issue>('PUT', `/issues/${loan.id}`, { recipient: 'StFw Vogel' }, t);
+    expect(renamed.lines.map((l) => l.recipient)).toEqual(['StFw Vogel', 'StFw Vogel']);
+    expect(renamed.recipients).toBe('StFw Vogel');
+    await expect(call('PUT', `/issues/${loan.id}`, { dueAt: null }, t)).rejects.toThrow(/Rückgabedatum/);
+
+    // Rücknahme wie bei der Ausgabe; Bewegungen als „Leihe“
+    await call('POST', '/returns', { items: renamed.lines.map((l) => ({ lineId: l.id })) }, t);
+    expect((await call<Issue>('GET', `/issues/${loan.id}`, undefined, t)).closedAt).not.toBeNull();
+    const movements = await call<{ type: string; issueNumber: string }[]>('GET', '/movements', undefined, t);
+    expect(movements.filter((m) => m.type === 'loan').map((m) => m.issueNumber)).toEqual([loan.number, loan.number]);
+    expect(movements.filter((m) => m.type === 'issue').map((m) => m.issueNumber)).toEqual([mal.number]);
+  });
+
+  it('lehnt gleiche Präfixe für Ausgaben und Leihen ab', async () => {
+    const { t } = await prepare();
+    await expect(call('PUT', '/settings', { loanPrefix: 'A-' }, t)).rejects.toThrow(/verschiedene Präfixe/);
+  });
+});
+
+describe('Zustand und Kommentar', () => {
+  it('setzt Instandsetzung mit Kommentar und ändert den Kommentar allein', async () => {
+    const { t, radio, lamp } = await prepare();
+    const repaired = await call<Material>('POST', `/materials/${radio.id}/status`, { status: 'repair', comment: 'Display gesprungen' }, t);
+    expect([repaired.status, repaired.notes]).toEqual(['repair', 'Display gesprungen']);
+    // alter Wert „defect“ (bis 0.2) wird als Instandsetzung verstanden
+    expect((await call<Material>('POST', `/materials/${lamp.id}/status`, { status: 'defect' }, t)).status).toBe('repair');
+    expect((await call<Material[]>('GET', '/materials?status=repair', undefined, t)).length).toBe(2);
+    await expect(call('POST', '/issues', { lines: [{ materialId: radio.id, recipient: 'X' }] }, t)).rejects.toThrow(/Instandsetzung/);
+
+    const commented = await call<Material>('PUT', `/materials/${radio.id}/comment`, { comment: '  Display getauscht, Akku schwach  ' }, t);
+    expect([commented.status, commented.notes]).toEqual(['repair', 'Display getauscht, Akku schwach']);
+    const back = await call<Material>('POST', `/materials/${radio.id}/status`, { status: 'active', note: 'Instandsetzung abgeschlossen' }, t);
+    expect([back.status, back.notes]).toEqual(['active', 'Display getauscht, Akku schwach']);
+    const history = (await call<MaterialDetail>('GET', `/materials/${radio.id}`, undefined, t)).movements.filter((m) => m.type === 'status');
+    expect(history.map((m) => m.note)).toEqual(['Instandsetzung → Verfügbar – Instandsetzung abgeschlossen', 'Verfügbar → Instandsetzung – Display gesprungen']);
+  });
+});
+
 describe('Umstellung einer Datenbank aus Version 0.2.0', () => {
   it('übernimmt den Empfänger in jede Zeile und die Inventarnummer als Versorgungsnummer', async () => {
     await core.close();
@@ -195,6 +283,8 @@ describe('Umstellung einer Datenbank aus Version 0.2.0', () => {
       db.exec(`
         INSERT INTO materials (id, seq, number, code, name, kind, quantity, unit, inventory_number, custom, created_at, updated_at)
           VALUES (1, 1, 'M-00001', 'K7Q2F9XD3A', 'Funkgerät', 'single', 1, 'Stück', '5820-12-111-2222', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+        INSERT INTO materials (id, seq, number, code, name, kind, quantity, unit, status, custom, created_at, updated_at)
+          VALUES (2, 2, 'M-00002', 'P3W8M2KD7B', 'Stirnlampe', 'single', 1, 'Stück', 'defect', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
         INSERT INTO issues (id, number, person_name, issued_at, issued_by) VALUES (1, 'A-2026-0001', 'OFw Tom Krüger', '2026-03-02T09:00:00Z', 'Admin');
         INSERT INTO issue_lines (issue_id, material_id, material_number, material_name, quantity) VALUES (1, 1, 'M-00001', 'Funkgerät', 1);
       `);
@@ -204,7 +294,10 @@ describe('Umstellung einer Datenbank aus Version 0.2.0', () => {
       expect(fs.readdirSync(path.join(old, 'Sicherungen')).some((f) => f.includes('vor-update'))).toBe(true);
       const line = core.db.prepare('SELECT recipient, sheet_name, sheet_number, sheet_date FROM issue_lines').get();
       expect(line).toEqual({ recipient: 'OFw Tom Krüger', sheet_name: 'Funkgerät', sheet_number: '5820-12-111-2222', sheet_date: '2026-03-02' });
-      expect(core.db.prepare('SELECT supply_number FROM materials').get()).toEqual({ supply_number: '5820-12-111-2222' });
+      expect(core.db.prepare('SELECT supply_number FROM materials WHERE id = 1').get()).toEqual({ supply_number: '5820-12-111-2222' });
+      // „Defekt“ wird zu „Instandsetzung“, bestehende Ausgaben sind Ausgaben mit MAL
+      expect(core.db.prepare('SELECT status FROM materials WHERE id = 2').get()).toEqual({ status: 'repair' });
+      expect(core.db.prepare('SELECT kind FROM issues').get()).toEqual({ kind: 'issue' });
       await core.close();
     } finally {
       fs.rmSync(old, { recursive: true, force: true });

@@ -63,11 +63,20 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     Mindestrolle (`roleAllows`).
   - Fachlogik in `materials.ts`, `issues.ts`, `meta.ts`. Die Tabelle `persons` ist ein Überbleibsel
     (seit Migration 3 ungenutzt).
+  - Zustände (`materials.status`): `active` (Verfügbar), `repair` (Instandsetzung), `retired`
+    (Ausgemustert). „Ausgegeben (MAL)“ und „Leihe“ werden aus offenen Zeilen berechnet (`issuedQty`,
+    `loanedQty`). `'defect'` gibt es seit Migration 4 nicht mehr und wird beim Einlesen zu `repair`
+    (`parseStatusValue`). `materials.notes` ist der Kommentar (`PUT /materials/:id/comment`).
+    Eine Rücknahme mit Mangel hängt an den Kommentar an (`appendMaterialComment`).
   - `issues.ts`: Eine Ausgabe = eine Ausgabeliste. Die Spalten der Liste (`sheet_name`,
     `sheet_number`, `sheet_date`, `recipient`) werden beim Buchen vorbelegt und bleiben änderbar
     (`PUT /issues/:id/lines`, mehrere Zeilen auf einmal). Mengenänderungen buchen den Bestand mit,
     `POST`/`DELETE …/lines` ergänzt bzw. storniert Zeilen. `issues.person_name` enthält die
     Empfänger der Liste zusammengefasst (`refreshIssue`).
+  - Leihe = Ausgabe mit `issues.kind = 'loan'`: eigener Zähler `loan-JJJJ` und Präfix `loanPrefix`,
+    Bewegungsart `loan`, Entleiher in jeder Zeile (`recipient`), Rückgabedatum Pflicht, kein
+    Verbrauchsmaterial. Gedruckt wird `src/components/LoanSheet.tsx` (A4 hoch) statt der
+    Materialausgabeliste. Oberfläche: `IssuePage kind="loan"` unter `#/leihe`.
   - `stocktakes.ts`: Inventur. Beim Beginnen wird das Material im Umfang festgehalten
     (`stocktake_items`); solange sie läuft, gelten die aktuellen Materialdaten, beim Abschluss
     werden sie eingefroren. Der Zustand je Position kommt aus `itemState()`.

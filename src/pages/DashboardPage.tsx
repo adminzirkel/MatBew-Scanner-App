@@ -54,19 +54,20 @@ export function DashboardPage() {
       {data && (
         <>
           <div className="kpis">
-            <Kpi label="Materialien" value={data.totals.materials} icon="box" tone="blue" to="/material" />
+            <Kpi label="Materialien" value={data.totals.materials} icon="box" tone="gray" to="/material" />
             <Kpi label="Verfügbar" value={data.totals.available} icon="check" tone="green" to="/material?status=available" />
-            <Kpi label="Ausgegeben" value={data.totals.issued} icon="issue" tone="indigo" to="/material?status=issued" />
-            <Kpi label="Überfällige Ausgaben" value={data.totals.overdue} icon="alert" tone={data.totals.overdue ? 'red' : 'gray'} to="/ausgaben?ansicht=ueberfaellig" />
-            <Kpi label="Nicht einsatzbereit" value={data.totals.unavailable} icon="wrench" tone={data.totals.unavailable ? 'amber' : 'gray'} to="/material?status=unavailable" />
+            <Kpi label="Ausgegeben (MAL)" value={data.totals.issued} icon="issue" tone="blue" to="/material?status=issued" />
+            <Kpi label="Leihe" value={data.totals.loaned} icon="loan" tone="indigo" to="/material?status=loan" />
+            <Kpi label="Instandsetzung" value={data.totals.unavailable} icon="wrench" tone={data.totals.unavailable ? 'amber' : 'gray'} to="/material?status=repair" />
+            <Kpi label="Überfällig" value={data.totals.overdue} icon="alert" tone={data.totals.overdue ? 'red' : 'gray'} to="/ausgaben?ansicht=ueberfaellig" />
           </div>
 
           <div className="dash-grid">
             <section className="card span-2">
               <div className="card-head">
-                <h2>Aktuell ausgegeben</h2>
+                <h2>Aktuell ausgegeben und verliehen</h2>
                 <Link to="/ausgaben?ansicht=offen" className="link">
-                  Alle offenen Ausgaben <Icon name="chevronRight" size={14} />
+                  Alle offenen <Icon name="chevronRight" size={14} />
                 </Link>
               </div>
               {data.openLines.length === 0 ? (
@@ -76,8 +77,8 @@ export function DashboardPage() {
                   <thead>
                     <tr>
                       <th>Material</th>
-                      <th>Empfänger</th>
-                      <th>Ausgegeben</th>
+                      <th>Empfänger / Entleiher</th>
+                      <th>Seit</th>
                       <th>Rückgabe bis</th>
                     </tr>
                   </thead>
@@ -99,7 +100,10 @@ export function DashboardPage() {
                             <Link to={`/ausgaben/${l.issueId}`} className="cell-main">
                               {l.recipient || 'ohne Empfänger'}
                             </Link>
-                            <div className="cell-sub">{l.issueNumber}</div>
+                            <div className="cell-sub">
+                              {l.issueKind === 'loan' && <span className="badge badge-loan">Leihe</span>}
+                              {l.issueNumber}
+                            </div>
                           </td>
                           <td>{relativeDays(l.issuedAt)}</td>
                           <td>{l.dueAt ? <span className={overdue ? 'badge badge-danger' : ''}>{formatDate(l.dueAt)}</span> : <span className="muted">–</span>}</td>
@@ -116,7 +120,7 @@ export function DashboardPage() {
                 <h2>Benötigt Aufmerksamkeit</h2>
               </div>
               {data.attention.length === 0 ? (
-                <Empty title="Alles in Ordnung" text="Kein defektes Material, keine fälligen Prüfungen, kein Mindestbestand unterschritten." />
+                <Empty title="Alles in Ordnung" text="Nichts in Instandsetzung, keine fälligen Prüfungen, kein Mindestbestand unterschritten." />
               ) : (
                 <ul className="mini-list">
                   {data.attention.slice(0, 10).map((m) => {

@@ -1,5 +1,5 @@
 import { useNavigate, useSearchParams, Link } from 'react-router';
-import type { Issue } from '../../shared/types';
+import { ISSUE_KIND_LABELS, type Issue } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
@@ -16,13 +16,20 @@ const VIEWS = [
   { key: 'alle', label: 'Alle', query: 'status=all' },
 ] as const;
 
+const KINDS = [
+  { key: '', label: 'Ausgaben & Leihen' },
+  { key: 'issue', label: 'Ausgaben (MAL)' },
+  { key: 'loan', label: 'Leihen' },
+] as const;
+
 export function IssuesPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const staff = useCan('staff');
   const view = VIEWS.find((v) => v.key === params.get('ansicht')) ?? VIEWS[0];
   const search = params.get('suche') ?? '';
-  const { data, error, loading } = useApi<Issue[]>(`/issues?${view.query}&search=${encodeURIComponent(search)}`);
+  const kind = KINDS.find((k) => k.key === params.get('art')) ?? KINDS[0];
+  const { data, error, loading } = useApi<Issue[]>(`/issues?${view.query}${kind.key ? `&kind=${kind.key}` : ''}&search=${encodeURIComponent(search)}`);
   const list = view.key === 'unsigniert' ? (data ?? []).filter((i) => !i.signedAt) : (data ?? []);
   const today = todayIso();
 
@@ -36,13 +43,18 @@ export function IssuesPage() {
   return (
     <div className="page">
       <PageHeader
-        title="Ausgaben"
-        subtitle="Alle Materialausgaben mit Ausgabeliste, Rückgabefrist und Unterschriftsvermerk."
+        title="Ausgaben & Leihen"
+        subtitle="Ausgaben mit Materialausgabeliste und Leihen mit Leihschein – mit Rückgabefrist und Unterschriftsvermerk."
         actions={
           staff && (
-            <Link to="/ausgabe" className="btn btn-primary">
-              <Icon name="issue" /> Material ausgeben
-            </Link>
+            <>
+              <Link to="/leihe" className="btn">
+                <Icon name="loan" /> Material verleihen
+              </Link>
+              <Link to="/ausgabe" className="btn btn-primary">
+                <Icon name="issue" /> Material ausgeben
+              </Link>
+            </>
           )
         }
       />
@@ -54,6 +66,13 @@ export function IssuesPage() {
             </button>
           ))}
         </div>
+        <select value={kind.key} onChange={(e) => setParam('art', e.target.value)} aria-label="Art">
+          {KINDS.map((k) => (
+            <option key={k.key} value={k.key}>
+              {k.label}
+            </option>
+          ))}
+        </select>
         <div className="search-box">
           <Icon name="search" />
           <input type="search" placeholder="Nummer, Empfänger, Einheit, Material, Versorgungs-/Seriennummer …" value={search} onChange={(e) => setParam('suche', e.target.value)} aria-label="Ausgaben durchsuchen" />
@@ -62,13 +81,13 @@ export function IssuesPage() {
       {error && <p className="error-box">{error}</p>}
       <section className="card flush">
         {!loading && list.length === 0 ? (
-          <Empty title="Keine Ausgaben" text={search ? 'Keine Treffer für die Suche.' : 'In dieser Ansicht gibt es derzeit nichts.'} />
+          <Empty title={kind.key === 'loan' ? 'Keine Leihen' : kind.key === 'issue' ? 'Keine Ausgaben' : 'Keine Ausgaben oder Leihen'} text={search ? 'Keine Treffer für die Suche.' : 'In dieser Ansicht gibt es derzeit nichts.'} />
         ) : (
           <table className="table hover">
             <thead>
               <tr>
                 <th>Nummer</th>
-                <th>Empfänger</th>
+                <th>Empfänger / Entleiher</th>
                 <th>Ausgegeben</th>
                 <th>Rückgabe bis</th>
                 <th className="num">Positionen</th>
@@ -86,6 +105,9 @@ export function IssuesPage() {
                       <Link to={`/ausgaben/${i.id}`} onClick={(e) => e.stopPropagation()}>
                         {i.number}
                       </Link>
+                      <div className="cell-sub">
+                        <span className={`badge ${i.kind === 'loan' ? 'badge-loan' : 'badge-muted'}`}>{ISSUE_KIND_LABELS[i.kind]}</span>
+                      </div>
                     </td>
                     <td>
                       <div className="cell-main">{i.recipients || <span className="muted">ohne Empfänger</span>}</div>

@@ -8,8 +8,11 @@ MatBew installiert ist**, und werden automatisch gesichert.
 ## Funktionen
 
 - **Material**: Bezeichnung, Kategorie, Lagerort, Hersteller, Modell, Seriennummer, Versorgungsnummer,
-  Anschaffung, Preis, Prüftermin, Foto, Notizen und frei definierbare Zusatzfelder. Einzelstücke
+  Anschaffung, Preis, Prüftermin, Foto, Kommentar und frei definierbare Zusatzfelder. Einzelstücke
   oder Mengenartikel mit Mindestbestand, auch Verbrauchsmaterial.
+- **Zustände**: Verfügbar, Ausgegeben (MAL), Leihe, Instandsetzung und Ausgemustert (siehe
+  [Zustände und Kommentar](#zustände-und-kommentar)). Der **Kommentar** beschreibt Mängel oder
+  Besonderheiten und erscheint in der Materialliste.
 - **QR-Codes**: `MB1.` + 10 Zeichen. Jeder Code wird nur einmal vergeben, auch nicht nach dem
   Löschen eines Materials oder dem Ersatz eines Etiketts. MatBew prüft dafür gegen ein
   Verzeichnis aller jemals vergebenen Codes. Ein Zählerstand außerhalb der Datenbank verhindert
@@ -24,6 +27,9 @@ MatBew installiert ist**, und werden automatisch gesichert.
 - **Materialausgabeliste**: Nach Vordruck Bw-2522/V-02.04 (A4 quer), wird beim Ausgeben erzeugt und
   zum Unterschreiben gedruckt oder als PDF gespeichert. Alle Zeilen bleiben änderbar, Empfänger
   lassen sich wie in Excel herunterziehen (siehe [Materialausgabeliste](#materialausgabeliste)).
+- **Leihe mit Leihschein**: Material an einen Entleiher verleihen, mit Rückgabedatum und eigenem
+  Leihschein (A4 hoch) statt Materialausgabeliste. Rücknahme per Scan wie bei der Ausgabe (siehe
+  [Leihe](#leihe)).
 - **CSV-Import**: Vorhandene Materiallisten aus Excel übernehmen (Material → **CSV-Import**).
   Spalten werden automatisch zugeordnet, deutsche Datums- und Zahlenformate erkannt und Dubletten
   (gleiche Seriennummer) übersprungen. Vor dem Import zeigt eine Prüfung jede Zeile mit Ergebnis; importiert wird ganz
@@ -34,7 +40,8 @@ MatBew installiert ist**, und werden automatisch gesichert.
   lassen sich gezählte Mengen und Lagerorte übernehmen; das Inventurprotokoll wird auf A4 zum
   Unterschreiben gedruckt (siehe [Inventur](#inventur)).
 - **Übersichten**: Startseite mit Kennzahlen; außerdem offene, überfällige und unsignierte
-  Ausgaben und eine Bewegungsliste (alle Aus- und Rückgaben mit Empfänger, Export als CSV).
+  Ausgaben und Leihen und eine Bewegungsliste (alle Aus-, Leih- und Rückgaben mit Empfänger,
+  Export als CSV).
 - **Benutzer und Rechte**:
   - Rollen: Administrator, Lager (Ausgabe & Pflege), Nur lesen.
   - Sperre nach Fehlversuchen, automatische Abmeldung, Änderungsprotokoll.
@@ -217,6 +224,44 @@ So wird gearbeitet:
 **Einstellungen → Ausgabeliste**.
 
 Die **Rücknahme** läuft per Scan oder über die Suche nach Empfänger, Ausgabeliste oder Material.
+
+## Leihe
+
+Für Material, das an andere (z. B. eine andere Einheit) verliehen wird, gibt es **Material
+verleihen**. Eine Leihe hat einen eigenen Nummernkreis (`L-2026-0001`, Präfix unter
+**Einstellungen → Allgemein**) und erscheint nicht auf der Materialausgabeliste.
+
+1. **Entleiher** (Pflicht, Vorschläge aus früheren Einträgen), verleihende Einheit, Zweck und
+   **Rückgabe bis** (Pflicht) eintragen.
+2. Material scannen oder suchen. Verbrauchsmaterial kann nicht verliehen werden.
+3. **Leihe buchen** und den **Leihschein** drucken (A4 hoch): Entleiher, Leihdatum, Rückgabedatum,
+   Positionen mit Versorgungs- bzw. Seriennummer, Unterschriften für Übergabe und Empfang sowie ein
+   Feld für die Rücknahme.
+
+Leihen stehen zusammen mit den Ausgaben unter **Ausgaben & Leihen** (Filter „Leihen“) und bleiben dort
+änderbar, auch der Entleiher. Die Rücknahme läuft wie bei einer Ausgabe per Scan. Überfällige Leihen
+erscheinen auf der Startseite.
+
+## Zustände und Kommentar
+
+| Zustand | Bedeutung |
+| --- | --- |
+| Verfügbar | im Lager, kann ausgegeben oder verliehen werden |
+| Ausgegeben (MAL) | mit Materialausgabeliste ausgegeben |
+| Leihe | mit Leihschein verliehen |
+| Instandsetzung | defekt oder in Reparatur, kann nicht ausgegeben werden |
+| Ausgemustert | nicht mehr im Bestand, bleibt im Verlauf erhalten |
+
+„Ausgegeben (MAL)“ und „Leihe“ ergeben sich aus den Buchungen. Instandsetzung und Ausgemustert
+werden auf der Materialseite unter **Zustand ändern** gesetzt. Die Materialliste zeigt unter
+„Alle Zustände“ alles außer ausgemustertem Material. Ausgemustertes erscheint nur, wenn der Filter
+„Ausgemustert“ gewählt ist. (Bis Version 0.2 gab es „Defekt“ und „In Reparatur“; beides ist jetzt
+„Instandsetzung“.)
+
+Der **Kommentar** steht oben auf der Materialseite und lässt sich dort direkt ändern, z. B. „Display
+hat einen Sprung“. Er erscheint auch in der Materialliste und ist durchsuchbar. Wird bei der
+Rücknahme **Mangel** angehakt, hängt MatBew den Mangel mit Datum, Ausgabe und Empfänger an den
+Kommentar an und setzt das Material auf Instandsetzung.
 
 ## Entwicklung
 

@@ -35,6 +35,8 @@ export interface GridChange {
 }
 
 const FIELDS: GridField[] = ['quantity', 'sheetName', 'sheetNumber', 'recipient', 'sheetDate'];
+/** Leihe: ein Entleiher für den ganzen Leihschein, deshalb keine Empfängerspalte. */
+const LOAN_FIELDS: GridField[] = ['quantity', 'sheetName', 'sheetNumber', 'sheetDate'];
 const SUGGESTIONS_ID = 'recipient-suggestions';
 
 const qtyText = (n: number) => String(n).replace('.', ',');
@@ -55,12 +57,15 @@ export function SheetGrid({
   suggestions,
   showStatus,
   selectionActions,
+  loan = false,
 }: {
   rows: GridRow[];
   editable: boolean;
   onChange: (changes: GridChange[]) => void;
   suggestions: string[];
   showStatus?: boolean;
+  /** Leihschein statt Ausgabeliste: ohne Empfängerspalte. */
+  loan?: boolean;
   /** Weitere Aktionen für markierte Zeilen (z. B. entfernen). */
   selectionActions?: (keys: number[], clear: () => void) => ReactNode;
 }) {
@@ -138,6 +143,7 @@ export function SheetGrid({
     lastClicked.current = index;
   };
 
+  const fields = loan ? LOAN_FIELDS : FIELDS;
   const inFill = (row: number, field: GridField) =>
     fill !== null && fill.field === field && row >= Math.min(fill.from, fill.to) && row <= Math.max(fill.from, fill.to);
 
@@ -150,17 +156,20 @@ export function SheetGrid({
         <SelectionBar
           count={selectedKeys.length}
           suggestionsId={SUGGESTIONS_ID}
+          withRecipient={!loan}
           onApply={(field, value) => emit(selectedKeys.map((key) => ({ key, field, value })))}
           onClear={clearSelection}
         >
           {selectionActions?.(selectedKeys, clearSelection)}
         </SelectionBar>
       )}
-      <datalist id={SUGGESTIONS_ID}>
-        {[...new Set([...rows.map((r) => r.recipient).filter(Boolean), ...suggestions])].map((s) => (
-          <option key={s} value={s} />
-        ))}
-      </datalist>
+      {!loan && (
+        <datalist id={SUGGESTIONS_ID}>
+          {[...new Set([...rows.map((r) => r.recipient).filter(Boolean), ...suggestions])].map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+      )}
       <table ref={table} className={`table sheet-grid ${fill ? 'filling' : ''}`}>
         <thead>
           <tr>
@@ -177,8 +186,8 @@ export function SheetGrid({
             <th className="num col-qty">Menge</th>
             <th>Artikelbezeichnung</th>
             <th>Versorgungsnummer</th>
-            <th>Empfänger (Dienstgrad, Name)</th>
-            <th className="col-date">Ausgabe</th>
+            {!loan && <th>Empfänger (Dienstgrad, Name)</th>}
+            <th className="col-date">{loan ? 'Leihdatum' : 'Ausgabe'}</th>
             {showStatus && <th>Status</th>}
             {editable && <th className="col-actions" />}
           </tr>
@@ -197,7 +206,7 @@ export function SheetGrid({
                   />
                 </td>
               )}
-              {FIELDS.map((field) => (
+              {fields.map((field) => (
                 <Cell
                   key={field}
                   row={row}
@@ -364,12 +373,14 @@ const LABELS: Record<GridField, string> = {
 function SelectionBar({
   count,
   suggestionsId,
+  withRecipient,
   onApply,
   onClear,
   children,
 }: {
   count: number;
   suggestionsId: string;
+  withRecipient: boolean;
   onApply: (field: GridField, value: string) => void;
   onClear: () => void;
   children?: ReactNode;
@@ -381,18 +392,20 @@ function SelectionBar({
       <strong>
         {count} {count === 1 ? 'Zeile' : 'Zeilen'} markiert
       </strong>
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onApply('recipient', recipient.trim());
-        }}
-      >
-        <input value={recipient} onChange={(e) => setRecipient(e.target.value)} list={suggestionsId} placeholder="Empfänger für markierte Zeilen" aria-label="Empfänger für markierte Zeilen" />
-        <button type="submit" className="btn btn-sm">
-          Übernehmen
-        </button>
-      </form>
+      {withRecipient && (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onApply('recipient', recipient.trim());
+          }}
+        >
+          <input value={recipient} onChange={(e) => setRecipient(e.target.value)} list={suggestionsId} placeholder="Empfänger für markierte Zeilen" aria-label="Empfänger für markierte Zeilen" />
+          <button type="submit" className="btn btn-sm">
+            Übernehmen
+          </button>
+        </form>
+      )}
       <form
         className="row"
         onSubmit={(e) => {

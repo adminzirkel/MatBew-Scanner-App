@@ -248,6 +248,64 @@ async function main() {
   await page.getByLabel('Offene Ausgaben suchen').fill('Krüger');
   await page.locator('.mini-list').getByText('Warnweste Gr. L').waitFor();
 
+  // ------------------------------------------------------------ Leihe mit Leihschein
+  log('Leihe');
+  const radio2 = materials.filter((m) => m.name === 'Handfunkgerät HRT')[1];
+  await page.goto(`${BASE}#/leihe`);
+  await page.getByRole('heading', { name: 'Material verleihen' }).waitFor();
+  await page.getByLabel('Entleiher').fill('Hptm Leihmann');
+  await page.getByLabel('Zweck / Einsatz').fill('Übung Süd');
+  await page.evaluate(() => document.activeElement?.blur());
+  await scan(`MB1.${ties.code}`);
+  await page.locator('.error-box').getByText(/Verbrauchsmaterial und kann nicht verliehen werden/).waitFor();
+  await scan(`MB1.${radio2.code}`);
+  await page.getByLabel('Artikelbezeichnung Zeile 1').waitFor();
+  if (await page.getByLabel('Empfänger Zeile 1', { exact: true }).count()) throw new Error('Leihe: Empfängerspalte sollte fehlen');
+  await shot(page, 'leihe');
+  await page.getByRole('button', { name: 'Leihe buchen' }).click();
+  await page.getByText(/Leihe L-\d{4}-0001 gebucht/).first().waitFor();
+  await page.getByRole('link', { name: 'Leihschein drucken' }).click();
+  await page.getByRole('heading', { name: /Leihe L-/ }).waitFor();
+  await page.waitForFunction(() => window.__printed >= 3, null, { timeout: 5000 });
+  await page.locator('.sheet-preview .loan-sheet').getByText('Hptm Leihmann').waitFor();
+  await shot(page, 'leihe-detail');
+  await page.emulateMedia({ media: 'print' });
+  const loanPdf = await page.pdf({ path: path.join(shots, 'leihschein.pdf'), preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: 'screen' });
+  const loanText = loanPdf.toString('latin1');
+  const loanPages = (loanText.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+  const loanBox = loanText.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/);
+  if (loanPages !== 1 || !loanBox || Number(loanBox[1]) >= Number(loanBox[2])) throw new Error(`Leihschein: erwartet 1 Seite A4 hoch, erzeugt ${loanPages} (${loanBox?.slice(1).join(' × ')})`);
+  const [loanIssue] = await api('GET', '/issues?kind=loan');
+  if (loanIssue.kind !== 'loan' || loanIssue.recipients !== 'Hptm Leihmann' || !loanIssue.dueAt) throw new Error(`Leihe falsch gebucht: ${JSON.stringify(loanIssue)}`);
+  await page.goto(`${BASE}#/ausgaben?art=loan`);
+  await page.locator('.table').getByText('Hptm Leihmann').waitFor();
+  if (await page.locator('.table').getByText('StUffz Beispiel').count()) throw new Error('Filter Leihen zeigt auch Ausgaben');
+
+  // ------------------------------------------------------------ Zustände und Kommentar
+  log('Zustände und Kommentar');
+  const meter = materials.find((m) => m.name === 'Messgerät Isolation');
+  await page.goto(`${BASE}#/material/${meter.id}`);
+  await page.locator('.comment-card').getByRole('button', { name: 'Hinzufügen' }).click();
+  await page.getByLabel('Kommentar', { exact: true }).fill('Messspitze locker, Anzeige flackert');
+  await page.locator('.comment-card').getByRole('button', { name: 'Speichern' }).click();
+  await page.locator('.comment-text').getByText('Messspitze locker, Anzeige flackert').waitFor();
+  await shot(page, 'material-kommentar');
+  await page.goto(`${BASE}#/material`);
+  const statusFilter = page.getByLabel('Zustand');
+  const labels = await statusFilter.locator('option').allTextContents();
+  if (labels.join('|') !== 'Alle Zustände|Verfügbar|Ausgegeben (MAL)|Leihe|Instandsetzung|Ausgemustert') throw new Error(`Zustandsfilter: ${labels.join('|')}`);
+  await statusFilter.selectOption('loan');
+  // gefilterte Liste abwarten: nicht verliehenes Material verschwindet
+  await page.locator('.table tbody tr').filter({ hasText: 'Akkuschrauber 18 V' }).waitFor({ state: 'detached', timeout: 5000 });
+  await page.locator('.table').getByText(radio2.number).waitFor();
+  if ((await page.locator('.table tbody tr').count()) !== 1) throw new Error('Filter Leihe: erwartet genau ein Material');
+  await page.locator('.table').getByText('Leihe', { exact: true }).first().waitFor();
+  await statusFilter.selectOption('repair');
+  await page.locator('.table').getByText('Messgerät Isolation').waitFor();
+  await page.locator('.cell-comment').getByText('Messspitze locker, Anzeige flackert').waitFor();
+  await shot(page, 'materialliste-instandsetzung');
+
   // ------------------------------------------------------------ Weitere Seiten
   log('Weitere Seiten');
   for (const [hash, name, text] of [

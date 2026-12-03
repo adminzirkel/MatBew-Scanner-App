@@ -93,10 +93,18 @@ export function GeneralSettings({ desktop }: { desktop: DesktopState | null }) {
             <span>Präfix der Ausgabenummer</span>
             <input value={form.issuePrefix} onChange={(e) => set('issuePrefix', e.target.value)} maxLength={10} />
           </label>
+          <label className="field">
+            <span>Präfix der Leihnummer</span>
+            <input value={form.loanPrefix} onChange={(e) => set('loanPrefix', e.target.value)} maxLength={10} />
+          </label>
         </div>
         <p className="muted small">
-          Beispiel: <span className="mono">{example}</span> · Ausgabe <span className="mono">{form.issuePrefix}{new Date().getFullYear()}-0001</span>. Nummern und QR-Codes werden fortlaufend
-          vergeben und nie wiederverwendet – auch nicht nach dem Löschen oder dem Einspielen einer älteren Sicherung. Änderungen gelten für neu angelegtes Material.
+          Beispiel: <span className="mono">{example}</span> · Ausgabe <span className="mono">{form.issuePrefix}{new Date().getFullYear()}-0001</span> · Leihe{' '}
+          <span className="mono">
+            {form.loanPrefix}
+            {new Date().getFullYear()}-0001
+          </span>
+          . Nummern und QR-Codes werden fortlaufend vergeben und nie wiederverwendet – auch nicht nach dem Löschen oder dem Einspielen einer älteren Sicherung. Änderungen gelten für neu angelegtes Material.
         </p>
       </section>
 

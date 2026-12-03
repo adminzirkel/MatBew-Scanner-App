@@ -201,6 +201,7 @@ export function ReturnPage() {
                     <td>
                       <div className="cell-main">{e.line.recipient || '–'}</div>
                       <div className="cell-sub">
+                        {e.line.issueKind === 'loan' && <span className="badge badge-loan">Leihe</span>}
                         {e.line.issueNumber}
                         {e.line.dueAt && e.line.dueAt < today ? <span className="badge badge-danger">überfällig</span> : ''}
                       </div>
@@ -237,7 +238,7 @@ export function ReturnPage() {
                       {e.defect && (
                         <input
                           className="small-input"
-                          placeholder="Was ist defekt?"
+                          placeholder="Mangel beschreiben (kommt in den Kommentar)"
                           value={e.note}
                           onChange={(ev) => setEntries((list) => list.map((x) => (x.line.id === e.line.id ? { ...x, note: ev.target.value } : x)))}
                         />
@@ -291,7 +292,8 @@ export function ReturnPage() {
                       <div>
                         <strong>{l.sheetName || l.materialName}</strong>
                         <span>
-                          {l.recipient || 'ohne Empfänger'} · {l.issueNumber} · {formatQuantity(open(l))} {l.unit} · seit {relativeDays(l.issuedAt)}
+                          {l.recipient || 'ohne Empfänger'} · {l.issueKind === 'loan' ? 'Leihe ' : ''}
+                          {l.issueNumber} · {formatQuantity(open(l))} {l.unit} · seit {relativeDays(l.issuedAt)}
                           {l.dueAt ? ` · bis ${formatDate(l.dueAt)}` : ''}
                         </span>
                       </div>
@@ -337,6 +339,7 @@ export function ReturnPage() {
                 <span>
                   <strong>{l.recipient || 'ohne Empfänger'}</strong>
                   <small>
+                    {l.issueKind === 'loan' ? 'Leihe ' : ''}
                     {l.issueNumber} · {formatQuantity(open(l))} {l.unit} offen · seit {formatDate(l.issuedAt.slice(0, 10))}
                   </small>
                 </span>

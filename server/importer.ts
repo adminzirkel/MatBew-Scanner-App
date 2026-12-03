@@ -67,10 +67,9 @@ function parseKind(value: string, quantity: string): 'single' | 'bulk' {
 function parseStatus(value: string): string {
   const v = value.trim().toLowerCase();
   if (!v || /^(einsatzbereit|aktiv|ok|in ordnung|verfügbar|vorhanden)/.test(v)) return 'active';
-  if (/^defekt/.test(v)) return 'defect';
-  if (/reparatur|wartung/.test(v)) return 'repair';
+  if (/^(defekt|instandsetzung|inst\b)|reparatur|wartung/.test(v)) return 'repair';
   if (/^(ausgemustert|ausgesondert|entsorgt)/.test(v)) return 'retired';
-  throw badRequest(`Zustand: „${value}“ unbekannt (Einsatzbereit, Defekt, In Reparatur, Ausgemustert).`);
+  throw badRequest(`Zustand: „${value}“ unbekannt (Verfügbar, Instandsetzung, Ausgemustert).`);
 }
 
 function cleanRows(raw: unknown): ImportRow[] {

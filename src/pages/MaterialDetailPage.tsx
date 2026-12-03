@@ -25,6 +25,7 @@ export function MaterialDetailPage() {
   const toast = useToast();
   const [photo, setPhoto] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'status' | 'stock' | null>(null);
+  const [comment, setComment] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const m = data?.material;
@@ -70,7 +71,8 @@ export function MaterialDetailPage() {
     ...(m.kind === 'bulk'
       ? ([
           ['Bestand', `${formatQuantity(m.quantity)} ${m.unit}`],
-          ['Ausgegeben', m.consumable ? '–' : `${formatQuantity(m.issuedQty)} ${m.unit}`],
+          ['Ausgegeben (MAL)', m.consumable ? '–' : `${formatQuantity(m.issuedQty - m.loanedQty)} ${m.unit}`],
+          ...(m.loanedQty > 0 ? ([['Verliehen', `${formatQuantity(m.loanedQty)} ${m.unit}`]] as [string, React.ReactNode][]) : []),
           ['Mindestbestand', m.minQuantity !== null ? `${formatQuantity(m.minQuantity)} ${m.unit}` : '–'],
         ] as [string, React.ReactNode][])
       : []),
@@ -120,6 +122,11 @@ export function MaterialDetailPage() {
             {staff && m.issuedQty > 0 && (
               <Link to={`/ruecknahme?material=${m.id}`} className="btn">
                 <Icon name="return" /> Zurücknehmen
+              </Link>
+            )}
+            {staff && avail.available > 0 && !m.consumable && (
+              <Link to={`/leihe?material=${m.id}`} className="btn">
+                <Icon name="loan" /> Verleihen
               </Link>
             )}
             {staff && avail.available > 0 && (
@@ -211,9 +218,57 @@ export function MaterialDetailPage() {
         </div>
 
         <div className="detail-main">
+          {(m.notes || staff) && (
+            <section className={`card comment-card${m.notes ? ' has-comment' : ''}`}>
+              <div className="card-head">
+                <h2>Kommentar</h2>
+                {staff && comment === null && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setComment(m.notes)}>
+                    <Icon name="edit" /> {m.notes ? 'Bearbeiten' : 'Hinzufügen'}
+                  </button>
+                )}
+              </div>
+              {comment !== null ? (
+                <>
+                  <textarea
+                    className="comment-input"
+                    rows={4}
+                    maxLength={4000}
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="z. B. Display hat einen Sprung, Antenne fehlt, Akku hält nur noch kurz …"
+                    aria-label="Kommentar"
+                    autoFocus
+                  />
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() =>
+                        void action(async () => {
+                          await apiPut(`/materials/${m.id}/comment`, { comment });
+                          setComment(null);
+                        }, 'Kommentar gespeichert.')
+                      }
+                    >
+                      <Icon name="check" /> Speichern
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => setComment(null)}>
+                      Abbrechen
+                    </button>
+                  </div>
+                </>
+              ) : m.notes ? (
+                <p className="pre comment-text">{m.notes}</p>
+              ) : (
+                <p className="muted small">Kein Kommentar. Hier lassen sich Mängel oder Besonderheiten festhalten. Bei einer Rücknahme mit Mangel wird er automatisch ergänzt.</p>
+              )}
+            </section>
+          )}
+
           {data.openLines.length > 0 && (
             <section className="card highlight">
-              <h2>Ausgegeben an</h2>
+              <h2>{data.openLines.every((l) => l.issueKind === 'loan') ? 'Verliehen an' : 'Ausgegeben an'}</h2>
               <table className="table">
                 <tbody>
                   {data.openLines.map((l) => (
@@ -222,7 +277,10 @@ export function MaterialDetailPage() {
                         <Link to={`/ausgaben/${l.issueId}`} className="cell-main">
                           {l.recipient || 'ohne Empfänger'}
                         </Link>
-                        <div className="cell-sub">{l.issueNumber}</div>
+                        <div className="cell-sub">
+                          {l.issueKind === 'loan' && <span className="badge badge-loan">Leihe</span>}
+                          {l.issueNumber}
+                        </div>
                       </td>
                       <td>
                         {formatQuantity(l.quantity - l.returnedQty)} {l.unit}
@@ -250,12 +308,6 @@ export function MaterialDetailPage() {
               <>
                 <h3>Beschreibung</h3>
                 <p className="pre">{m.description}</p>
-              </>
-            )}
-            {m.notes && (
-              <>
-                <h3>Notizen</h3>
-                <p className="pre">{m.notes}</p>
               </>
             )}
           </section>
@@ -320,10 +372,11 @@ export function MaterialDetailPage() {
 function StatusDialog({ material, onClose, onDone }: { material: Material; onClose: () => void; onDone: (text: string) => void }) {
   const [status, setStatus] = useState<MaterialStatus>(material.status);
   const [note, setNote] = useState('');
+  const [comment, setComment] = useState(material.notes);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     try {
-      await apiPost(`/materials/${material.id}/status`, { status, note });
+      await apiPost(`/materials/${material.id}/status`, { status, note, comment });
       onClose();
       onDone(`Zustand: ${MATERIAL_STATUS_LABELS[status]}`);
     } catch (err) {
@@ -352,15 +405,23 @@ function StatusDialog({ material, onClose, onDone }: { material: Material; onClo
             <span>
               <strong>{MATERIAL_STATUS_LABELS[s]}</strong>
               <small>
-                {s === 'active' ? 'kann ausgegeben werden' : s === 'retired' ? 'nicht mehr im Bestand (bleibt im Verlauf erhalten)' : 'kann nicht ausgegeben werden'}
+                {s === 'active'
+                  ? 'kann ausgegeben und verliehen werden'
+                  : s === 'retired'
+                    ? 'nicht mehr im Bestand – erscheint nur noch, wenn „Ausgemustert“ gewählt ist (bleibt im Verlauf erhalten)'
+                    : 'defekt oder in Reparatur – kann nicht ausgegeben werden'}
               </small>
             </span>
           </label>
         ))}
       </div>
       <label className="field">
-        <span>Bemerkung</span>
-        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="z. B. Display gesprungen" />
+        <span>Grund (erscheint im Verlauf)</span>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={status === 'active' ? 'z. B. Instandsetzung abgeschlossen' : 'z. B. Display gesprungen'} />
+      </label>
+      <label className="field">
+        <span>Kommentar zum Material</span>
+        <textarea rows={3} maxLength={4000} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Mängel oder Besonderheiten, bleibt am Material stehen" />
       </label>
       {error && <p className="error-box">{error}</p>}
     </Modal>

@@ -12,25 +12,25 @@ import { formatDate, formatQuantity } from '../../shared/labelLayout';
 /** Papier: A4 quer. Die Ränder des Vordrucks stecken in der Seite selbst (.msheet). */
 export const ISSUE_SHEET_PAGE = { widthMm: 297, heightMm: 210, marginMm: 0 };
 
-/** Breite einer A4-quer-Seite in CSS-Pixeln (297 mm bei 96 dpi). */
-const PAGE_WIDTH_PX = (297 / 25.4) * 96;
+const mmToPx = (mm: number) => (mm / 25.4) * 96;
 
-/** Bildschirmvorschau: Seiten auf die verfügbare Breite verkleinern. */
-export function SheetPreview({ children }: { children: ReactNode }) {
+/** Bildschirmvorschau: Seiten auf die verfügbare Breite verkleinern (A4 quer oder hoch). */
+export function SheetPreview({ children, portrait = false }: { children: ReactNode; portrait?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(0.5);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const fit = () => setZoom(Math.max(0.2, Math.min(0.9, (el.clientWidth - 32) / PAGE_WIDTH_PX)));
+    const pageWidth = mmToPx(portrait ? 210 : 297);
+    const fit = () => setZoom(Math.max(0.2, Math.min(0.9, (el.clientWidth - 32) / pageWidth)));
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [portrait]);
   return (
     <div className="sheet-preview" ref={box}>
-      <div className="sheet-scale landscape" style={{ zoom }}>
+      <div className={`sheet-scale${portrait ? '' : ' landscape'}`} style={{ zoom }}>
         {children}
       </div>
     </div>

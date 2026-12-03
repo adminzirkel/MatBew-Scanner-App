@@ -172,9 +172,11 @@ describe('Ausgabe und Rücknahme', () => {
     );
     expect(result.issues[0]!.closedAt).not.toBeNull();
     const r = await call<MaterialDetail>('GET', `/materials/${radio.id}`, undefined, t);
-    expect(r.material.status).toBe('defect');
+    // Mangel bei der Rücknahme: Instandsetzung, Beschreibung im Kommentar am Material
+    expect(r.material.status).toBe('repair');
+    expect(r.material.notes).toMatch(/Rücknahme A-\d{4}-0001 \(Hptm Mustermann\): Antenne ab$/);
     expect(r.material.issuedQty).toBe(0);
-    await expect(call('POST', '/issues', { lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/nicht einsatzbereit/);
+    await expect(call('POST', '/issues', { lines: [{ materialId: radio.id }] }, t)).rejects.toThrow(/nicht verfügbar \(Instandsetzung\)/);
     // Personen werden nicht verwaltet
     await expect(call('GET', '/persons', undefined, t)).rejects.toMatchObject({ status: 404 });
 

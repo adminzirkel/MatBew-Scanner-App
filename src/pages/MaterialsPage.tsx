@@ -10,13 +10,14 @@ import { saveTextFile } from '../lib/files';
 import { formatDate } from '../lib/format';
 import { useCan, useSession } from '../lib/session';
 
+/** Ausgemustertes Material erscheint nur, wenn es ausdrücklich gewählt wird. */
 const STATUS_FILTERS: { value: string; label: string }[] = [
-  { value: '', label: 'Alle (ohne ausgemustert)' },
+  { value: '', label: 'Alle Zustände' },
   { value: 'available', label: 'Verfügbar' },
-  { value: 'issued', label: 'Ausgegeben' },
-  { value: 'unavailable', label: 'Defekt / Reparatur' },
+  { value: 'issued', label: 'Ausgegeben (MAL)' },
+  { value: 'loan', label: 'Leihe' },
+  { value: 'repair', label: 'Instandsetzung' },
   { value: 'retired', label: 'Ausgemustert' },
-  { value: 'all', label: 'Wirklich alle' },
 ];
 
 export function MaterialsPage() {
@@ -103,7 +104,7 @@ export function MaterialsPage() {
           <input
             type="search"
             value={input}
-            placeholder="Nummer, Bezeichnung, Seriennummer …"
+            placeholder="Nummer, Bezeichnung, Seriennr., Kommentar …"
             onChange={(e) => {
               setInput(e.target.value);
               if (!e.target.value) setParam('suche', '');
@@ -186,7 +187,16 @@ export function MaterialsPage() {
                   <td className="mono nowrap">{m.number}</td>
                   <td>
                     <div className="cell-main">{m.name}</div>
-                    <div className="cell-sub">{[m.manufacturer, m.model, m.serialNumber && `SN ${m.serialNumber}`].filter(Boolean).join(' · ')}</div>
+                    <div className="cell-sub">
+                      {[m.manufacturer, m.model, m.serialNumber && `SN ${m.serialNumber}`, !m.serialNumber && m.supplyNumber && `VersNr ${m.supplyNumber}`]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                    {m.notes && (
+                      <div className="cell-comment" title={m.notes}>
+                        <Icon name="info" size={13} /> {m.notes.split('\n').pop()}
+                      </div>
+                    )}
                   </td>
                   <td>{m.categoryId ? <CategoryBadge category={categories.get(m.categoryId)} /> : <span className="muted">–</span>}</td>
                   <td>{m.locationId ? locations.get(m.locationId) : <span className="muted">–</span>}</td>

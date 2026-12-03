@@ -24,8 +24,9 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     title: 'Ausgabe',
     items: [
       { to: '/ausgabe', label: 'Material ausgeben', icon: 'issue', staff: true },
+      { to: '/leihe', label: 'Material verleihen', icon: 'loan', staff: true },
       { to: '/ruecknahme', label: 'Rücknahme', icon: 'return', staff: true },
-      { to: '/ausgaben', label: 'Ausgaben', icon: 'list' },
+      { to: '/ausgaben', label: 'Ausgaben & Leihen', icon: 'list' },
       { to: '/bewegungen', label: 'Bewegungen', icon: 'history' },
     ],
   },
