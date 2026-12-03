@@ -1,3 +1,4 @@
+import { materialIdent } from '../../../shared/materialInfo';
 import { useState } from 'react';
 import { normalizeScan, parseMaterialCode, formatCode } from '../../../shared/qrCode';
 import type { ScanLookup } from '../../../shared/types';
@@ -27,7 +28,7 @@ export function ScannerSettings() {
       const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(scan.raw)}`);
       if (r.kind === 'material') {
         ok = true;
-        result = `${r.material.number} – ${r.material.name}${r.via === 'old-code' ? ' (alter QR-Code!)' : ''}`;
+        result = `${materialIdent(r.material)} – ${r.material.name}${r.via === 'old-code' ? ' (alter QR-Code!)' : ''}`;
       } else {
         const code = parseMaterialCode(normalizeScan(scan.raw));
         result = code ? `MatBew-Code ${formatCode(code)} – nicht vergeben` : 'Kein MatBew-Code (z. B. Seriennummer oder Fremdcode)';

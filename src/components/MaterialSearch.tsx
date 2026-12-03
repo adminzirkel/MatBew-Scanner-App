@@ -1,4 +1,5 @@
 /** Material über Nummer oder Bezeichnung suchen und auswählen (Ausgabe, Ausgabeliste ergänzen). */
+import { materialIdent } from '../../shared/materialInfo';
 import { useEffect, useState } from 'react';
 import type { Material } from '../../shared/types';
 import { apiGet } from '../lib/api';
@@ -42,7 +43,7 @@ export function MaterialSearch({ onPick, placeholder }: { onPick: (m: Material) 
                 setSearch('');
               }}
             >
-              <span className="mono">{m.number}</span>
+              <span className="mono">{materialIdent(m)}</span>
               <span className="grow">{m.name}</span>
               <AvailabilityBadge material={m} />
             </button>

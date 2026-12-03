@@ -63,14 +63,20 @@ export interface Material {
   minQuantity: number | null;
   categoryId: number | null;
   locationId: number | null;
+  /** Zugeordnetes Fahrzeug (z. B. eingebautes Funkgerät). */
+  vehicleId: number | null;
   manufacturer: string;
   model: string;
   serialNumber: string;
   /** Versorgungsnummer (VersNr). Steht auf der Ausgabeliste, wenn keine Seriennummer hinterlegt ist. */
   supplyNumber: string;
-  purchaseDate: string | null;
-  price: number | null;
+  /** Nächster fälliger Prüftermin über alle Prüfungen des Materials (nur lesen). */
   inspectionDue: string | null;
+  /**
+   * Zubehör am Gerät je Zubehörart der Kategorie (Schlüssel = Zubehörart-ID), z. B. 3 FSP.
+   * Fehlt ein Eintrag, gilt die Standardanzahl der Zubehörart (`accessoryCount`).
+   */
+  accessories: Record<string, number>;
   description: string;
   /** Kommentar, z. B. Beschreibung eines Mangels (nicht auf dem Etikett). */
   notes: string;
@@ -90,8 +96,58 @@ export interface Material {
 
 export type MaterialInput = Omit<
   Material,
-  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'loanedQty' | 'labelPrintedAt' | 'lastSeenAt' | 'createdAt' | 'updatedAt'
->;
+  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'loanedQty' | 'labelPrintedAt' | 'lastSeenAt' | 'createdAt' | 'updatedAt' | 'inspectionDue'
+> & {
+  /** Prüfungen des Materials; fehlt die Angabe, gelten beim Anlegen die Vorgaben der Kategorie. */
+  inspections?: MaterialInspectionInput[];
+};
+
+export interface Vehicle {
+  id: number;
+  name: string;
+  note: string;
+}
+
+export type IntervalUnit = 'weeks' | 'months';
+
+/** Prüfart mit Frist, z. B. „Sichtprüfung“ alle 6 Monate. */
+export interface InspectionType {
+  id: number;
+  name: string;
+  intervalValue: number;
+  intervalUnit: IntervalUnit;
+  /** Kategorien, deren neues Material diese Prüfung automatisch bekommt. */
+  categoryIds: number[];
+}
+
+/** Prüfung an einem Material. */
+export interface MaterialInspection {
+  id: number;
+  typeId: number;
+  name: string;
+  intervalValue: number;
+  intervalUnit: IntervalUnit;
+  lastDone: string | null;
+  nextDue: string | null;
+}
+
+export interface MaterialInspectionInput {
+  typeId: number;
+  lastDone: string | null;
+  /** Leer: wird aus „zuletzt geprüft“ und der Frist berechnet. */
+  nextDue: string | null;
+}
+
+/** Zubehör, das zu jedem Material einer Kategorie gehört, z. B. Frequenzspeicher (FSP) am Funkgerät. */
+export interface AccessoryType {
+  id: number;
+  categoryId: number;
+  name: string;
+  /** Kürzel auf der Ausgabeliste, z. B. „FSP“. */
+  short: string;
+  /** Anzahl je Gerät, wenn am Material nichts anderes eingetragen ist. */
+  defaultQty: number;
+}
 
 export interface Category {
   id: number;
@@ -185,7 +241,7 @@ export interface OpenLine extends IssueLine {
   dueAt: string | null;
 }
 
-export type MovementType = 'create' | 'issue' | 'loan' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code';
+export type MovementType = 'create' | 'issue' | 'loan' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code' | 'inspection';
 
 export const MOVEMENT_LABELS: Record<MovementType, string> = {
   create: 'Angelegt',
@@ -197,6 +253,7 @@ export const MOVEMENT_LABELS: Record<MovementType, string> = {
   adjust: 'Bestandskorrektur',
   status: 'Zustand geändert',
   code: 'Neuer QR-Code',
+  inspection: 'Prüfung',
 };
 
 export interface Movement {
@@ -223,6 +280,7 @@ export interface CodeHistoryEntry {
 
 export interface MaterialDetail {
   material: Material;
+  inspections: MaterialInspection[];
   openLines: OpenLine[];
   movements: Movement[];
   codes: CodeHistoryEntry[];
@@ -322,6 +380,9 @@ export interface AppSettings {
 export interface Meta {
   categories: Category[];
   locations: Location[];
+  vehicles: Vehicle[];
+  inspectionTypes: InspectionType[];
+  accessoryTypes: AccessoryType[];
   fields: FieldDef[];
   settings: AppSettings;
   labelLayouts: LabelLayout[];
@@ -487,6 +548,8 @@ export interface StocktakeItem {
   id: number;
   materialId: number | null;
   number: string;
+  /** Seriennummer, sonst Versorgungsnummer (sonst interne Nummer). */
+  ident: string;
   name: string;
   kind: MaterialKind;
   unit: string;

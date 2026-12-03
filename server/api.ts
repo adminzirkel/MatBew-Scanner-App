@@ -4,6 +4,7 @@
  */
 import { toCsv } from '../shared/csv';
 import { formatDate } from '../shared/labelLayout';
+import { accessoryCount, accessoryTypesFor } from '../shared/materialInfo';
 import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type MovementType, type Role } from '../shared/types';
 import {
   authenticate,
@@ -52,23 +53,30 @@ import {
   parseMaterialInput,
   reissueCode,
   parseStatusValue,
+  recordInspection,
   setMaterialComment,
   setMaterialStatus,
   setPhoto,
   updateMaterial,
 } from './materials';
 import {
+  deleteAccessoryType,
   deleteCategory,
   deleteField,
+  deleteInspectionType,
   deleteLayout,
   deleteLocation,
+  deleteVehicle,
   getMeta,
   listLayouts,
   parseSettings,
+  saveAccessoryType,
   saveCategory,
   saveField,
+  saveInspectionType,
   saveLayout,
   saveLocation,
+  saveVehicle,
   seedDefaults,
   updateSettings,
 } from './meta';
@@ -245,6 +253,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       status: str(query.get('status'), { max: 20 }),
       categoryId: optId(query.get('category')),
       locationId: optId(query.get('location')),
+      vehicleId: optId(query.get('vehicle')),
       ids: (query.get('ids') ?? '')
         .split(',')
         .map((x) => optId(x))
@@ -280,6 +289,9 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const b = obj(body);
     return changeStock(ctx, id(params.id), oneOf(b.mode, ['receive', 'count'] as const, 'Art'), num(b.quantity, 'Menge', { min: 0, max: 1e9 }), str(b.note, { max: 500 }));
   });
+  add('POST', '/materials/:id/inspections/:typeId/done', 'staff', ({ params, body, ctx }) =>
+    recordInspection(ctx, id(params.id), id(params.typeId), body),
+  );
   add('POST', '/materials/:id/new-code', 'staff', ({ params, ctx }) => reissueCode(ctx, id(params.id)));
   add('GET', '/materials/:id/photo', 'viewer', ({ params }) => ({ data: getPhoto(db(), id(params.id)) }));
   add('PUT', '/materials/:id/photo', 'staff', ({ params, body, ctx }) => {
@@ -442,6 +454,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const meta = getMeta(db());
     const cat = new Map(meta.categories.map((c) => [c.id, c.name]));
     const loc = new Map(meta.locations.map((l) => [l.id, l.name]));
+    const veh = new Map(meta.vehicles.map((v) => [v.id, v.name]));
     const rows = listMaterials(db(), { status: 'all' });
     const header = [
       'Nummer',
@@ -453,12 +466,12 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       'Zustand',
       'Kategorie',
       'Lagerort',
+      'Fahrzeug',
       'Hersteller',
       'Modell',
       'Seriennummer',
       'Versorgungsnummer',
-      'Kaufdatum',
-      'Preis',
+      'Zubehör',
       'Nächste Prüfung',
       'Beschreibung',
       'Kommentar',
@@ -479,12 +492,14 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
           MATERIAL_STATUS_LABELS[m.status],
           m.categoryId ? cat.get(m.categoryId) ?? '' : '',
           m.locationId ? loc.get(m.locationId) ?? '' : '',
+          m.vehicleId ? veh.get(m.vehicleId) ?? '' : '',
           m.manufacturer,
           m.model,
           m.serialNumber,
           m.supplyNumber,
-          formatDate(m.purchaseDate),
-          m.price ?? '',
+          accessoryTypesFor(meta.accessoryTypes, m.categoryId)
+            .map((t) => `${accessoryCount(m, t)} ${t.short}`)
+            .join(', '),
           formatDate(m.inspectionDue),
           m.description,
           m.notes,
@@ -523,6 +538,15 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('POST', '/locations', 'admin', ({ body, ctx }) => saveLocation(ctx, null, body));
   add('PUT', '/locations/:id', 'admin', ({ params, body, ctx }) => saveLocation(ctx, id(params.id), body));
   add('DELETE', '/locations/:id', 'admin', ({ params, ctx }) => (deleteLocation(ctx, id(params.id)), { ok: true }));
+  add('POST', '/vehicles', 'admin', ({ body, ctx }) => saveVehicle(ctx, null, body));
+  add('PUT', '/vehicles/:id', 'admin', ({ params, body, ctx }) => saveVehicle(ctx, id(params.id), body));
+  add('DELETE', '/vehicles/:id', 'admin', ({ params, ctx }) => (deleteVehicle(ctx, id(params.id)), { ok: true }));
+  add('POST', '/inspection-types', 'admin', ({ body, ctx }) => saveInspectionType(ctx, null, body));
+  add('PUT', '/inspection-types/:id', 'admin', ({ params, body, ctx }) => saveInspectionType(ctx, id(params.id), body));
+  add('DELETE', '/inspection-types/:id', 'admin', ({ params, ctx }) => (deleteInspectionType(ctx, id(params.id)), { ok: true }));
+  add('POST', '/accessory-types', 'admin', ({ body, ctx }) => saveAccessoryType(ctx, null, body));
+  add('PUT', '/accessory-types/:id', 'admin', ({ params, body, ctx }) => saveAccessoryType(ctx, id(params.id), body));
+  add('DELETE', '/accessory-types/:id', 'admin', ({ params, ctx }) => (deleteAccessoryType(ctx, id(params.id)), { ok: true }));
   add('POST', '/fields', 'admin', ({ body, ctx }) => saveField(ctx, null, body));
   add('PUT', '/fields/:id', 'admin', ({ params, body, ctx }) => saveField(ctx, id(params.id), body));
   add('DELETE', '/fields/:id', 'admin', ({ params, ctx }) => (deleteField(ctx, id(params.id)), { ok: true }));

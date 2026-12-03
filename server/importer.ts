@@ -2,7 +2,7 @@
  * CSV-Import von Material (Erstbefüllung aus vorhandenen Listen).
  *
  * Die Oberfläche liest die Datei und ordnet die Spalten zu; hier werden die Werte umgewandelt
- * (deutsche Datums- und Zahlenformate, „ja/nein“, Kategorien und Lagerorte nach Namen), mit den
+ * (deutsche Datums- und Zahlenformate, „ja/nein“, Kategorien, Lagerorte und Fahrzeuge nach Namen), mit den
  * normalen Eingabeprüfungen geprüft und Dubletten erkannt. Importiert wird in einer Transaktion –
  * ganz oder gar nicht. Materialnummern und QR-Codes vergibt MatBew immer neu.
  */
@@ -103,6 +103,7 @@ interface MaterialPlan {
   input: MaterialInput | null;
   category?: string;
   location?: string;
+  vehicle?: string;
 }
 
 function planMaterials(
@@ -113,6 +114,7 @@ function planMaterials(
   plans: MaterialPlan[];
   missingCategories: string[];
   missingLocations: string[];
+  missingVehicles: string[];
 } {
   const rows = cleanRows(rawRows);
   const categories = new Map(
@@ -131,12 +133,16 @@ function planMaterials(
       }[]
     ).map((l) => [l.name.toLowerCase(), l.id]),
   );
+  const vehicles = new Map(
+    (db.prepare('SELECT id, name FROM vehicles').all() as { id: number; name: string }[]).map((v) => [v.name.toLowerCase(), v.id]),
+  );
   const fields = db.prepare('SELECT key, type FROM field_defs').all() as {
     key: string;
     type: string;
   }[];
   const missingCategories = new Map<string, string>();
   const missingLocations = new Map<string, string>();
+  const missingVehicles = new Map<string, string>();
   const seenSerial = new Set<string>();
   const serialExists = db.prepare('SELECT number FROM materials WHERE serial_number = ? COLLATE NOCASE');
 
@@ -166,6 +172,7 @@ function planMaterials(
       };
       const cat = resolve(g('category'), categories, missingCategories, 'Kategorie');
       const loc = resolve(g('location'), locations, missingLocations, 'Lagerort');
+      const veh = resolve(g('vehicle'), vehicles, missingVehicles, 'Fahrzeug');
       const quantity = normalizeNumberDe(g('quantity'));
       const custom: Record<string, string> = {};
       for (const f of fields) {
@@ -192,13 +199,11 @@ function planMaterials(
         status: parseStatus(g('status')),
         categoryId: cat.id,
         locationId: loc.id,
+        vehicleId: veh.id,
         manufacturer: g('manufacturer'),
         model: g('model'),
         serialNumber: g('serialNumber'),
         supplyNumber: g('supplyNumber'),
-        purchaseDate: parseDateDe(g('purchaseDate'), 'Kaufdatum'),
-        price: normalizeNumberDe(g('price')),
-        inspectionDue: parseDateDe(g('inspectionDue'), 'Nächste Prüfung'),
         description: g('description'),
         notes: g('notes'),
         custom,
@@ -226,7 +231,7 @@ function planMaterials(
           input: null,
         };
       if (sn) seenSerial.add(sn);
-      return { result, input, category: cat.pending, location: loc.pending };
+      return { result, input, category: cat.pending, location: loc.pending, vehicle: veh.pending };
     } catch (err) {
       return {
         result: { ...result, status: 'error', message: (err as Error).message },
@@ -238,44 +243,54 @@ function planMaterials(
     plans,
     missingCategories: [...missingCategories.values()],
     missingLocations: [...missingLocations.values()],
+    missingVehicles: [...missingVehicles.values()],
   };
 }
 
 export function checkMaterialImport(db: DB, rows: unknown, createMissing: boolean): ImportCheckResult {
-  const { plans, missingCategories, missingLocations } = planMaterials(db, rows, createMissing);
+  const { plans, missingCategories, missingLocations, missingVehicles } = planMaterials(db, rows, createMissing);
   const results = plans.map((p) => p.result);
   return {
     rows: results,
     ...summarize(results),
     missingCategories,
     missingLocations,
+    missingVehicles,
   };
 }
 
 export function importMaterials(ctx: Ctx, rows: unknown, createMissing: boolean): ImportResult {
   return transaction(ctx.db, () => {
-    const { plans, missingCategories, missingLocations } = planMaterials(ctx.db, rows, createMissing);
+    const { plans, missingCategories, missingLocations, missingVehicles } = planMaterials(ctx.db, rows, createMissing);
     const results = plans.map((p) => p.result);
     const needed = plans.filter((p) => p.input);
     const usedCategories = missingCategories.filter((n) => needed.some((p) => p.category === n));
     const usedLocations = missingLocations.filter((n) => needed.some((p) => p.location === n));
+    const usedVehicles = missingVehicles.filter((n) => needed.some((p) => p.vehicle === n));
     const catIds = new Map<string, number>();
     const locIds = new Map<string, number>();
+    const vehIds = new Map<string, number>();
     for (const name of usedCategories)
       catIds.set(name, Number(ctx.db.prepare('INSERT INTO categories (name, color) VALUES (?, ?)').run(name, '#64748b').lastInsertRowid));
     for (const name of usedLocations)
       locIds.set(name, Number(ctx.db.prepare("INSERT INTO locations (name, note) VALUES (?, '')").run(name).lastInsertRowid));
+    for (const name of usedVehicles)
+      vehIds.set(name, Number(ctx.db.prepare("INSERT INTO vehicles (name, note) VALUES (?, '')").run(name).lastInsertRowid));
     const createdIds = needed.map((p) =>
       insertMaterial(ctx, {
         ...p.input!,
         categoryId: p.category ? catIds.get(p.category)! : p.input!.categoryId,
         locationId: p.location ? locIds.get(p.location)! : p.input!.locationId,
+        vehicleId: p.vehicle ? vehIds.get(p.vehicle)! : p.input!.vehicleId,
+        // Prüfungen der neuen Kategorie (falls neu angelegt) gibt es noch nicht
+        inspections: p.category ? [] : p.input!.inspections,
       }),
     );
     const s = summarize(results);
     const parts = [`${createdIds.length} Materialien angelegt`];
     if (usedCategories.length) parts.push(`${usedCategories.length} Kategorien neu`);
     if (usedLocations.length) parts.push(`${usedLocations.length} Lagerorte neu`);
+    if (usedVehicles.length) parts.push(`${usedVehicles.length} Fahrzeuge neu`);
     if (s.duplicates + s.errors) parts.push(`${s.duplicates + s.errors} Zeilen übersprungen`);
     audit(ctx, 'import', 'material', '', `CSV-Import: ${parts.join(', ')}`);
     return {
@@ -283,9 +298,11 @@ export function importMaterials(ctx: Ctx, rows: unknown, createMissing: boolean)
       ...s,
       missingCategories,
       missingLocations,
+      missingVehicles,
       createdIds,
       createdCategories: usedCategories,
       createdLocations: usedLocations,
+      createdVehicles: usedVehicles,
     };
   });
 }

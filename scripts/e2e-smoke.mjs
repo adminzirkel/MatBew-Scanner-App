@@ -120,30 +120,66 @@ async function main() {
       { method, p, body },
     );
 
+  // ------------------------------------------------------------ Stammdaten: Fahrzeug, Prüfart, Zubehör (Oberfläche)
+  log('Stammdaten');
+  await page.goto(`${BASE}#/einstellungen/stammdaten`);
+  const radioCategory = page.locator('li[data-category="Funkgerät"]');
+  await radioCategory.getByRole('button', { name: '3 FSP' }).waitFor();
+  await page.getByRole('button', { name: 'Fahrzeug', exact: true }).click();
+  await page.getByLabel('Kennzeichen / Name').fill('Y-123 456');
+  await page.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
+  await page.getByText('Fahrzeug gespeichert.').waitFor();
+  await page.getByRole('button', { name: 'Prüfart', exact: true }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('Sichtprüfung');
+  await page.getByRole('dialog').getByLabel('Frist', { exact: true }).fill('6');
+  await page.getByRole('dialog').getByLabel('Einheit der Frist').selectOption('months');
+  await page.getByRole('dialog').getByLabel('Funkgerät').check();
+  await page.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
+  await page.locator('li[data-inspection-type="Sichtprüfung"]').getByText('alle 6 Monate').waitFor();
+  await shot(page, 'stammdaten');
+
   // ------------------------------------------------------------ Testdaten
   log('Testdaten');
+  for (const name of ['Werkzeug', 'Schutzausrüstung', 'Verbrauchsmaterial']) await api('POST', '/categories', { name, color: '#64748b' });
+  const ePruefung = await api('POST', '/inspection-types', { name: 'E-Prüfung', intervalValue: 12, intervalUnit: 'months' });
   const meta = await api('GET', '/meta');
   const cat = (name) => meta.categories.find((c) => c.name.startsWith(name))?.id ?? null;
+  const vehicleId = meta.vehicles[0].id;
   const base = {
-    kind: 'single', quantity: 1, unit: 'Stück', consumable: false, minQuantity: null, locationId: meta.locations[0]?.id ?? null,
-    manufacturer: '', model: '', serialNumber: '', supplyNumber: '', purchaseDate: null, price: null, inspectionDue: null,
-    description: '', notes: '', status: 'active', custom: {},
+    kind: 'single', quantity: 1, unit: 'EA', consumable: false, minQuantity: null, locationId: meta.locations[0]?.id ?? null, vehicleId: null,
+    manufacturer: '', model: '', serialNumber: '', supplyNumber: '', accessories: {}, description: '', notes: '', status: 'active', custom: {},
   };
   await api('POST', '/materials', { material: { ...base, name: 'Akkuschrauber 18 V', categoryId: cat('Werkzeug'), manufacturer: 'Makita', serialNumber: 'MK-55821' } });
-  await api('POST', '/materials', { material: { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funk'), manufacturer: 'Sepura', model: 'SC20', supplyNumber: '5820-12-345-6789' }, count: 3 });
+  await api('POST', '/materials', { material: { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funkgerät'), manufacturer: 'Sepura', model: 'SC20', supplyNumber: '5820-12-345-6789' }, count: 3 });
   await api('POST', '/materials', { material: { ...base, name: 'Warnweste Gr. L', kind: 'bulk', quantity: 40, minQuantity: 10, categoryId: cat('Schutz') } });
-  await api('POST', '/materials', { material: { ...base, name: 'Kabelbinder 300 mm', kind: 'bulk', quantity: 500, unit: 'Stück', consumable: true, categoryId: cat('Verbrauch') } });
-  await api('POST', '/materials', { material: { ...base, name: 'Messgerät Isolation', categoryId: cat('Elektronik'), inspectionDue: '2020-01-01', status: 'repair' } });
+  await api('POST', '/materials', { material: { ...base, name: 'Kabelbinder 300 mm', kind: 'bulk', quantity: 500, consumable: true, categoryId: cat('Verbrauch') } });
+  await api('POST', '/materials', {
+    material: { ...base, name: 'Messgerät Isolation', categoryId: null, status: 'repair', inspections: [{ typeId: ePruefung.id, lastDone: null, nextDue: '2020-01-01' }] },
+  });
 
   // ------------------------------------------------------------ Material anlegen (Oberfläche)
   log('Material anlegen');
   await page.goto(`${BASE}#/material/neu`);
-  await page.getByLabel('Bezeichnung *').fill('Stromerzeuger 2,2 kW');
-  await page.getByLabel('Hersteller', { exact: true }).fill('Honda');
-  await page.getByRole('textbox', { name: /^Seriennummer/ }).fill('EU22-778812');
+  await page.getByLabel('Bezeichnung *').fill('Fahrzeugfunkgerät FuG 9');
+  await page.getByLabel('Kategorie').selectOption({ label: 'Funkgerät' });
+  await page.getByLabel('Fahrzeug').selectOption({ label: 'Y-123 456' });
+  await page.getByLabel('Hersteller', { exact: true }).fill('Muster Funk');
+  await page.getByRole('textbox', { name: /^Seriennummer/ }).fill('FUG9-778812');
+  // Zubehör und Prüfungen der Kategorie werden vorbelegt
+  const fspInput = page.locator('input[data-accessory="FSP"]');
+  if ((await fspInput.inputValue()) !== '3') throw new Error('FSP nicht mit 3 vorbelegt');
+  await fspInput.fill('2');
+  await page.getByLabel('Sichtprüfung: zuletzt geprüft').fill('2026-01-31');
+  if ((await page.getByLabel('Sichtprüfung: nächste Prüfung').inputValue()) !== '2026-07-31') throw new Error('Nächste Prüfung nicht aus der Frist berechnet');
+  if (await page.getByText('Kaufdatum').count()) throw new Error('Kaufdatum sollte entfallen');
   await shot(page, 'material-anlegen');
   await page.getByRole('button', { name: 'Anlegen' }).click();
   await page.getByRole('heading', { name: 'Etiketten drucken' }).waitFor();
+  await page.locator('.label-tile').getByText('FUG9-778812').first().waitFor();
+  const fug = (await api('GET', '/materials?search=FUG9'))[0];
+  if (fug.vehicleId !== vehicleId || fug.accessories[meta.accessoryTypes[0].id] !== 2 || fug.inspectionDue !== '2026-07-31' || fug.unit !== 'EA') {
+    throw new Error(`Material mit Fahrzeug, FSP und Prüfung falsch angelegt: ${JSON.stringify(fug)}`);
+  }
   await shot(page, 'etiketten-drucken');
   await page.getByRole('button', { name: /^Drucken$/ }).click();
   await page.getByText('Druckauftrag gesendet').waitFor();
@@ -167,6 +203,21 @@ async function main() {
   await page.goto(`${BASE}#/material/${drill.id}`);
   await page.getByRole('heading', { name: /Akkuschrauber/ }).waitFor();
   await shot(page, 'material-detail');
+
+  // Prüfung durchgeführt: nächster Termin aus der Frist
+  await page.goto(`${BASE}#/material/${fug.id}`);
+  const visualCheck = page.locator('li[data-inspection="Sichtprüfung"]');
+  await visualCheck.getByText(/zuletzt am 31\.01\.2026/).waitFor();
+  await page.locator('.details').getByText('2 FSP').waitFor();
+  await page.locator('.details').getByText('Y-123 456').waitFor();
+  await visualCheck.getByRole('button', { name: 'Prüfung durchgeführt' }).click();
+  await page.getByRole('dialog', { name: 'Sichtprüfung durchgeführt' }).getByRole('button', { name: 'Eintragen' }).click();
+  await page.getByText(/Sichtprüfung eingetragen, nächste Prüfung/).waitFor();
+  const fugAfter = await api('GET', `/materials/${fug.id}`);
+  if (!fugAfter.material.inspectionDue || fugAfter.material.inspectionDue <= '2026-07-31' || fugAfter.movements[0].type !== 'inspection') {
+    throw new Error(`Prüfung durchgeführt nicht gebucht: ${JSON.stringify(fugAfter.inspections)}`);
+  }
+  await shot(page, 'material-pruefung');
 
   // ------------------------------------------------------------ Ausgabe mit Scanner (Tastatur-Modus)
   log('Ausgabe');
@@ -298,7 +349,7 @@ async function main() {
   await statusFilter.selectOption('loan');
   // gefilterte Liste abwarten: nicht verliehenes Material verschwindet
   await page.locator('.table tbody tr').filter({ hasText: 'Akkuschrauber 18 V' }).waitFor({ state: 'detached', timeout: 5000 });
-  await page.locator('.table').getByText(radio2.number).waitFor();
+  await page.locator('.table').getByText(radio2.supplyNumber).waitFor();
   if ((await page.locator('.table tbody tr').count()) !== 1) throw new Error('Filter Leihe: erwartet genau ein Material');
   await page.locator('.table').getByText('Leihe', { exact: true }).first().waitFor();
   await statusFilter.selectOption('repair');
@@ -325,8 +376,8 @@ async function main() {
   await page.getByRole('link', { name: 'CSV-Import' }).click();
   await page.getByRole('heading', { name: 'Material importieren' }).waitFor();
   const csv =
-    '\ufeffBezeichnung;Menge;Lagerort;Kategorie;Seriennr.;Kaufdatum;Preis;QR-Code\r\n' +
-    'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;01.02.2024;39,90;MB1.ALT\r\n' +
+    '\ufeffBezeichnung;Menge;Lagerort;Kategorie;Seriennr.;Fahrzeug;Kaufdatum;QR-Code\r\n' +
+    'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;Y-999 001;01.02.2024;MB1.ALT\r\n' +
     'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;;;\r\n' +
     'Atemschutzmaske FFP2;200;Hauptlager;Schutzausrüstung;;;;\r\n' +
     ';1;Werkstatt;;;;;\r\n';
@@ -335,14 +386,15 @@ async function main() {
   await shot(page, 'import-zuordnen');
   await page.getByRole('button', { name: 'Prüfen', exact: true }).click();
   await page.getByTestId('import-summary').getByText('2 werden angelegt').waitFor();
-  await page.getByText('Wird neu angelegt: Kategorie „Messtechnik“').waitFor();
+  await page.getByText(/Wird neu angelegt: Kategorie „Messtechnik“.*Fahrzeug „Y-999 001“/).waitFor();
   await shot(page, 'import-pruefung');
   await page.getByRole('button', { name: '2 Materialien importieren' }).click();
   await page.getByRole('button', { name: '2 Materialien anlegen' }).click();
   await page.getByRole('heading', { name: '2 Materialien importiert' }).waitFor();
   await shot(page, 'import-fertig');
   const imported = await api('GET', '/materials?search=Messschieber');
-  if (imported.length !== 1 || imported[0].price !== 39.9 || imported[0].purchaseDate !== '2024-02-01' || imported[0].code === 'MB1.ALT') {
+  const importedVehicle = (await api('GET', '/meta')).vehicles.find((v) => v.name === 'Y-999 001');
+  if (imported.length !== 1 || !importedVehicle || imported[0].vehicleId !== importedVehicle.id || imported[0].code === 'MB1.ALT') {
     throw new Error(`CSV-Import fehlerhaft: ${JSON.stringify(imported)}`);
   }
   await page.getByRole('button', { name: 'Etiketten drucken' }).click();
@@ -358,7 +410,7 @@ async function main() {
   await page.locator('.stocktake-scan').waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${drill.code}`);
-  await page.locator('.scan-result-ok').getByText(`${drill.number} Akkuschrauber 18 V erfasst.`).waitFor();
+  await page.locator('.scan-result-ok').getByText('MK-55821 Akkuschrauber 18 V erfasst.').waitFor();
   await scan(`MB1.${radio.code}`);
   await page.locator('.scan-result-warn').getByText(/ausgegeben an StUffz Beispiel/).waitFor();
   await scan(`MB1.${imported[0].code}`);
@@ -368,7 +420,7 @@ async function main() {
   await countDialog.getByLabel('Gezählte Menge').fill('36');
   await shot(page, 'inventur-zaehlen');
   await countDialog.getByRole('button', { name: 'Übernehmen' }).click();
-  await page.locator('.scan-result-warn').getByText(/36 Stück gezählt \(erwartet 38 Stück\)/).waitFor();
+  await page.locator('.scan-result-warn').getByText(/36 EA gezählt \(erwartet 38 EA\)/).waitFor();
   await shot(page, 'inventur-erfassung');
   await page.locator('.segmented').getByRole('button', { name: /Abweichungen/ }).click();
   await page.locator('.stocktake-table').getByText('Falscher Lagerort').waitFor();
@@ -424,7 +476,7 @@ async function main() {
     }
     if (tab === 'scanner') {
       await scan(`MB1.${radio.code}`);
-      await page.locator('.scan-log').getByText(radio.number).waitFor();
+      await page.locator('.scan-log').getByText(radio.supplyNumber).first().waitFor();
     }
     await shot(page, `einstellungen-${tab}`);
   }

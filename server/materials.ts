@@ -1,13 +1,17 @@
 /**
- * Material: anlegen, ändern, QR-Codes, Bestand, Zustand, Suche per Scan.
+ * Material: anlegen, ändern, QR-Codes, Bestand, Zustand, Prüfungen, Suche per Scan.
  */
 import { randomBytes } from 'node:crypto';
+import { addInterval, intervalLabel } from '../shared/materialInfo';
 import { codeFromRandom, normalizeScan, parseMaterialCode } from '../shared/qrCode';
 import type {
   CodeHistoryEntry,
+  IntervalUnit,
   Material,
   MaterialDetail,
   MaterialInput,
+  MaterialInspection,
+  MaterialInspectionInput,
   MaterialKind,
   MaterialStatus,
   ScanLookup,
@@ -20,6 +24,7 @@ import {
   badRequest,
   bool,
   conflict,
+  int,
   notFound,
   obj,
   oneOf,
@@ -44,13 +49,13 @@ interface MaterialRow {
   min_quantity: number | null;
   category_id: number | null;
   location_id: number | null;
+  vehicle_id: number | null;
+  accessories: string;
   manufacturer: string;
   model: string;
   serial_number: string;
   supply_number: string;
-  purchase_date: string | null;
-  price: number | null;
-  inspection_due: string | null;
+  next_inspection: string | null;
   description: string;
   notes: string;
   status: MaterialStatus;
@@ -64,9 +69,13 @@ interface MaterialRow {
   has_photo: number;
 }
 
-/** Ausgegebene Menge und Foto-Kennzeichen werden gleich mit abgefragt. */
+/**
+ * Ausgegebene Menge, nächste Prüfung und Foto-Kennzeichen werden gleich mit abgefragt.
+ * (Die alten Spalten purchase_date, price und inspection_due bleiben ungenutzt in der Tabelle.)
+ */
 export const MATERIAL_SELECT = `
   SELECT m.*,
+    (SELECT MIN(mi.next_due) FROM material_inspections mi WHERE mi.material_id = m.id) AS next_inspection,
     COALESCE((SELECT SUM(l.quantity - l.returned_qty) FROM issue_lines l
               WHERE l.material_id = m.id AND l.consumed = 0 AND l.returned_qty < l.quantity), 0) AS issued_qty,
     COALESCE((SELECT SUM(l.quantity - l.returned_qty) FROM issue_lines l JOIN issues i ON i.id = l.issue_id
@@ -87,13 +96,13 @@ export function toMaterial(row: MaterialRow): Material {
     minQuantity: row.min_quantity,
     categoryId: row.category_id,
     locationId: row.location_id,
+    vehicleId: row.vehicle_id ?? null,
     manufacturer: row.manufacturer,
     model: row.model,
     serialNumber: row.serial_number,
     supplyNumber: row.supply_number,
-    purchaseDate: row.purchase_date,
-    price: row.price,
-    inspectionDue: row.inspection_due,
+    inspectionDue: row.next_inspection ?? null,
+    accessories: parseJson<Record<string, number>>(row.accessories, {}),
     description: row.description,
     notes: row.notes,
     status: row.status,
@@ -123,6 +132,7 @@ export interface MaterialFilter {
   status?: string;
   categoryId?: number | null;
   locationId?: number | null;
+  vehicleId?: number | null;
   ids?: number[];
   limit?: number;
 }
@@ -153,6 +163,10 @@ export function listMaterials(db: DB, filter: MaterialFilter = {}): Material[] {
   if (filter.locationId) {
     where.push('m.location_id = ?');
     params.push(filter.locationId);
+  }
+  if (filter.vehicleId) {
+    where.push('m.vehicle_id = ?');
+    params.push(filter.vehicleId);
   }
   if (filter.ids?.length) {
     where.push(`m.id IN (${filter.ids.map(() => '?').join(',')})`);
@@ -217,6 +231,20 @@ export function parseMaterialInput(db: DB, body: unknown): MaterialInput {
   const locationId = optId(b.locationId);
   if (categoryId && !db.prepare('SELECT 1 FROM categories WHERE id = ?').get(categoryId)) throw badRequest('Kategorie unbekannt.');
   if (locationId && !db.prepare('SELECT 1 FROM locations WHERE id = ?').get(locationId)) throw badRequest('Lagerort unbekannt.');
+  const vehicleId = optId(b.vehicleId);
+  if (vehicleId && !db.prepare('SELECT 1 FROM vehicles WHERE id = ?').get(vehicleId)) throw badRequest('Fahrzeug unbekannt.');
+
+  // Zubehör nur für Zubehörarten der gewählten Kategorie
+  const accessories: Record<string, number> = {};
+  if (categoryId) {
+    const rawAcc = obj(b.accessories);
+    const types = db.prepare('SELECT id, name FROM accessory_types WHERE category_id = ?').all(categoryId) as { id: number; name: string }[];
+    for (const t of types) {
+      const v = rawAcc[String(t.id)];
+      if (v === undefined || v === null || v === '') continue;
+      accessories[String(t.id)] = int(v, t.name, { min: 0, max: 99 });
+    }
+  }
 
   const fields = db.prepare('SELECT key, type, options FROM field_defs').all() as { key: string; type: string; options: string }[];
   const rawCustom = obj(b.custom);
@@ -233,23 +261,139 @@ export function parseMaterialInput(db: DB, body: unknown): MaterialInput {
     name: str(b.name, { required: 'Bezeichnung', max: 200 }),
     kind,
     quantity,
-    unit: str(b.unit, { max: 30 }) || 'Stück',
+    unit: str(b.unit, { max: 30 }) || 'EA',
     consumable: kind === 'bulk' && bool(b.consumable),
     minQuantity: kind === 'bulk' ? optNum(b.minQuantity, 'Mindestbestand', { min: 0, max: 1e9 }) : null,
     categoryId,
     locationId,
+    vehicleId,
     manufacturer: str(b.manufacturer, { max: 200 }),
     model: str(b.model, { max: 200 }),
     serialNumber: kind === 'single' ? str(b.serialNumber, { max: 200 }) : '',
     supplyNumber: str(b.supplyNumber, { max: 200 }),
-    purchaseDate: optDate(b.purchaseDate, 'Kaufdatum'),
-    price: optNum(b.price, 'Preis', { min: 0, max: 1e9 }),
-    inspectionDue: optDate(b.inspectionDue, 'Nächste Prüfung'),
+    accessories,
+    inspections: b.inspections === undefined ? undefined : parseInspections(db, b.inspections),
     description: str(b.description, { max: 4000, trim: false }).trim(),
     notes: str(b.notes, { max: 4000, trim: false }).trim(),
     status: parseStatusValue(b.status),
     custom,
   };
+}
+
+function parseInspections(db: DB, value: unknown): MaterialInspectionInput[] {
+  if (!Array.isArray(value)) throw badRequest('Prüfungen: Liste erwartet.');
+  const types = new Map(
+    (db.prepare('SELECT id, name, interval_value, interval_unit FROM inspection_types').all() as {
+      id: number;
+      name: string;
+      interval_value: number;
+      interval_unit: IntervalUnit;
+    }[]).map((t) => [t.id, t]),
+  );
+  const seen = new Set<number>();
+  const out: MaterialInspectionInput[] = [];
+  for (const raw of value.slice(0, 50)) {
+    const r = obj(raw);
+    const typeId = optId(r.typeId);
+    const type = typeId ? types.get(typeId) : undefined;
+    if (!type) throw badRequest('Prüfart unbekannt.');
+    if (seen.has(type.id)) continue;
+    seen.add(type.id);
+    const lastDone = optDate(r.lastDone, `${type.name}: zuletzt geprüft`);
+    let nextDue = optDate(r.nextDue, `${type.name}: nächste Prüfung`);
+    if (!nextDue && lastDone) nextDue = addInterval(lastDone, type.interval_value, type.interval_unit);
+    out.push({ typeId: type.id, lastDone, nextDue });
+  }
+  return out;
+}
+
+/** Prüfungen eines Materials (mit Name und Frist der Prüfart), fälligste zuerst. */
+export function listInspections(db: DB, materialId: number): MaterialInspection[] {
+  return (
+    db
+      .prepare(
+        `SELECT mi.id, mi.type_id, t.name, t.interval_value, t.interval_unit, mi.last_done, mi.next_due
+         FROM material_inspections mi JOIN inspection_types t ON t.id = mi.type_id
+         WHERE mi.material_id = ? ORDER BY mi.next_due IS NULL, mi.next_due, t.name COLLATE NOCASE`,
+      )
+      .all(materialId) as {
+      id: number;
+      type_id: number;
+      name: string;
+      interval_value: number;
+      interval_unit: IntervalUnit;
+      last_done: string | null;
+      next_due: string | null;
+    }[]
+  ).map((r) => ({
+    id: r.id,
+    typeId: r.type_id,
+    name: r.name,
+    intervalValue: r.interval_value,
+    intervalUnit: r.interval_unit,
+    lastDone: r.last_done,
+    nextDue: r.next_due,
+  }));
+}
+
+/** Prüfungen setzen (ersetzt die bisherigen). */
+function writeInspections(db: DB, materialId: number, inspections: MaterialInspectionInput[]): void {
+  db.prepare(`DELETE FROM material_inspections WHERE material_id = ? AND type_id NOT IN (${inspections.map(() => '?').join(',') || 'NULL'})`).run(
+    materialId,
+    ...inspections.map((i) => i.typeId),
+  );
+  const upsert = db.prepare(
+    `INSERT INTO material_inspections (material_id, type_id, last_done, next_due) VALUES (?, ?, ?, ?)
+     ON CONFLICT(material_id, type_id) DO UPDATE SET last_done = excluded.last_done, next_due = excluded.next_due`,
+  );
+  for (const i of inspections) upsert.run(materialId, i.typeId, i.lastDone, i.nextDue);
+}
+
+/** Vorgabe beim Anlegen ohne Angabe: alle Prüfarten, die der Kategorie zugeordnet sind (noch ohne Termin). */
+function defaultInspections(db: DB, categoryId: number | null): MaterialInspectionInput[] {
+  if (!categoryId) return [];
+  return (db.prepare('SELECT id, category_ids FROM inspection_types').all() as { id: number; category_ids: string }[])
+    .filter((t) => parseJson<number[]>(t.category_ids, []).includes(categoryId))
+    .map((t) => ({ typeId: t.id, lastDone: null, nextDue: null }));
+}
+
+/**
+ * Prüfung durchgeführt: Datum eintragen, nächste Prüfung aus der Frist berechnen
+ * (oder ausdrücklich angegeben) und im Verlauf vermerken.
+ */
+export function recordInspection(ctx: Ctx, materialId: number, typeId: number, body: unknown): MaterialInspection[] {
+  const b = obj(body);
+  return transaction(ctx.db, () => {
+    const m = getMaterial(ctx.db, materialId);
+    const type = ctx.db.prepare('SELECT id, name, interval_value, interval_unit FROM inspection_types WHERE id = ?').get(typeId) as
+      | { id: number; name: string; interval_value: number; interval_unit: IntervalUnit }
+      | undefined;
+    if (!type) throw notFound('Prüfart nicht gefunden.');
+    const date = optDate(b.date, 'Prüfdatum') ?? nowIso().slice(0, 10);
+    const nextDue = optDate(b.nextDue, 'Nächste Prüfung') ?? addInterval(date, type.interval_value, type.interval_unit);
+    if (nextDue <= date) throw badRequest('Die nächste Prüfung muss nach dem Prüfdatum liegen.');
+    const note = str(b.note, { max: 500 });
+    ctx.db
+      .prepare(
+        `INSERT INTO material_inspections (material_id, type_id, last_done, next_due) VALUES (?, ?, ?, ?)
+         ON CONFLICT(material_id, type_id) DO UPDATE SET last_done = excluded.last_done, next_due = excluded.next_due`,
+      )
+      .run(materialId, typeId, date, nextDue);
+    ctx.db.prepare('UPDATE materials SET updated_at = ? WHERE id = ?').run(nowIso(), materialId);
+    const [y, mo, d] = nextDue.split('-');
+    addMovement(ctx, {
+      type: 'inspection',
+      materialId,
+      materialNumber: m.number,
+      materialName: m.name,
+      quantity: 0,
+      note: [`${type.name} am ${date.split('-').reverse().join('.')} (Frist ${intervalLabel(type.interval_value, type.interval_unit)}, nächste ${d}.${mo}.${y})`, note]
+        .filter(Boolean)
+        .join(' – '),
+    });
+    audit(ctx, 'inspection', 'material', materialId, `${m.number}: ${type.name} durchgeführt`);
+    return listInspections(ctx.db, materialId);
+  });
 }
 
 /** Ein Material anlegen (ohne Protokolleintrag – den schreibt der Aufrufer). */
@@ -265,9 +409,9 @@ export function insertMaterial(ctx: Ctx, input: MaterialInput): number {
   const result = ctx.db
     .prepare(
       `INSERT INTO materials (seq, number, code, name, kind, quantity, unit, consumable, min_quantity, category_id, location_id,
-        manufacturer, model, serial_number, supply_number, purchase_date, price, inspection_due, description, notes, status,
+        vehicle_id, accessories, manufacturer, model, serial_number, supply_number, description, notes, status,
         custom, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       seq,
@@ -281,13 +425,12 @@ export function insertMaterial(ctx: Ctx, input: MaterialInput): number {
       input.minQuantity,
       input.categoryId,
       input.locationId,
+      input.vehicleId,
+      JSON.stringify(input.accessories),
       input.manufacturer,
       input.model,
       input.serialNumber,
       input.supplyNumber,
-      input.purchaseDate,
-      input.price,
-      input.inspectionDue,
       input.description,
       input.notes,
       input.status,
@@ -297,6 +440,7 @@ export function insertMaterial(ctx: Ctx, input: MaterialInput): number {
     );
   const id = Number(result.lastInsertRowid);
   ctx.db.prepare('UPDATE codes SET material_id = ? WHERE code = ?').run(id, code);
+  writeInspections(ctx.db, id, input.inspections ?? defaultInspections(ctx.db, input.categoryId));
   addMovement(ctx, {
     type: 'create',
     materialId: id,
@@ -337,8 +481,8 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
     ctx.db
       .prepare(
         `UPDATE materials SET name = ?, kind = ?, quantity = ?, unit = ?, consumable = ?, min_quantity = ?, category_id = ?,
-          location_id = ?, manufacturer = ?, model = ?, serial_number = ?, supply_number = ?, purchase_date = ?, price = ?,
-          inspection_due = ?, description = ?, notes = ?, status = ?, custom = ?, updated_at = ? WHERE id = ?`,
+          location_id = ?, vehicle_id = ?, accessories = ?, manufacturer = ?, model = ?, serial_number = ?, supply_number = ?,
+          description = ?, notes = ?, status = ?, custom = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         input.name,
@@ -349,13 +493,12 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
         input.minQuantity,
         input.categoryId,
         input.locationId,
+        input.vehicleId,
+        JSON.stringify(input.accessories),
         input.manufacturer,
         input.model,
         input.serialNumber,
         input.supplyNumber,
-        input.purchaseDate,
-        input.price,
-        input.inspectionDue,
         input.description,
         input.notes,
         input.status,
@@ -363,6 +506,7 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
         nowIso(),
         id,
       );
+    if (input.inspections) writeInspections(ctx.db, id, input.inspections);
     if (input.quantity !== before.quantity) {
       addMovement(ctx, {
         type: 'adjust',
@@ -528,6 +672,7 @@ export function setPhoto(ctx: Ctx, id: number, data: unknown): void {
 export function materialDetail(db: DB, id: number): MaterialDetail {
   return {
     material: getMaterial(db, id),
+    inspections: listInspections(db, id),
     openLines: openLinesFor(db, { materialId: id }),
     movements: listMovements(db, { materialId: id, limit: 200 }),
     codes: codeHistory(db, id),

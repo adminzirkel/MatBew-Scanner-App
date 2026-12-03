@@ -34,9 +34,10 @@ export interface ImportCheckResult {
   ok: number;
   duplicates: number;
   errors: number;
-  /** Kategorien/Lagerorte, die es noch nicht gibt. */
+  /** Kategorien/Lagerorte/Fahrzeuge, die es noch nicht gibt. */
   missingCategories: string[];
   missingLocations: string[];
+  missingVehicles: string[];
 }
 
 export interface ImportResult extends ImportCheckResult {
@@ -45,6 +46,7 @@ export interface ImportResult extends ImportCheckResult {
   backedUp?: boolean;
   createdCategories: string[];
   createdLocations: string[];
+  createdVehicles: string[];
 }
 
 export const MAX_IMPORT_ROWS = 5000;
@@ -55,7 +57,7 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
     label: 'Bezeichnung',
     aliases: ['bezeichnung', 'name', 'material', 'artikel', 'gegenstand', 'benennung', 'artikelbezeichnung'],
     required: true,
-    example: 'Akkuschrauber 18 V',
+    example: 'Handfunkgerät',
   },
   {
     key: 'kind',
@@ -65,7 +67,7 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
     example: 'Einzelstück',
   },
   { key: 'quantity', label: 'Bestand', aliases: ['bestand', 'menge', 'anzahl', 'stückzahl', 'stueckzahl', 'stk'], example: '1' },
-  { key: 'unit', label: 'Einheit', aliases: ['einheit', 'me', 'mengeneinheit'], example: 'Stück' },
+  { key: 'unit', label: 'Einheit', aliases: ['einheit', 'me', 'mengeneinheit'], hint: 'leer: EA', example: 'EA' },
   { key: 'minQuantity', label: 'Mindestbestand', aliases: ['mindestbestand', 'mindestmenge', 'meldebestand'] },
   { key: 'consumable', label: 'Verbrauchsmaterial', aliases: ['verbrauchsmaterial', 'verbrauch', 'verbrauchsartikel'], hint: 'ja/nein' },
   {
@@ -75,10 +77,11 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
     hint: 'Verfügbar, Instandsetzung oder Ausgemustert (leer: verfügbar)',
     example: 'Verfügbar',
   },
-  { key: 'category', label: 'Kategorie', aliases: ['kategorie', 'gruppe', 'warengruppe', 'materialgruppe'], example: 'Werkzeug' },
+  { key: 'category', label: 'Kategorie', aliases: ['kategorie', 'gruppe', 'warengruppe', 'materialgruppe'], example: 'Funkgerät' },
   { key: 'location', label: 'Lagerort', aliases: ['lagerort', 'lager', 'standort', 'ort', 'lagerplatz'], example: 'Hauptlager' },
+  { key: 'vehicle', label: 'Fahrzeug', aliases: ['fahrzeug', 'kfz', 'kennzeichen', 'fahrzeugkennzeichen', 'eingebautin'], example: 'Y-123 456' },
   { key: 'manufacturer', label: 'Hersteller', aliases: ['hersteller', 'marke', 'fabrikat'], example: 'Muster AG' },
-  { key: 'model', label: 'Modell', aliases: ['modell', 'typ', 'modelltyp', 'typbezeichnung'], example: 'AS-18' },
+  { key: 'model', label: 'Modell', aliases: ['modell', 'typ', 'modelltyp', 'typbezeichnung'], example: 'HFG-100' },
   { key: 'serialNumber', label: 'Seriennummer', aliases: ['seriennummer', 'seriennr', 'sn', 'serialnumber', 'fertigungsnummer'], example: 'SN-0001' },
   {
     key: 'supplyNumber',
@@ -86,26 +89,12 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
     aliases: ['versorgungsnummer', 'versorgungsnr', 'versnr', 'vnr', 'ynummer', 'inventarnummer', 'inventarnr', 'invnr'],
     example: '1005-12-345-6789',
   },
-  {
-    key: 'purchaseDate',
-    label: 'Kaufdatum',
-    aliases: ['kaufdatum', 'anschaffung', 'anschaffungsdatum', 'beschaffungsdatum', 'gekauftam'],
-    hint: 'TT.MM.JJJJ',
-    example: '15.03.2024',
-  },
-  { key: 'price', label: 'Preis', aliases: ['preis', 'wert', 'anschaffungspreis', 'kosten', 'preiseur'], example: '149,90' },
-  {
-    key: 'inspectionDue',
-    label: 'Nächste Prüfung',
-    aliases: ['nächsteprüfung', 'naechstepruefung', 'prüfung', 'prüftermin', 'prüfdatum', 'wartung'],
-    hint: 'TT.MM.JJJJ',
-  },
   { key: 'description', label: 'Beschreibung', aliases: ['beschreibung'] },
   { key: 'notes', label: 'Kommentar', aliases: ['kommentar', 'notizen', 'notiz', 'bemerkung', 'bemerkungen', 'hinweis', 'mangel'] },
 ];
 
 /** Spalten des MatBew-Exports, die beim Import bewusst nicht übernommen werden. */
-export const IGNORED_IMPORT_HEADERS = ['nummer', 'qrcode', 'ausgegeben', 'offeneteile'];
+export const IGNORED_IMPORT_HEADERS = ['nummer', 'qrcode', 'ausgegeben', 'offeneteile', 'zubehör', 'nächsteprüfung', 'kaufdatum', 'preis'];
 
 export function importFields(_kind: ImportKind, customFields: FieldDef[] = []): ImportField[] {
   return [

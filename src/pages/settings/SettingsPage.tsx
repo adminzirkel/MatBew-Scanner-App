@@ -21,7 +21,7 @@ interface Tab {
 
 const TABS: Tab[] = [
   { path: 'allgemein', label: 'Allgemein', icon: 'settings', admin: true },
-  { path: 'stammdaten', label: 'Kategorien & Felder', icon: 'list', admin: true },
+  { path: 'stammdaten', label: 'Stammdaten', icon: 'list', admin: true },
   { path: 'ausgabeliste', label: 'Ausgabeliste', icon: 'file', admin: true },
   { path: 'scanner', label: 'Scanner', icon: 'scan' },
   { path: 'benutzer', label: 'Benutzer', icon: 'users', admin: true },

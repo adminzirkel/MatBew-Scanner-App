@@ -1,3 +1,4 @@
+import { materialIdent } from '../../shared/materialInfo';
 import { Link } from 'react-router';
 import { MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type DashboardData } from '../../shared/types';
 import { Empty } from '../components/Badges';
@@ -92,8 +93,8 @@ export function DashboardPage() {
                               {l.materialName}
                             </Link>
                             <div className="cell-sub">
-                              {l.materialNumber}
-                              {l.quantity - l.returnedQty !== 1 || l.unit !== 'Stück' ? ` · ${formatQuantity(l.quantity - l.returnedQty)} ${l.unit}` : ''}
+                              {l.sheetNumber || l.materialNumber}
+                              {l.quantity - l.returnedQty !== 1 || l.unit !== 'EA' ? ` · ${formatQuantity(l.quantity - l.returnedQty)} ${l.unit}` : ''}
                             </div>
                           </td>
                           <td>
@@ -135,7 +136,7 @@ export function DashboardPage() {
                         <Link to={`/material/${m.id}`}>
                           <strong>{m.name}</strong>
                           <span>
-                            {m.number} · {reason}
+                            {materialIdent(m)} · {reason}
                           </span>
                         </Link>
                       </li>

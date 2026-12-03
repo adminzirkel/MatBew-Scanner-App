@@ -165,7 +165,7 @@ export function IssueDetailPage() {
     sheetDate: l.sheetDate,
     sub: (
       <>
-        <Link to={`/material/${l.materialId}`}>{l.materialNumber}</Link>
+        <Link to={`/material/${l.materialId}`}>{l.sheetNumber || l.materialNumber}</Link>
         {l.sheetName !== l.materialName && <span>· {l.materialName}</span>}
       </>
     ),
@@ -476,7 +476,7 @@ function ReturnDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () =>
               <td>
                 <div className="cell-main">{r.line.sheetName || r.line.materialName}</div>
                 <div className="cell-sub">
-                  {r.line.materialNumber}
+                  {r.line.sheetNumber || r.line.materialNumber}
                   {r.line.sheetNumber && <span>· {r.line.sheetNumber}</span>}
                 </div>
               </td>

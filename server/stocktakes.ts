@@ -61,6 +61,7 @@ interface ItemRow {
   // aktueller Stand des Materials (nur während der Inventur verwendet)
   m_id: number | null;
   m_number: string | null;
+  m_ident: string | null;
   m_name: string | null;
   m_kind: MaterialKind | null;
   m_unit: string | null;
@@ -100,6 +101,7 @@ function toItem(row: ItemRow, open: boolean): StocktakeItem {
     id: row.id,
     materialId: row.material_id,
     number: live ? row.m_number! : row.material_number,
+    ident: row.m_ident || (live ? row.m_number! : row.material_number),
     name: live ? row.m_name! : row.material_name,
     kind: live ? row.m_kind! : row.kind,
     unit: live ? row.m_unit! : row.unit,
@@ -119,7 +121,7 @@ function toItem(row: ItemRow, open: boolean): StocktakeItem {
 function loadItems(db: DB, stocktakeId: number, open: boolean): StocktakeItem[] {
   const rows = db
     .prepare(
-      `SELECT s.*, m.id AS m_id, m.number AS m_number, m.name AS m_name, m.kind AS m_kind, m.unit AS m_unit,
+      `SELECT s.*, m.id AS m_id, m.number AS m_number, COALESCE(NULLIF(m.serial_number, ''), NULLIF(m.supply_number, '')) AS m_ident, m.name AS m_name, m.kind AS m_kind, m.unit AS m_unit,
          m.quantity AS m_quantity, m.status AS m_status, loc.name AS m_location_name,
          ${open ? ISSUED_SQL : 'NULL'} AS m_issued, ${open ? ISSUED_TO_SQL : 'NULL'} AS m_issued_to
        FROM stocktake_items s
@@ -254,7 +256,7 @@ export function scanStocktake(ctx: Ctx, id: number, input: { code?: string; mate
       item = findItem(ctx.db, id, m.id)!;
     }
 
-    const label = `${item.number} ${item.name}`;
+    const label = `${item.ident} ${item.name}`;
     const at = nowIso();
     if (item.kind === 'bulk' && item.inScope) {
       return { result: 'count', message: `${label}: bitte zählen.`, item };

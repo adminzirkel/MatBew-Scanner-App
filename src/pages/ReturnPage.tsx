@@ -1,3 +1,4 @@
+import { materialIdent } from '../../shared/materialInfo';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { Issue, MaterialDetail, OpenLine, ScanLookup } from '../../shared/types';
@@ -64,7 +65,7 @@ export function ReturnPage() {
 
   const addLine = (line: OpenLine) => {
     if (entriesRef.current.some((e) => e.line.id === line.id)) {
-      setLastError(`${line.materialNumber} ist bereits in der Liste.`);
+      setLastError(`${line.sheetNumber || line.materialNumber} ist bereits in der Liste.`);
       if (settings.beep) beep('error');
       return;
     }
@@ -84,7 +85,7 @@ export function ReturnPage() {
     const d = await apiGet<MaterialDetail>(`/materials/${materialId}`);
     if (d.openLines.length === 0) {
       if (settings.beep) beep('error');
-      setLastError(`${d.material.number} „${d.material.name}“ ist nicht ausgegeben.`);
+      setLastError(`${materialIdent(d.material)} „${d.material.name}“ ist nicht ausgegeben.`);
       return;
     }
     const notListed = d.openLines.filter((l) => !entriesRef.current.some((e) => e.line.id === l.id));
@@ -194,7 +195,7 @@ export function ReturnPage() {
                     <td>
                       <div className="cell-main">{e.line.sheetName || e.line.materialName}</div>
                       <div className="cell-sub">
-                        {e.line.materialNumber}
+                        {e.line.sheetNumber || e.line.materialNumber}
                         {e.line.sheetNumber ? ` · ${e.line.sheetNumber}` : ''}
                       </div>
                     </td>

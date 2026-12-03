@@ -1,3 +1,4 @@
+import { materialIdent } from '../../shared/materialInfo';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router';
 import { ROLE_LABELS, type ScanLookup } from '../../shared/types';
@@ -51,7 +52,7 @@ export function useScanLookup() {
       const result = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(raw)}`);
       if (result.kind === 'material') {
         if (settings.beep) beep('ok');
-        if (result.via === 'old-code') toast(`Alter QR-Code – das Etikett von ${result.material.number} wurde ersetzt.`, 'warn');
+        if (result.via === 'old-code') toast(`Alter QR-Code – das Etikett von ${materialIdent(result.material)} wurde ersetzt.`, 'warn');
         navigate(`/material/${result.material.id}`);
       } else if (opts.fallbackSearch) {
         navigate(`/material?suche=${encodeURIComponent(raw)}`);

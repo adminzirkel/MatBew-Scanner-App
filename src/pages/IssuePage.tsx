@@ -6,6 +6,7 @@
  * Material verleihen (kind="loan"): ein Entleiher für den ganzen Leihschein, Rückgabedatum ist Pflicht,
  * danach wird der Leihschein statt der Ausgabeliste gedruckt.
  */
+import { materialIdent } from '../../shared/materialInfo';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { sheetNumberFor } from '../../shared/issueSheet';
@@ -88,10 +89,10 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     if (consumableLoan || a.available <= 0 || (m.kind === 'single' && last) || planned + 1 > a.available) {
       const msg =
         m.kind === 'single' && last
-          ? `${m.number} ist bereits in der Liste.`
+          ? `${materialIdent(m)} ist bereits in der Liste.`
           : consumableLoan
-            ? `${m.number} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`
-            : `${m.number} „${m.name}“: ${a.label} – kann nicht ${loan ? 'verliehen' : 'ausgegeben'} werden.`;
+            ? `${materialIdent(m)} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`
+            : `${materialIdent(m)} „${m.name}“: ${a.label} – kann nicht ${loan ? 'verliehen' : 'ausgegeben'} werden.`;
       setLastError(msg);
       if (settings.beep && !silent) beep('error');
       toast(msg, 'error');
@@ -117,7 +118,7 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     try {
       const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(scan.raw)}`);
       if (r.kind === 'material') {
-        if (r.via === 'old-code') toast(`Achtung: alter QR-Code von ${r.material.number} – bitte neues Etikett drucken.`, 'warn');
+        if (r.via === 'old-code') toast(`Achtung: alter QR-Code von ${materialIdent(r.material)} – bitte neues Etikett drucken.`, 'warn');
         addMaterial(r.material);
       } else {
         if (settings.beep) beep('error');
@@ -230,7 +231,7 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
       sheetDate: l.sheetDate,
       sub: (
         <>
-          {l.material.number}
+          {materialIdent(l.material)}
           {l.material.kind === 'bulk' && <span>· verfügbar {formatQuantity(a.available)} {l.material.unit}</span>}
           {l.material.consumable && <span>· Verbrauch</span>}
         </>

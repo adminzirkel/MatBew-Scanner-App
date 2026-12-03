@@ -3,6 +3,7 @@
  * Alle Maße in Millimetern, Schriftgrößen in Punkt.
  */
 import type {
+  AccessoryType,
   AppSettings,
   BoxElement,
   Category,
@@ -14,7 +15,9 @@ import type {
   Material,
   QrElement,
   TextElement,
+  Vehicle,
 } from './types';
+import { accessoryCount, accessoryTypesFor, materialIdent } from './materialInfo';
 import { formatCode } from './qrCode';
 
 /** Kleinste sinnvolle Kantenlänge eines QR-Codes (darunter lesen viele Scanner nicht mehr sicher). */
@@ -27,10 +30,11 @@ export interface Placeholder {
 }
 
 export const STANDARD_PLACEHOLDERS: Placeholder[] = [
-  { key: 'nummer', label: 'Materialnummer' },
+  { key: 'kennung', label: 'Seriennummer, sonst Versorgungsnummer' },
   { key: 'bezeichnung', label: 'Bezeichnung' },
   { key: 'kategorie', label: 'Kategorie' },
   { key: 'lagerort', label: 'Lagerort' },
+  { key: 'fahrzeug', label: 'Fahrzeug' },
   { key: 'hersteller', label: 'Hersteller' },
   { key: 'modell', label: 'Modell/Typ' },
   { key: 'seriennummer', label: 'Seriennummer' },
@@ -39,8 +43,9 @@ export const STANDARD_PLACEHOLDERS: Placeholder[] = [
   { key: 'menge', label: 'Bestand' },
   { key: 'einheit', label: 'Einheit' },
   { key: 'pruefung', label: 'Nächste Prüfung' },
-  { key: 'kaufdatum', label: 'Kaufdatum' },
+  { key: 'zubehoer', label: 'Zubehör (z. B. 3 FSP)' },
   { key: 'code', label: 'QR-Code (Text)' },
+  { key: 'nummer', label: 'Materialnummer (intern)' },
   { key: 'organisation', label: 'Organisation' },
   { key: 'datum', label: 'Druckdatum' },
 ];
@@ -79,6 +84,8 @@ export function formatQuantity(n: number): string {
 export interface LabelContext {
   categories: Category[];
   locations: Location[];
+  vehicles?: Vehicle[];
+  accessoryTypes?: AccessoryType[];
   fields: FieldDef[];
   settings: Pick<AppSettings, 'orgName'>;
   today?: string;
@@ -88,10 +95,12 @@ export interface LabelContext {
 export function labelValues(material: Material, ctx: LabelContext): Record<string, string> {
   const today = ctx.today ?? new Date().toISOString().slice(0, 10);
   const values: Record<string, string> = {
+    kennung: materialIdent(material),
     nummer: material.number,
     bezeichnung: material.name,
     kategorie: ctx.categories.find((c) => c.id === material.categoryId)?.name ?? '',
     lagerort: ctx.locations.find((l) => l.id === material.locationId)?.name ?? '',
+    fahrzeug: ctx.vehicles?.find((v) => v.id === material.vehicleId)?.name ?? '',
     hersteller: material.manufacturer,
     modell: material.model,
     seriennummer: material.serialNumber,
@@ -102,7 +111,13 @@ export function labelValues(material: Material, ctx: LabelContext): Record<strin
     menge: material.kind === 'bulk' ? formatQuantity(material.quantity) : '',
     einheit: material.kind === 'bulk' ? material.unit : '',
     pruefung: formatDate(material.inspectionDue),
-    kaufdatum: formatDate(material.purchaseDate),
+    zubehoer: accessoryTypesFor(ctx.accessoryTypes ?? [], material.categoryId)
+      .map((t) => ({ t, n: accessoryCount(material, t) }))
+      .filter(({ n }) => n > 0)
+      .map(({ t, n }) => `${n} ${t.short}`)
+      .join(', '),
+    // Kaufdatum gibt es nicht mehr; ältere Etiketten zeigen eine leere Zeile statt des Platzhalters
+    kaufdatum: '',
     code: formatCode(material.code),
     organisation: ctx.settings.orgName,
     datum: formatDate(today),
@@ -211,14 +226,14 @@ export const LABEL_PRESETS: LabelPreset[] = [
   {
     id: 'standard-50x25',
     name: 'Standard 50 × 25 mm',
-    description: 'QR-Code links, Nummer und Bezeichnung rechts',
+    description: 'QR-Code links, Seriennummer (sonst Versorgungsnummer) und Bezeichnung rechts',
     create: () => ({
       name: 'Standard 50 × 25 mm',
       widthMm: 50,
       heightMm: 25,
       elements: [
         qrElement(2, 2.5, 20),
-        textElement({ x: 24, y: 2.5, w: 24, h: 6, text: '{nummer}', fontSize: 11, bold: true }),
+        textElement({ x: 24, y: 2.5, w: 24, h: 6, text: '{kennung}', fontSize: 11, bold: true }),
         textElement({ x: 24, y: 9, w: 24, h: 8, text: '{bezeichnung}', fontSize: 7 }),
         textElement({ x: 24, y: 17.5, w: 24, h: 5, text: '{organisation}', fontSize: 5.5, color: '#444444' }),
       ],
@@ -234,9 +249,9 @@ export const LABEL_PRESETS: LabelPreset[] = [
       heightMm: 29,
       elements: [
         qrElement(2, 2.5, 24),
-        textElement({ x: 28, y: 2.5, w: 32, h: 6.5, text: '{nummer}', fontSize: 13, bold: true }),
+        textElement({ x: 28, y: 2.5, w: 32, h: 6.5, text: '{kennung}', fontSize: 13, bold: true }),
         textElement({ x: 28, y: 9.5, w: 32, h: 8.5, text: '{bezeichnung}', fontSize: 8 }),
-        textElement({ x: 28, y: 18.5, w: 32, h: 4, text: 'SN: {seriennummer}', fontSize: 6 }),
+        textElement({ x: 28, y: 18.5, w: 32, h: 4, text: 'Fzg: {fahrzeug}', fontSize: 6 }),
         textElement({ x: 28, y: 22.5, w: 32, h: 4, text: '{organisation}', fontSize: 6, color: '#444444' }),
       ],
     }),
@@ -244,7 +259,7 @@ export const LABEL_PRESETS: LabelPreset[] = [
   {
     id: 'large-100x50',
     name: 'Groß 100 × 50 mm',
-    description: 'Mit Logo, Kategorie, Lagerort und Seriennummer',
+    description: 'Mit Logo, Kategorie, Fahrzeug und Versorgungsnummer',
     create: () => ({
       name: 'Groß 100 × 50 mm',
       widthMm: 100,
@@ -253,9 +268,9 @@ export const LABEL_PRESETS: LabelPreset[] = [
         boxElement({ x: 0, y: 0, w: 100, h: 9, borderWidth: 0, fill: '#1e293b' }),
         textElement({ x: 3, y: 1.5, w: 70, h: 6, text: '{organisation}', fontSize: 10, bold: true, color: '#ffffff' }),
         qrElement(3, 12, 35),
-        textElement({ x: 41, y: 12, w: 56, h: 8, text: '{nummer}', fontSize: 18, bold: true }),
+        textElement({ x: 41, y: 12, w: 56, h: 8, text: '{kennung}', fontSize: 18, bold: true }),
         textElement({ x: 41, y: 21, w: 56, h: 10, text: '{bezeichnung}', fontSize: 10 }),
-        textElement({ x: 41, y: 32, w: 56, h: 14, text: 'Kategorie: {kategorie}\nLagerort: {lagerort}\nSN: {seriennummer}', fontSize: 7 }),
+        textElement({ x: 41, y: 32, w: 56, h: 14, text: 'Kategorie: {kategorie}\nFahrzeug: {fahrzeug}\nVersNr: {versorgungsnummer}', fontSize: 7 }),
       ],
     }),
   },
@@ -269,7 +284,7 @@ export const LABEL_PRESETS: LabelPreset[] = [
       heightMm: 21.2,
       elements: [
         qrElement(1.5, 2.1, 17),
-        textElement({ x: 19.5, y: 2.5, w: 17.5, h: 6, text: '{nummer}', fontSize: 8, bold: true }),
+        textElement({ x: 19.5, y: 2.5, w: 17.5, h: 6, text: '{kennung}', fontSize: 8, bold: true }),
         textElement({ x: 19.5, y: 9, w: 17.5, h: 10, text: '{bezeichnung}', fontSize: 6 }),
       ],
     }),
@@ -277,12 +292,12 @@ export const LABEL_PRESETS: LabelPreset[] = [
   {
     id: 'qr-only-25',
     name: 'Nur QR 25 × 30 mm',
-    description: 'QR-Code mit Nummer darunter',
+    description: 'QR-Code mit Seriennummer (sonst Versorgungsnummer) darunter',
     create: () => ({
       name: 'Nur QR 25 × 30 mm',
       widthMm: 25,
       heightMm: 30,
-      elements: [qrElement(2.5, 1.5, 20), textElement({ x: 1, y: 23, w: 23, h: 5.5, text: '{nummer}', fontSize: 9, bold: true, align: 'center' })],
+      elements: [qrElement(2.5, 1.5, 20), textElement({ x: 1, y: 23, w: 23, h: 5.5, text: '{kennung}', fontSize: 9, bold: true, align: 'center' })],
     }),
   },
 ];

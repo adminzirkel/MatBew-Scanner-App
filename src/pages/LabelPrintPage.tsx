@@ -2,6 +2,7 @@
  * Etiketten drucken: auf einem Etikettendrucker (ein Etikett je Seite) oder auf
  * A4-Etikettenbögen (mit Startposition für angebrochene Bögen und Feinjustierung).
  */
+import { materialIdent } from '../../shared/materialInfo';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { LabelLayout, Material } from '../../shared/types';
@@ -390,7 +391,7 @@ export function LabelPrintPage() {
               {items.slice(0, 120).map((it) => (
                 <div key={it.key} className="label-tile">
                   <ScaledLabel scale={previewScale} layout={layout} data={it.data} logo={meta.settings.orgLogo} className="shadow" />
-                  <small className="muted">{it.material.number}</small>
+                  <small className="muted">{materialIdent(it.material)}</small>
                 </div>
               ))}
               {items.length > 120 && <p className="muted small">… und {items.length - 120} weitere</p>}

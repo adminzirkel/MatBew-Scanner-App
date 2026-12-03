@@ -73,8 +73,7 @@ describe('CSV-Import', () => {
       serialNumber: 'SN-1',
       category: 'Messtechnik',
       location: 'Außenlager',
-      purchaseDate: '15.03.2024',
-      price: '149,90',
+      vehicle: 'Y-123 456',
       status: 'Einsatzbereit',
     },
     {
@@ -86,7 +85,7 @@ describe('CSV-Import', () => {
     },
     { name: 'Akkuschrauber (doppelt)', serialNumber: 'sn-1' },
     { name: '', serialNumber: 'SN-2' },
-    { name: 'Leiter', purchaseDate: '32.01.2024' },
+    { name: 'Leiter', status: 'irgendwie' },
   ];
 
   it('prüft, ohne etwas zu ändern, und importiert ganz oder gar nicht', async () => {
@@ -97,14 +96,17 @@ describe('CSV-Import', () => {
     expect([check.ok, check.duplicates, check.errors]).toEqual([2, 1, 2]);
     expect(check.missingCategories).toEqual(['Messtechnik']);
     expect(check.missingLocations).toEqual(['Außenlager']);
+    expect(check.missingVehicles).toEqual(['Y-123 456']);
     expect(check.rows.map((r) => r.status)).toEqual(['ok', 'ok', 'duplicate', 'error', 'error']);
     expect(check.rows[3]!.message).toMatch(/Bezeichnung/);
     expect(check.rows[4]!.line).toBe(6);
+    expect(check.rows[4]!.message).toMatch(/Zustand/);
     expect(await call<Material[]>('GET', '/materials', undefined, t)).toHaveLength(0);
 
     const result = await call<ImportResult>('POST', '/import/materials', { rows, createMissing: true }, t);
     expect(result.createdIds).toHaveLength(2);
     expect(result.createdCategories).toEqual(['Messtechnik']);
+    expect(result.createdVehicles).toEqual(['Y-123 456']);
     expect(result.backedUp).toBe(true);
     const list = await call<Material[]>('GET', '/materials', undefined, t);
     const drill = list.find((m) => m.name === 'Akkuschrauber')!;
@@ -112,8 +114,7 @@ describe('CSV-Import', () => {
     expect(drill).toMatchObject({
       kind: 'single',
       serialNumber: 'SN-1',
-      purchaseDate: '2024-03-15',
-      price: 149.9,
+      unit: 'EA',
       status: 'active',
     });
     expect(ties).toMatchObject({
@@ -126,6 +127,7 @@ describe('CSV-Import', () => {
     const meta = await call<Meta>('GET', '/meta', undefined, t);
     expect(drill.categoryId).toBe(meta.categories.find((c) => c.name === 'Messtechnik')!.id);
     expect(drill.locationId).toBe(meta.locations.find((l) => l.name === 'Außenlager')!.id);
+    expect(drill.vehicleId).toBe(meta.vehicles.find((v) => v.name === 'Y-123 456')!.id);
     // Vor dem Import wurde gesichert
     expect(fs.readdirSync(path.join(dir, 'Sicherungen')).some((f) => f.includes('vor-import'))).toBe(true);
 
@@ -162,6 +164,7 @@ describe('CSV-Import', () => {
     // Groß-/Kleinschreibung egal, wenn es die Kategorie gibt
     await call('POST', '/categories', { name: 'MESSTECHNIK', color: '#2563eb' }, admin);
     await call('POST', '/locations', { name: 'außenlager' }, admin);
+    await call('POST', '/vehicles', { name: 'y-123 456' }, admin);
     expect((await call<ImportCheckResult>('POST', '/import/materials/check', { rows: [rows[0]] }, staff)).ok).toBe(1);
   });
 

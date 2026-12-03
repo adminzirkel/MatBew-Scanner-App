@@ -1439,6 +1439,11 @@ h1 .badge {
   color: var(--badge-text);
 }
 
+.mv-inspection {
+  background: var(--teal-bg);
+  color: var(--teal-text);
+}
+
 .empty {
   text-align: center;
   padding: 34px 20px;
@@ -1605,6 +1610,73 @@ h1 .badge {
 
 .edit-list li:last-child {
   border-bottom: 0;
+}
+
+.chips.inline {
+  margin: 0;
+  justify-content: flex-end;
+}
+
+.inline-fields {
+  display: flex;
+  gap: 8px;
+}
+
+.inline-fields > input {
+  width: 110px;
+}
+
+.inline-fields > select {
+  flex: 1;
+}
+
+.select-sm {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 0.86rem;
+}
+
+.inspections-edit input[type='date'] {
+  min-width: 150px;
+}
+
+.inspection-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.inspection-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.inspection-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.inspection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.inspection-list li:last-child {
+  border-bottom: 0;
+}
+
+.check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
 }
 
 .timeline {
