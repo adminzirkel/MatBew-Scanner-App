@@ -58,6 +58,9 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     (kein neuer Änderungsstand). Der Import läuft in einer Transaktion, vorher wird gesichert.
   - `auth.ts`: scrypt, Sitzungen, Sperre.
   - `backup.ts`: VACUUM INTO, gzip, AES-256-GCM, Prüfung, nur lokale Sicherungsordner.
+    Aufbewahrung gestaffelt (`backupsToKeep`: neueste `keep`, je Woche/Monat die letzte).
+  - Wiederherstellen einer Datei aus dem Dateidialog: `mb:open-backup-file` liefert nur eine
+    Kennung (`picked`), der Datenkern liest den Pfad über `CoreOptions.pickedFile`.
   - `dev.ts` und `devHttp.ts`: HTTP auf 127.0.0.1 nur für die Entwicklung im Browser.
 - `desktop/main.ts`: Programmhülle.
   - Fester Datenordner `C:\ProgramData\MatBew\Daten` (Tests: `MATBEW_DATA_DIR`). Programmeinstellungen

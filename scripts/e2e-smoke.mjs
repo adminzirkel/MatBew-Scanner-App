@@ -300,6 +300,8 @@ async function main() {
   await page.goto(`${BASE}#/einstellungen/sicherung`);
   await page.getByText('nicht angeschlossen', { exact: true }).waitFor();
   await shot(page, 'sicherung-festplatte-fehlt');
+  await page.getByText('Aufbewahrung je Speicherort').scrollIntoViewIfNeeded();
+  await shot(page, 'sicherung-aufbewahrung');
 
   // Dunkles Layout
   log('Dunkles Layout');

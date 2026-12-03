@@ -353,8 +353,12 @@ export interface AuditEntry {
 export interface BackupSettings {
   /** Automatische Sicherung alle … Stunden (0 = aus). */
   intervalHours: number;
-  /** So viele Sicherungen je Ordner aufbewahren. */
+  /** Die neuesten … Sicherungen je Ordner aufbewahren. */
   keep: number;
+  /** Zusätzlich von den letzten … Wochen jeweils die letzte Sicherung der Woche. */
+  keepWeekly: number;
+  /** Zusätzlich von den letzten … Monaten jeweils die letzte Sicherung des Monats. */
+  keepMonthly: number;
   folder: string;
   /** Zweiter Speicherort auf einem Laufwerk dieses Rechners (z. B. externe Festplatte), optional. */
   secondFolder: string;

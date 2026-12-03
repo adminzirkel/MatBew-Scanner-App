@@ -101,8 +101,11 @@ Unter **Einstellungen → Scanner** gibt es einen Testbereich, der jeden Scan an
 
 **Sicherungen** werden unter **Einstellungen → Sicherung** eingerichtet:
 
-- Eine automatische Sicherung im eingestellten Abstand ist Standard: alle 24 Stunden, die
-  neuesten 30 bleiben erhalten.
+- Eine automatische Sicherung im eingestellten Abstand ist Standard: alle 24 Stunden.
+- **Gestaffelte Aufbewahrung** je Speicherort: Es bleiben die neuesten 14 Sicherungen, dazu von
+  den letzten 8 Wochen und 12 Monaten jeweils die letzte Sicherung. So reicht der Bestand etwa ein
+  Jahr zurück, ohne dass der Ordner vollläuft (einstellbar). Die Seite zeigt, wie viel Platz die
+  Sicherungen belegen.
 - Zusätzlich wird bei jedem Beenden von MatBew gesichert, wenn sich etwas geändert hat.
 - Mit einem **Sicherungspasswort** werden die Sicherungen mit AES-256-GCM verschlüsselt. Ohne das
   Passwort lassen sie sich auf einem anderen Rechner nicht wiederherstellen, also bitte sicher
@@ -119,7 +122,9 @@ Unter **Einstellungen → Scanner** gibt es einen Testbereich, der jeden Scan an
   - BitLocker auf dem Laufwerk mit den Daten aus ist. Diesen Hinweis kann ein Administrator
     ausblenden, z. B. wenn Windows Home kein BitLocker hat.
 - Jede Sicherung wird nach dem Schreiben geprüft.
-- Wiederherstellen geht im Programm. Vorher wird der aktuelle Stand automatisch gesichert.
+- Wiederherstellen geht im Programm, auch aus einer Sicherungsdatei an einem anderen Ort
+  (z. B. von der USB-Festplatte), unabhängig von ihrer Größe. Vorher wird der aktuelle Stand
+  automatisch gesichert. Vor jedem CSV-Import wird ebenfalls gesichert.
 
 **Empfehlungen:**
 

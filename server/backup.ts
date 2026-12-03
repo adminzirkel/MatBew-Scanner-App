@@ -204,10 +204,53 @@ export function listBackupFiles(folder: string): BackupFile[] {
   return files.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/** Ältere Sicherungen löschen, die neuesten `keep` bleiben. */
-export function pruneBackups(folder: string, keep: number): void {
+export interface RetentionPolicy {
+  /** Die neuesten … Sicherungen. */
+  keep: number;
+  /** Je Woche die letzte Sicherung, für so viele Wochen (mit Sicherungen). */
+  keepWeekly: number;
+  /** Je Monat die letzte Sicherung, für so viele Monate (mit Sicherungen). */
+  keepMonthly: number;
+}
+
+/** Montag der Kalenderwoche (Ortszeit) als Schlüssel. */
+function weekKey(d: Date): string {
+  const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+  return `${monday.getFullYear()}-${pad(monday.getMonth() + 1)}-${pad(monday.getDate())}`;
+}
+
+function monthKey(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+
+/**
+ * Gestaffelte Aufbewahrung: die neuesten `keep` Sicherungen, dazu von den letzten `keepWeekly`
+ * Wochen und `keepMonthly` Monaten jeweils die letzte Sicherung. So reichen die Sicherungen
+ * weit zurück, ohne dass der Ordner vollläuft. Zählt nur Wochen/Monate, in denen gesichert wurde.
+ */
+export function backupsToKeep<T extends { name: string; createdAt: string }>(files: T[], policy: RetentionPolicy): Set<string> {
+  const sorted = [...files].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const keep = new Set(sorted.slice(0, Math.max(1, policy.keep)).map((f) => f.name));
+  const byPeriod = (key: (d: Date) => string, count: number) => {
+    const seen = new Set<string>();
+    for (const f of sorted) {
+      if (seen.size >= count) break;
+      const k = key(new Date(f.createdAt));
+      if (seen.has(k)) continue;
+      seen.add(k);
+      keep.add(f.name);
+    }
+  };
+  byPeriod(weekKey, Math.max(0, policy.keepWeekly));
+  byPeriod(monthKey, Math.max(0, policy.keepMonthly));
+  return keep;
+}
+
+/** Ältere Sicherungen nach der Aufbewahrungsregel löschen. */
+export function pruneBackups(folder: string, policy: RetentionPolicy): void {
   const files = listBackupFiles(folder);
-  for (const f of files.slice(Math.max(1, keep))) fs.rmSync(path.join(folder, f.name), { force: true });
+  const keep = backupsToKeep(files, policy);
+  for (const f of files) if (!keep.has(f.name)) fs.rmSync(path.join(folder, f.name), { force: true });
 }
 
 /**

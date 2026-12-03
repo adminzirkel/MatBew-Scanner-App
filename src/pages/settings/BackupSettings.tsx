@@ -9,7 +9,10 @@ import { formatBytes, formatDateTime, relativeDays } from '../../lib/format';
 
 const ENCRYPTION_LABEL: Record<DriveEncryption, string> = { on: 'an', off: 'aus', suspended: 'angehalten', unknown: 'nicht ermittelbar' };
 
-type RestoreSource = { kind: 'folder'; file: BackupFile } | { kind: 'upload'; name: string; data: string };
+type RestoreSource =
+  | { kind: 'folder'; file: BackupFile }
+  | { kind: 'picked'; name: string; picked: string }
+  | { kind: 'upload'; name: string; data: string };
 
 async function fileToBase64(file: File): Promise<string> {
   const buf = new Uint8Array(await file.arrayBuffer());
@@ -21,14 +24,17 @@ async function fileToBase64(file: File): Promise<string> {
 export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
   const toast = useToast();
   const { data: status, error, reload } = useApi<BackupStatus>('/backups');
-  const [form, setForm] = useState({ folder: '', secondFolder: '', intervalHours: 24, keep: 30 });
+  const [form, setForm] = useState({ folder: '', secondFolder: '', intervalHours: 24, keep: 14, keepWeekly: 8, keepMonthly: 12 });
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState<{ password: string; repeat: string } | null>(null);
   const [restore, setRestore] = useState<RestoreSource | null>(null);
   const inApp = Boolean(desktop);
 
   useEffect(() => {
-    if (status) setForm({ folder: status.settings.folder, secondFolder: status.settings.secondFolder, intervalHours: status.settings.intervalHours, keep: status.settings.keep });
+    if (status) {
+      const { folder, secondFolder, intervalHours, keep, keepWeekly, keepMonthly } = status.settings;
+      setForm({ folder, secondFolder, intervalHours, keep, keepWeekly, keepMonthly });
+    }
   }, [status]);
 
   const run = async (fn: () => Promise<unknown>, message: string) => {
@@ -55,7 +61,7 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
     const d = getDesktop();
     if (d) {
       const f = await d.openBackupFile();
-      if (f) setRestore({ kind: 'upload', name: f.name, data: f.data });
+      if (f) setRestore({ kind: 'picked', name: f.name, picked: f.picked });
       return;
     }
     const input = document.createElement('input');
@@ -72,6 +78,8 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
   if (!status) return <p className="muted">Lädt …</p>;
   const s = status.settings;
   const hasError = status.issues.some((i) => i.level === 'error');
+  const usedIn = (folder: string) => status.files.filter((f) => f.folder === folder).reduce((sum, f) => sum + f.size, 0);
+  const newestSize = status.files[0]?.size ?? status.databaseSize;
   const toggleDismissed = (id: string, dismissed: boolean) =>
     void run(() => apiPost('/status/dismiss', { id, dismissed }), dismissed ? 'Hinweis ausgeblendet.' : 'Hinweis wieder eingeblendet.');
 
@@ -137,6 +145,7 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
               <th>Speicherort</th>
               <th>Zustand</th>
               <th>Letzte Sicherung dort</th>
+              <th className="num">Belegt</th>
               <th className="num">Frei</th>
             </tr>
           </thead>
@@ -156,6 +165,7 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
                   {f.reachable && f.role === 'second' && /^[A-Z]:$/.test(f.drive) && <div className="cell-sub">BitLocker {ENCRYPTION_LABEL[f.encryption]}</div>}
                 </td>
                 <td className="nowrap">{f.lastBackupAt ? `${formatDateTime(f.lastBackupAt)} (${relativeDays(f.lastBackupAt)})` : 'noch nie'}</td>
+                <td className="num nowrap">{f.reachable ? formatBytes(usedIn(f.path)) : '–'}</td>
                 <td className="num nowrap">{f.freeBytes !== null ? formatBytes(f.freeBytes) : '–'}</td>
               </tr>
             ))}
@@ -222,11 +232,26 @@ export function BackupSettings({ desktop }: { desktop: DesktopState | null }) {
             <input type="number" min={0} max={720} value={form.intervalHours} onChange={(e) => setForm({ ...form, intervalHours: Math.max(0, Number(e.target.value) || 0) })} />
             <small className="hint">0 = nur manuell. Zusätzlich wird beim Beenden gesichert, wenn sich etwas geändert hat.</small>
           </label>
+        </div>
+        <h3 className="mt">Aufbewahrung je Speicherort</h3>
+        <div className="form-grid">
           <label className="field">
-            <span>Aufbewahren (Anzahl je Ordner)</span>
+            <span>Neueste Sicherungen</span>
             <input type="number" min={1} max={1000} value={form.keep} onChange={(e) => setForm({ ...form, keep: Math.max(1, Number(e.target.value) || 1) })} />
           </label>
+          <label className="field">
+            <span>Dazu Wochen</span>
+            <input type="number" min={0} max={520} value={form.keepWeekly} onChange={(e) => setForm({ ...form, keepWeekly: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+          <label className="field">
+            <span>Dazu Monate</span>
+            <input type="number" min={0} max={240} value={form.keepMonthly} onChange={(e) => setForm({ ...form, keepMonthly: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
         </div>
+        <p className="hint">
+          Es bleiben die neuesten {form.keep} Sicherungen. Von älteren bleibt je Woche ({form.keepWeekly} Wochen) und je Monat ({form.keepMonthly} Monate) die
+          letzte erhalten – höchstens {form.keep + form.keepWeekly + form.keepMonthly} Dateien, etwa {formatBytes((form.keep + form.keepWeekly + form.keepMonthly) * newestSize)}.
+        </p>
         <div className="row end">
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(() => apiPut('/backups/settings', form), 'Einstellungen gespeichert.')}>
             <Icon name="check" /> Speichern
@@ -359,7 +384,12 @@ function RestoreDialog({ source, onClose }: { source: RestoreSource; onClose: ()
     setBusy(true);
     setError(null);
     try {
-      const body = source.kind === 'folder' ? { name: source.file.name, password: password || null } : { data: source.data, password: password || null };
+      const body =
+        source.kind === 'folder'
+          ? { name: source.file.name, password: password || null }
+          : source.kind === 'picked'
+            ? { picked: source.picked, password: password || null }
+            : { data: source.data, password: password || null };
       await apiPost('/backups/restore', body);
       toast('Sicherung eingespielt. Bitte neu anmelden.');
       onClose();

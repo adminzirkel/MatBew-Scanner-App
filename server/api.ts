@@ -573,6 +573,8 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     core.updateBackupSettings({
       ...(b.intervalHours === undefined ? {} : { intervalHours: int(b.intervalHours, 'Intervall', { min: 0, max: 24 * 30 }) }),
       ...(b.keep === undefined ? {} : { keep: int(b.keep, 'Anzahl', { min: 1, max: 1000 }) }),
+      ...(b.keepWeekly === undefined ? {} : { keepWeekly: int(b.keepWeekly, 'Wochen', { min: 0, max: 520 }) }),
+      ...(b.keepMonthly === undefined ? {} : { keepMonthly: int(b.keepMonthly, 'Monate', { min: 0, max: 240 }) }),
       ...(folder === undefined ? {} : { folder }),
       ...(secondFolder === undefined ? {} : { secondFolder }),
     });
@@ -595,9 +597,11 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const password = b.password ? String(b.password) : null;
     try {
       const result =
-        typeof b.data === 'string' && b.data
-          ? core.restore(Buffer.from(b.data, 'base64'), password)
-          : core.restoreFromFolder(str(b.name, { required: 'Sicherung', max: 200 }), password);
+        typeof b.picked === 'string' && b.picked
+          ? core.restoreFromPicked(b.picked, password)
+          : typeof b.data === 'string' && b.data
+            ? core.restore(Buffer.from(b.data, 'base64'), password)
+            : core.restoreFromFolder(str(b.name, { required: 'Sicherung', max: 200 }), password);
       // nach dem Einspielen ist eine neue Datenbankverbindung offen
       audit({ ...ctx, db: core.db }, 'restore', 'server', '', `Sicherung vom ${new Date(result.createdAt).toLocaleString('de-DE')} eingespielt`);
       return { ok: true, ...result };

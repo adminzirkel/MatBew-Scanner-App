@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseMaterialCode, qrPayload } from '../shared/qrCode';
 import type { Issue, LoginResult, Material, MaterialDetail, Person, ScanLookup } from '../shared/types';
 import type { ApiResponse } from './api';
-import { decodeBackup, encodeBackup, deriveBackupKey, isNetworkPath, PasswordRequiredError } from './backup';
+import { backupsToKeep, decodeBackup, encodeBackup, deriveBackupKey, isNetworkPath, PasswordRequiredError } from './backup';
 import { Core } from './core';
 
 let dir: string;
@@ -235,6 +235,43 @@ describe('Datensicherung', () => {
     broken[broken.length - 3] = broken[broken.length - 3]! ^ 0xff;
     expect(() => decodeBackup(broken, { key })).toThrow(PasswordRequiredError);
     expect(() => decodeBackup(data, {})).toThrow(PasswordRequiredError);
+  });
+
+  it('bewahrt gestaffelt auf: neueste, je Woche und je Monat die letzte', () => {
+    // Zwei Sicherungen am Tag über 400 Tage
+    const files = Array.from({ length: 800 }, (_, i) => {
+      const d = new Date(2026, 10, 30, i % 2 ? 20 : 8);
+      d.setDate(d.getDate() - Math.floor(i / 2));
+      return { name: `f${i}`, createdAt: d.toISOString() };
+    });
+    const keep = backupsToKeep(files, { keep: 14, keepWeekly: 8, keepMonthly: 12 });
+    expect(keep.size).toBeLessThanOrEqual(14 + 8 + 12);
+    expect(keep.size).toBeGreaterThan(14 + 6);
+    expect(keep.has('f0')).toBe(true);
+    // Die älteste behaltene Sicherung reicht rund ein Jahr zurück
+    const oldest = files.filter((f) => keep.has(f.name)).map((f) => f.createdAt).sort()[0]!;
+    expect(new Date(oldest).getTime()).toBeLessThan(new Date(2026, 0, 1).getTime());
+    // Je Monat genau die letzte Sicherung des Monats
+    expect(keep.has(files.find((f) => f.createdAt === new Date(2026, 5, 30, 20).toISOString())!.name)).toBe(true);
+    expect(backupsToKeep(files, { keep: 3, keepWeekly: 0, keepMonthly: 0 }).size).toBe(3);
+    expect(backupsToKeep(files, { keep: 0, keepWeekly: 0, keepMonthly: 0 }).size).toBe(1);
+  });
+
+  it('spielt eine im Dateidialog gewählte Sicherung ein, ohne sie zu übertragen', async () => {
+    await core.close();
+    const picked = new Map<string, string>();
+    core = Core.open({ dataDir: dir, appVersion: 'test', scheduler: false, pickedFile: (id) => picked.get(id) ?? null });
+    const t = await setup();
+    await call('POST', '/materials', { name: 'Gesichert' }, t);
+    const status = await call<{ files: { name: string }[] }>('POST', '/backups', {}, t);
+    const outside = path.join(dir, 'woanders.mbk');
+    fs.copyFileSync(path.join(core.config.backup.folder, status.files[0]!.name), outside);
+    await call('POST', '/materials', { name: 'Später' }, t);
+    await expect(call('POST', '/backups/restore', { picked: 'unbekannt' }, t)).rejects.toThrow(/nicht mehr verfügbar/);
+    picked.set('abc', outside);
+    await call('POST', '/backups/restore', { picked: 'abc' }, t);
+    const relog = (await call<LoginResult>('POST', '/auth/login', { username: 'admin', password: 'Test-Passwort-123' })).token;
+    expect((await call<Material[]>('GET', '/materials', undefined, relog)).map((m) => m.name)).toEqual(['Gesichert']);
   });
 
   it('legt beim Beenden nach Änderungen eine Sicherung an', async () => {

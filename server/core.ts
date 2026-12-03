@@ -56,6 +56,8 @@ export interface CoreOptions {
   scheduler?: boolean;
   /** Verschlüsselung (BitLocker) eines Laufwerks – liefert die Programmhülle unter Windows. */
   driveEncryption?: (drive: string) => DriveEncryption;
+  /** Pfad einer im Dateidialog gewählten Datei (Programmhülle) – Wiederherstellen ohne Umweg. */
+  pickedFile?: (id: string) => string | null;
 }
 
 const HOUR = 3_600_000;
@@ -76,7 +78,7 @@ function formatMb(bytes: number): string {
 
 function defaultConfig(dataDir: string): ServerConfig {
   return {
-    backup: { intervalHours: 24, keep: 30, folder: path.join(dataDir, 'Sicherungen'), secondFolder: '' },
+    backup: { intervalHours: 24, keep: 14, keepWeekly: 8, keepMonthly: 12, folder: path.join(dataDir, 'Sicherungen'), secondFolder: '' },
     backupKey: null,
     lastBackupAt: null,
     lastError: null,
@@ -101,6 +103,7 @@ export class Core {
   private readonly route: (req: ApiRequest) => Promise<ApiResponse>;
   private timer: NodeJS.Timeout | null = null;
   private readonly driveEncryption: (drive: string) => DriveEncryption;
+  private readonly pickedFile: (id: string) => string | null;
   /** Ist die Sicherung beim Beenden fehlgeschlagen? (für den Hinweis der Programmhülle) */
   closeBackupFailed = false;
   /** Fehlversuche bei der Anmeldung (Schutz gegen Durchprobieren). */
@@ -111,6 +114,7 @@ export class Core {
     this.appVersion = opts.appVersion;
     this.log = opts.log ?? (() => undefined);
     this.driveEncryption = opts.driveEncryption ?? (() => 'unknown');
+    this.pickedFile = opts.pickedFile ?? (() => null);
     fs.mkdirSync(this.dataDir, { recursive: true });
     this.config = this.readConfig();
     this.highWater = {
@@ -193,12 +197,17 @@ export class Core {
     return [this.config.backup.folder, this.config.backup.secondFolder].filter((f) => f && f.trim());
   }
 
+  /** Größe der Datenbank samt Schreibprotokoll (WAL), das erst nach und nach zurückgeschrieben wird. */
   private databaseSize(): number {
-    try {
-      return fs.statSync(this.dbFile).size;
-    } catch {
-      return 0;
+    let size = 0;
+    for (const suffix of ['', '-wal']) {
+      try {
+        size += fs.statSync(this.dbFile + suffix).size;
+      } catch {
+        // Datei (noch) nicht vorhanden
+      }
     }
+    return size;
   }
 
   folderStates(): BackupFolderState[] {
@@ -343,7 +352,7 @@ export class Core {
           checkBackupFolder(folder, 'Sicherungsordner');
           fs.mkdirSync(folder, { recursive: true });
           writeFileAtomic(path.join(folder, name), data);
-          pruneBackups(folder, this.config.backup.keep);
+          pruneBackups(folder, this.config.backup);
           written.push({ name, folder, size: data.length, createdAt: new Date().toISOString(), encrypted: Boolean(this.config.backupKey) });
         } catch (err) {
           errors.push(`${folder}: ${(err as Error).message}`);
@@ -430,6 +439,13 @@ export class Core {
       if (fs.existsSync(file)) return this.restore(fs.readFileSync(file), password);
     }
     throw new Error('Sicherung nicht gefunden.');
+  }
+
+  /** Sicherung aus einer im Dateidialog gewählten Datei einspielen (beliebige Größe). */
+  restoreFromPicked(id: string, password: string | null): { createdAt: string } {
+    const file = this.pickedFile(id);
+    if (!file || !fs.existsSync(file)) throw new Error('Die gewählte Datei ist nicht mehr verfügbar. Bitte erneut auswählen.');
+    return this.restore(fs.readFileSync(file), password);
   }
 
   serverInfo(): ServerInfo {

@@ -11,6 +11,7 @@
  */
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -143,11 +144,14 @@ function driveEncryption(drive: string): DriveEncryption {
   return cached?.state ?? 'unknown';
 }
 
+/** Im Dateidialog gewählte Sicherungsdateien: Kennung → Pfad (die Oberfläche sieht nur die Kennung). */
+const pickedFiles = new Map<string, string>();
+
 function startCore(): void {
   coreError = null;
   try {
     prepareDataDir();
-    core = Core.open({ dataDir: dataDir(), appVersion: __APP_VERSION__, log, driveEncryption });
+    core = Core.open({ dataDir: dataDir(), appVersion: __APP_VERSION__, log, driveEncryption, pickedFile: (id) => pickedFiles.get(id) ?? null });
     driveEncryption(path.parse(dataDir()).root.slice(0, 2).toUpperCase());
   } catch (err) {
     core = null;
@@ -301,9 +305,11 @@ function registerIpc(): void {
     });
     const file = result.canceled ? undefined : result.filePaths[0];
     if (!file) return null;
-    const size = fs.statSync(file).size;
-    if (size > 110 * 1024 * 1024) throw new Error('Datei zu groß. Bitte in den Sicherungsordner legen und dort auswählen.');
-    return { name: path.basename(file), data: fs.readFileSync(file).toString('base64') };
+    // Nur die zuletzt gewählte Datei merken; eingelesen wird sie erst beim Wiederherstellen im Datenkern.
+    pickedFiles.clear();
+    const id = randomUUID();
+    pickedFiles.set(id, file);
+    return { name: path.basename(file), size: fs.statSync(file).size, picked: id };
   });
 
   const clampMargin = (v: unknown): number => {

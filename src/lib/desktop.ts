@@ -37,7 +37,8 @@ export interface MatBewDesktop {
   api(method: string, path: string, body: unknown, token: string | null): Promise<ApiResponse>;
   chooseFolder(title: string, defaultPath?: string): Promise<string | null>;
   saveFile(opts: { defaultName: string; content: string | Uint8Array }): Promise<string | null>;
-  openBackupFile(): Promise<{ name: string; data: string } | null>;
+  /** Sicherungsdatei wählen – liefert nur eine Kennung, der Datenkern liest die Datei selbst. */
+  openBackupFile(): Promise<{ name: string; size: number; picked: string } | null>;
   printers(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
   print(opts: PrintOptions): Promise<{ ok: boolean; error?: string }>;
   printToPdf(opts: { defaultName: string; widthMm?: number; heightMm?: number; marginMm?: number; landscape?: boolean }): Promise<string | null>;

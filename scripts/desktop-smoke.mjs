@@ -1,7 +1,8 @@
 /**
  * Test des echten Programms (Electron): Einrichtung, Material anlegen, Daten nur im lokalen
  * Datenordner, kein Netzwerkdienst, keine Verbindungen ins Internet, Sicherungen nur auf Laufwerken
- * dieses Rechners, Sicherung beim Beenden und Neustart mit erhaltenen Daten.
+ * dieses Rechners, CSV-Import, Wiederherstellen aus einer Datei, Sicherung beim Beenden und Neustart
+ * mit erhaltenen Daten.
  *
  *   npm run build && xvfb-run -a npm run desktop:smoke      (Linux mit virtuellem Bildschirm)
  *   MATBEW_DESKTOP_EXE=<Pfad>  testet ein fertig gepacktes Programm statt „electron .“
@@ -9,7 +10,7 @@
  *                              Windows die Rechte – nur auf Testrechnern (GitHub Actions)!
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -126,6 +127,31 @@ try {
   await page.getByRole('button', { name: /Jetzt sichern/ }).click();
   await page.getByText('Sicherung erstellt').first().waitFor();
   check(true, 'Sicherung auf Knopfdruck');
+
+  // Wiederherstellen aus einer Datei außerhalb des Sicherungsordners: der Dateidialog liefert nur
+  // eine Kennung, der Datenkern liest die Datei selbst (keine Größengrenze durch Übertragung).
+  const newest = readdirSync(join(dataDir, 'Sicherungen'))
+    .filter((f) => f.endsWith('_manuell.mbk'))
+    .sort()
+    .pop();
+  const outside = join(tmp('extern'), 'Uebertrag.mbk');
+  copyFileSync(join(dataDir, 'Sicherungen', newest), outside);
+  await page.evaluate(() => window.matbew.api('POST', '/materials', { name: 'Nach der Sicherung' }, sessionStorage.getItem('matbew-sitzung')));
+  await run.app.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+  }, outside);
+  await page.getByRole('button', { name: /Sicherungsdatei einspielen/ }).click();
+  await page.getByText('Uebertrag.mbk').waitFor();
+  await page.getByLabel(/WIEDERHERSTELLEN/).fill('WIEDERHERSTELLEN');
+  await page.getByRole('dialog').getByRole('button', { name: 'Wiederherstellen' }).click();
+  await page.getByLabel('Benutzername').waitFor();
+  await page.getByLabel('Benutzername').fill('admin');
+  await page.getByLabel('Passwort').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Anmelden' }).click();
+  await page.locator('.sidebar').waitFor();
+  const restored = await page.evaluate(() => window.matbew.api('GET', '/materials', undefined, sessionStorage.getItem('matbew-sitzung')));
+  const restoredNames = (restored.body ?? []).map((m) => m.name);
+  check(restoredNames.includes('Wärmebildkamera') && !restoredNames.includes('Nach der Sicherung'), 'Sicherungsdatei von außerhalb wiederhergestellt');
 
   console.log('4) Beenden mit Sicherung');
   await page.evaluate(() => (location.hash = '#/personen'));
