@@ -61,8 +61,9 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     (`user_version`).
   - `api.ts`: Router `add(method, path, access, handler)`. `access` ist `public`, `auth` oder eine
     Mindestrolle (`roleAllows`).
-  - Fachlogik in `materials.ts`, `issues.ts`, `meta.ts`. Die Tabelle `persons` ist ein Überbleibsel
-    (seit Migration 3 ungenutzt).
+  - Fachlogik in `materials.ts`, `issues.ts`, `meta.ts`. Das frühere Personenverzeichnis (`persons`)
+    ist mit Migration 5 gelöscht. Migrationen, die Daten entfernen, stehen in `VACUUM_AFTER`
+    (`db.ts`), damit nichts in freien Seiten der Datei zurückbleibt.
   - Zustände (`materials.status`): `active` (Verfügbar), `repair` (Instandsetzung), `retired`
     (Ausgemustert). „Ausgegeben (MAL)“ und „Leihe“ werden aus offenen Zeilen berechnet (`issuedQty`,
     `loanedQty`). `'defect'` gibt es seit Migration 4 nicht mehr und wird beim Einlesen zu `repair`

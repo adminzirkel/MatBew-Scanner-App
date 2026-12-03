@@ -272,7 +272,7 @@ describe('Zustand und Kommentar', () => {
 });
 
 describe('Umstellung einer Datenbank aus Version 0.2.0', () => {
-  it('übernimmt den Empfänger in jede Zeile und die Inventarnummer als Versorgungsnummer', async () => {
+  it('übernimmt den Empfänger in jede Zeile und die Inventarnummer als Versorgungsnummer, entfernt das Personenverzeichnis', async () => {
     await core.close();
     const old = fs.mkdtempSync(path.join(os.tmpdir(), 'matbew-alt-'));
     try {
@@ -285,7 +285,9 @@ describe('Umstellung einer Datenbank aus Version 0.2.0', () => {
           VALUES (1, 1, 'M-00001', 'K7Q2F9XD3A', 'Funkgerät', 'single', 1, 'Stück', '5820-12-111-2222', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
         INSERT INTO materials (id, seq, number, code, name, kind, quantity, unit, status, custom, created_at, updated_at)
           VALUES (2, 2, 'M-00002', 'P3W8M2KD7B', 'Stirnlampe', 'single', 1, 'Stück', 'defect', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-        INSERT INTO issues (id, number, person_name, issued_at, issued_by) VALUES (1, 'A-2026-0001', 'OFw Tom Krüger', '2026-03-02T09:00:00Z', 'Admin');
+        INSERT INTO persons (id, rank, first_name, last_name, badge, phone, created_at, updated_at)
+          VALUES (1, 'OFw', 'Tom', 'Krüger', 'AUSWEIS-998877', '0170-5550199', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+        INSERT INTO issues (id, number, person_id, person_name, issued_at, issued_by) VALUES (1, 'A-2026-0001', 1, 'OFw Tom Krüger', '2026-03-02T09:00:00Z', 'Admin');
         INSERT INTO issue_lines (issue_id, material_id, material_number, material_name, quantity) VALUES (1, 1, 'M-00001', 'Funkgerät', 1);
       `);
       db.close();
@@ -298,7 +300,17 @@ describe('Umstellung einer Datenbank aus Version 0.2.0', () => {
       // „Defekt“ wird zu „Instandsetzung“, bestehende Ausgaben sind Ausgaben mit MAL
       expect(core.db.prepare('SELECT status FROM materials WHERE id = 2').get()).toEqual({ status: 'repair' });
       expect(core.db.prepare('SELECT kind FROM issues').get()).toEqual({ kind: 'issue' });
+      // Personenverzeichnis entfernt, die Ausgabe bleibt mit dem Empfänger als Text erhalten
+      expect(core.db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'persons%'").all()).toEqual([]);
+      expect(core.db.prepare('PRAGMA table_info(issues)').all().map((c) => (c as { name: string }).name)).not.toContain('person_id');
+      expect(core.db.prepare('SELECT person_name FROM issues').get()).toEqual({ person_name: 'OFw Tom Krüger' });
+      expect(core.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
       await core.close();
+      // auch nicht mehr in freien Seiten der Datenbankdatei
+      for (const suffix of ['', '-wal']) {
+        const file = path.join(old, DB_FILE + suffix);
+        if (fs.existsSync(file)) expect(fs.readFileSync(file).includes('AUSWEIS-998877')).toBe(false);
+      }
     } finally {
       fs.rmSync(old, { recursive: true, force: true });
       core = Core.open({ dataDir: dir, appVersion: 'test', scheduler: false });
