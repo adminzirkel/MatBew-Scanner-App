@@ -7,6 +7,9 @@ Angelehnt an die Zutrittskontrolle (`adminzirkel/Zutrittskontrolle-`).
 **Vorgabe des Nutzers: Die Daten liegen ausschließlich auf dem Rechner, auf dem MatBew installiert
 ist.** Deshalb gibt es keinen Netzwerkdienst, keinen Server- oder Arbeitsplatz-Betrieb, keine
 Cloud und keine Netzwerkordner für Sicherungen (`checkBackupFolder` in `server/backup.ts`).
+Der Rechner dient ausschließlich MatBew. Deshalb dürfen bewusst alle Windows-Benutzer den
+Datenordner ändern, und es gibt keine Beschränkung auf eine Windows-Gruppe. Wer was darf,
+regeln die MatBew-Benutzerkonten.
 
 ## Grundregeln
 
