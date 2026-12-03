@@ -234,6 +234,26 @@ export const MIGRATIONS: string[] = [
 
   ALTER TABLE materials ADD COLUMN last_seen_at TEXT;
   `,
+  // 3: Ausgabeliste nach Vordruck – Empfänger je Zeile, Angaben der Liste änderbar,
+  //    Versorgungsnummer statt Inventarnummer
+  `
+  ALTER TABLE materials RENAME COLUMN inventory_number TO supply_number;
+  DROP INDEX IF EXISTS materials_inventory;
+  CREATE INDEX materials_supply ON materials(supply_number);
+
+  ALTER TABLE issues ADD COLUMN unit_name TEXT NOT NULL DEFAULT '';
+  ALTER TABLE issue_lines ADD COLUMN recipient TEXT NOT NULL DEFAULT '';
+  ALTER TABLE issue_lines ADD COLUMN sheet_name TEXT NOT NULL DEFAULT '';
+  ALTER TABLE issue_lines ADD COLUMN sheet_number TEXT NOT NULL DEFAULT '';
+  ALTER TABLE issue_lines ADD COLUMN sheet_date TEXT NOT NULL DEFAULT '';
+  UPDATE issue_lines SET
+    recipient = COALESCE((SELECT person_name FROM issues WHERE issues.id = issue_lines.issue_id), ''),
+    sheet_name = material_name,
+    sheet_number = CASE WHEN serial_number != '' THEN serial_number
+      ELSE COALESCE((SELECT supply_number FROM materials WHERE materials.id = issue_lines.material_id), '') END,
+    sheet_date = COALESCE((SELECT date(issued_at, 'localtime') FROM issues WHERE issues.id = issue_lines.issue_id), '');
+  CREATE INDEX issue_lines_recipient ON issue_lines(recipient);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

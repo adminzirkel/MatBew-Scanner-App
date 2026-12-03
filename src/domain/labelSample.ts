@@ -20,7 +20,7 @@ export function sampleMaterial(meta: Meta): Material {
     manufacturer: 'Muster GmbH',
     model: 'HRT 7000',
     serialNumber: 'SN-2025-0815',
-    inventoryNumber: 'INV-1234',
+    supplyNumber: '5820-12-345-6789',
     purchaseDate: '2025-03-01',
     price: null,
     inspectionDue: '2027-03-01',

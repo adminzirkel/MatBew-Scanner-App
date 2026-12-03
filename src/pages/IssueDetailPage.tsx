@@ -1,18 +1,25 @@
+/**
+ * Eine Ausgabe: Ausgabeliste ansehen und korrigieren (wie in einer Tabellenkalkulation), Material
+ * ergänzen oder stornieren, Rücknahme, Unterschrift vermerken und die Liste drucken.
+ */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
-import type { Issue, IssueLine, Person } from '../../shared/types';
+import type { Issue, IssueLine, ScanLookup } from '../../shared/types';
 import { Icon } from '../components/Icons';
-import { IssueSheet } from '../components/IssueSheet';
+import { IssueSheet, ISSUE_SHEET_PAGE, SheetPreview } from '../components/IssueSheet';
 import { PageHeader } from '../components/Layout';
-import { Modal } from '../components/Modal';
+import { MaterialSearch } from '../components/MaterialSearch';
+import { Modal, confirmDialog } from '../components/Modal';
 import { PrintPortal } from '../components/PrintPortal';
+import { SheetGrid, type GridChange, type GridRow } from '../components/SheetGrid';
 import { useToast } from '../components/Toast';
-import { apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
+import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
+import { apiDelete, apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
 import { formatDate, formatDateTime, formatQuantity, todayIso } from '../lib/format';
 import { printPages, savePdf } from '../lib/print';
 import { useCan, useSession } from '../lib/session';
+import { parseQuantity } from './IssuePage';
 
-const A4 = { widthMm: 210, heightMm: 297, marginMm: 12 };
 const openQty = (l: IssueLine) => Math.round((l.quantity - l.returnedQty) * 1000) / 1000;
 
 export function issueState(issue: Pick<Issue, 'closedAt' | 'dueAt'>): { label: string; tone: string } {
@@ -21,45 +28,113 @@ export function issueState(issue: Pick<Issue, 'closedAt' | 'dueAt'>): { label: s
   return { label: 'Offen', tone: 'partial' };
 }
 
+export function LineStatus({ line }: { line: IssueLine }) {
+  if (line.consumed) return <span className="badge badge-muted">Verbraucht</span>;
+  if (openQty(line) <= 0) return <span className="badge badge-ok">Zurück {line.returnedAt ? formatDate(line.returnedAt.slice(0, 10)) : ''}</span>;
+  if (line.returnedQty > 0)
+    return (
+      <span className="badge badge-partial">
+        {formatQuantity(line.returnedQty)} zurück, {formatQuantity(openQty(line))} offen
+      </span>
+    );
+  return <span className="badge badge-warn">Offen</span>;
+}
+
 export function IssueDetailPage() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const { meta } = useSession();
   const staff = useCan('staff');
   const toast = useToast();
+  const { settings: scanSettings } = useScanner();
   const { data: issue, error, reload } = useApi<Issue>(`/issues/${id}`);
-  const [person, setPerson] = useState<Person | null>(null);
+  const { data: recipients } = useApi<string[]>('/recipients');
   const [returning, setReturning] = useState(false);
-  const [editDue, setEditDue] = useState(false);
+  const [editInfo, setEditInfo] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [gridVersion, setGridVersion] = useState(0);
   const printed = useRef(false);
 
-  useEffect(() => {
-    if (!issue?.personId) return;
-    apiGet<{ person: Person }>(`/persons/${issue.personId}`)
-      .then((r) => setPerson(r.person))
-      .catch(() => setPerson(null));
-  }, [issue?.personId]);
-
   const print = async () => {
-    const r = await printPages(A4);
+    const r = await printPages(ISSUE_SHEET_PAGE);
     if (!r.ok && r.error) toast(`Drucken fehlgeschlagen: ${r.error}`, 'error');
   };
 
   // direkt nach der Ausgabe: Ausgabeliste sofort drucken
   useEffect(() => {
     if (!issue || printed.current || params.get('drucken') !== '1') return;
-    if (issue.personId && !person) return; // erst die Personalangaben laden
     printed.current = true;
     setParams({}, { replace: true });
     void print();
-  }, [issue, person]); // eslint-disable-line
+  }, [issue]); // eslint-disable-line
+
+  const editable = Boolean(staff && issue && (!issue.signedAt || unlocked));
+
+  const addMaterial = async (materialId: number) => {
+    if (!issue) return;
+    try {
+      await apiPost<Issue>(`/issues/${issue.id}/lines`, { lines: [{ materialId, quantity: 1, recipient: '' }] });
+      if (scanSettings.beep) beep('ok');
+      toast('Zeile hinzugefügt.');
+    } catch (err) {
+      if (scanSettings.beep) beep('error');
+      toast(errorText(err), 'error');
+    }
+  };
+
+  // QR-Code scannen ergänzt die Liste, solange sie bearbeitet werden darf
+  useScanHandler(async (scan) => {
+    try {
+      const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(scan.raw)}`);
+      if (r.kind === 'material') await addMaterial(r.material.id);
+      else toast(`Unbekannter Code: ${scan.raw}`, 'error');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  }, editable);
+
+  const saveLines = async (changes: GridChange[]) => {
+    if (!issue) return;
+    const patches = new Map<number, Record<string, unknown>>();
+    for (const c of changes) {
+      const patch = patches.get(c.key) ?? { id: c.key };
+      if (c.field === 'quantity') {
+        const q = parseQuantity(c.value);
+        if (q === null) {
+          toast('Bitte eine Menge größer als 0 eintragen.', 'error');
+          setGridVersion((v) => v + 1);
+          continue;
+        }
+        patch.quantity = q;
+      } else patch[c.field] = c.value;
+      patches.set(c.key, patch);
+    }
+    if (!patches.size) return;
+    try {
+      await apiPut<Issue>(`/issues/${issue.id}/lines`, { lines: [...patches.values()] });
+    } catch (err) {
+      toast(errorText(err), 'error');
+      setGridVersion((v) => v + 1);
+      reload();
+    }
+  };
+
+  const removeLine = async (line: IssueLine) => {
+    if (!issue || !confirmDialog(`Zeile „${line.sheetName || line.materialName}“ von der Liste entfernen? Die Ausgabe wird storniert.`)) return;
+    try {
+      await apiDelete(`/issues/${issue.id}/lines/${line.id}`);
+      toast('Zeile entfernt, Ausgabe storniert.');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  };
 
   const toggleSigned = async () => {
     if (!issue) return;
     try {
       await apiPut(`/issues/${issue.id}`, { signed: !issue.signedAt });
       toast(issue.signedAt ? 'Unterschrift zurückgenommen.' : 'Als unterschrieben markiert.');
-      reload();
+      setUnlocked(false);
     } catch (err) {
       toast(errorText(err), 'error');
     }
@@ -69,6 +144,35 @@ export function IssueDetailPage() {
   if (!issue) return <div className="page"><p className="muted">Lädt …</p></div>;
   const state = issueState(issue);
   const open = issue.lines.filter((l) => !l.consumed && openQty(l) > 0);
+
+  const rows: GridRow[] = issue.lines.map((l) => ({
+    key: l.id,
+    quantity: l.quantity,
+    unit: l.unit,
+    quantityEditable: l.bulk,
+    sheetName: l.sheetName,
+    sheetNumber: l.sheetNumber,
+    recipient: l.recipient,
+    sheetDate: l.sheetDate,
+    sub: (
+      <>
+        <Link to={`/material/${l.materialId}`}>{l.materialNumber}</Link>
+        {l.sheetName !== l.materialName && <span>· {l.materialName}</span>}
+      </>
+    ),
+    status: (
+      <>
+        <LineStatus line={l} />
+        {l.returnNote && <div className="cell-sub">{l.returnNote}</div>}
+      </>
+    ),
+    actions:
+      l.returnedQty === 0 && issue.lines.length > 1 ? (
+        <button type="button" className="icon-btn danger" onClick={() => void removeLine(l)} aria-label="Zeile entfernen" title="Zeile entfernen (Ausgabe stornieren)">
+          <Icon name="trash" />
+        </button>
+      ) : null,
+  }));
 
   return (
     <div className="page">
@@ -85,13 +189,18 @@ export function IssueDetailPage() {
         }
         subtitle={
           <>
-            an <Link to={issue.personId ? `/personen/${issue.personId}` : '#'}>{issue.personName}</Link>
-            {issue.personUnit ? ` (${issue.personUnit})` : ''} · {formatDateTime(issue.issuedAt)} durch {issue.issuedBy}
+            {issue.unitName && <>{issue.unitName} · </>}
+            {issue.recipients ? <>an {issue.recipients} · </> : null}
+            {formatDateTime(issue.issuedAt)} durch {issue.issuedBy}
           </>
         }
         actions={
           <>
-            <button type="button" className="btn" onClick={() => void savePdf({ ...A4, defaultName: `Ausgabeliste_${issue.number}.pdf` }).then((f) => f && toast(`Gespeichert: ${f}`))}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void savePdf({ ...ISSUE_SHEET_PAGE, defaultName: `Ausgabeliste_${issue.number}.pdf` }).then((f) => f && toast(`Gespeichert: ${f}`))}
+            >
               <Icon name="download" /> PDF
             </button>
             <button type="button" className="btn btn-primary" onClick={() => void print()}>
@@ -101,88 +210,66 @@ export function IssueDetailPage() {
         }
       />
 
-      <div className="detail-grid">
-        <div className="detail-main">
-          <section className="card flush">
-            <div className="card-head">
-              <h2>Positionen</h2>
-              {staff && open.length > 0 && (
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => setReturning(true)}>
-                  <Icon name="return" /> Rücknahme
-                </button>
-              )}
-            </div>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Material</th>
-                  <th className="num">Menge</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {issue.lines.map((l) => (
-                  <tr key={l.id}>
-                    <td>
-                      <Link to={`/material/${l.materialId}`} className="cell-main">
-                        {l.materialName}
-                      </Link>
-                      <div className="cell-sub">
-                        {l.materialNumber}
-                        {l.serialNumber ? ` · SN ${l.serialNumber}` : ''}
-                      </div>
-                    </td>
-                    <td className="num nowrap">
-                      {formatQuantity(l.quantity)} {l.unit}
-                    </td>
-                    <td>
-                      {l.consumed ? (
-                        <span className="badge badge-muted">Verbraucht</span>
-                      ) : openQty(l) <= 0 ? (
-                        <span className="badge badge-ok">Zurück {l.returnedAt ? formatDate(l.returnedAt.slice(0, 10)) : ''}</span>
-                      ) : l.returnedQty > 0 ? (
-                        <span className="badge badge-partial">
-                          {formatQuantity(l.returnedQty)} zurück, {formatQuantity(openQty(l))} offen
-                        </span>
-                      ) : (
-                        <span className="badge badge-warn">Offen</span>
-                      )}
-                      {l.returnNote && <div className="cell-sub">{l.returnNote}</div>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-
-          <section className="card">
-            <div className="card-head">
-              <h2>Vorschau Ausgabeliste</h2>
-              <Link to="/einstellungen/ausgabeliste" className="link small">
-                Texte anpassen
-              </Link>
-            </div>
-            <div className="sheet-preview">
-              <div className="sheet-scale">
-                <IssueSheet issue={issue} person={person} settings={meta.settings} />
-              </div>
-            </div>
-          </section>
+      <section className="card issue-sheet-card">
+        <div className="card-head">
+          <h2>Ausgabeliste</h2>
+          <div className="row">
+            {staff && open.length > 0 && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => setReturning(true)}>
+                <Icon name="return" /> Rücknahme
+              </button>
+            )}
+          </div>
         </div>
+        {staff && issue.signedAt && !unlocked && (
+          <div className="info-box small row">
+            <Icon name="lock" size={16} />
+            <span className="grow">Die unterschriebene Liste liegt vor. Damit sie zum Ausdruck passt, ist sie gegen versehentliche Änderungen gesperrt.</span>
+            <button type="button" className="btn btn-sm" onClick={() => setUnlocked(true)}>
+              <Icon name="edit" /> Trotzdem bearbeiten
+            </button>
+          </div>
+        )}
+        {editable && (
+          <MaterialSearch placeholder="Material hinzufügen: QR-Code scannen oder Nummer / Bezeichnung suchen" onPick={(m) => void addMaterial(m.id)} />
+        )}
+        <SheetGrid key={gridVersion} rows={rows} editable={editable} onChange={(c) => void saveLines(c)} suggestions={recipients ?? []} showStatus />
+        {editable && (
+          <p className="muted small grid-hint">
+            Änderungen werden sofort gespeichert. Wert am Kästchen unten rechts nach unten ziehen (Doppelklick: bis zur letzten Zeile) oder Zeilen markieren
+            und gemeinsam ändern. Eine geänderte Menge wird auch im Bestand gebucht.
+          </p>
+        )}
+      </section>
+
+      <div className="detail-grid issue-detail-grid">
+        <section className="card">
+          <div className="card-head">
+            <h2>Vorschau Ausgabeliste</h2>
+            <Link to="/einstellungen/ausgabeliste" className="link small">
+              Vordruck anpassen
+            </Link>
+          </div>
+          <SheetPreview>
+              <IssueSheet issue={issue} settings={meta.settings} />
+            </SheetPreview>
+        </section>
 
         <aside className="detail-side">
           <section className="card">
-            <h2>Angaben</h2>
+            <div className="card-head">
+              <h2>Angaben</h2>
+              {staff && (
+                <button type="button" className="link small" onClick={() => setEditInfo(true)}>
+                  ändern
+                </button>
+              )}
+            </div>
             <dl className="details">
+              <dt>Einheit/Teileinheit</dt>
+              <dd>{issue.unitName || '–'}</dd>
               <dt>Rückgabe bis</dt>
-              <dd>
-                {issue.dueAt ? formatDate(issue.dueAt) : 'ohne Frist'}
-                {staff && !issue.closedAt && (
-                  <button type="button" className="link small" onClick={() => setEditDue(true)}>
-                    ändern
-                  </button>
-                )}
-              </dd>
+              <dd>{issue.dueAt ? formatDate(issue.dueAt) : 'ohne Frist'}</dd>
               {issue.purpose && (
                 <>
                   <dt>Zweck</dt>
@@ -206,7 +293,7 @@ export function IssueDetailPage() {
                 <Icon name="check" size={16} /> Unterschriebene Liste liegt vor (vermerkt am {formatDateTime(issue.signedAt)}).
               </p>
             ) : (
-              <p className="small muted">Ausgabeliste drucken, vom Empfänger unterschreiben lassen und ablegen – dann hier vermerken.</p>
+              <p className="small muted">Ausgabeliste drucken, von den Empfängern unterschreiben lassen und ablegen – dann hier vermerken.</p>
             )}
             {staff && (
               <button type="button" className={`btn btn-block ${issue.signedAt ? 'btn-ghost' : ''}`} onClick={() => void toggleSigned()}>
@@ -227,39 +314,33 @@ export function IssueDetailPage() {
           }}
         />
       )}
-      {editDue && (
-        <DueDialog
-          issue={issue}
-          onClose={() => setEditDue(false)}
-          onDone={() => {
-            setEditDue(false);
-            reload();
-          }}
-        />
-      )}
+      {editInfo && <InfoDialog issue={issue} onClose={() => setEditInfo(false)} />}
 
       <PrintPortal>
-        <IssueSheet issue={issue} person={person} settings={meta.settings} />
+        <IssueSheet issue={issue} settings={meta.settings} />
       </PrintPortal>
     </div>
   );
 }
 
-function DueDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => void; onDone: () => void }) {
+function InfoDialog({ issue, onClose }: { issue: Issue; onClose: () => void }) {
   const toast = useToast();
+  const [unitName, setUnitName] = useState(issue.unitName);
   const [due, setDue] = useState(issue.dueAt ?? '');
+  const [purpose, setPurpose] = useState(issue.purpose);
+  const [note, setNote] = useState(issue.note);
   const save = async () => {
     try {
-      await apiPut(`/issues/${issue.id}`, { dueAt: due || null });
-      toast('Rückgabedatum geändert.');
-      onDone();
+      await apiPut(`/issues/${issue.id}`, { unitName, dueAt: due || null, purpose, note });
+      toast('Angaben gespeichert.');
+      onClose();
     } catch (err) {
       toast(errorText(err), 'error');
     }
   };
   return (
     <Modal
-      title="Rückgabe bis"
+      title={`Angaben ${issue.number}`}
       onClose={onClose}
       footer={
         <>
@@ -272,10 +353,24 @@ function DueDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => vo
         </>
       }
     >
-      <label className="field">
-        <span>Neues Rückgabedatum (leer = ohne Frist)</span>
-        <input type="date" value={due} onChange={(e) => setDue(e.target.value)} autoFocus />
-      </label>
+      <div className="form-grid one">
+        <label className="field">
+          <span>Einheit/Teileinheit</span>
+          <input value={unitName} onChange={(e) => setUnitName(e.target.value)} autoFocus />
+        </label>
+        <label className="field">
+          <span>Zweck / Einsatz</span>
+          <input value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Rückgabe bis (leer = ohne Frist)</span>
+          <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Bemerkung</span>
+          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+      </div>
     </Modal>
   );
 }
@@ -324,6 +419,7 @@ function ReturnDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () =>
               <input type="checkbox" checked={rows.every((r) => r.selected)} onChange={(e) => setRows((r) => r.map((x) => ({ ...x, selected: e.target.checked })))} aria-label="Alle" />
             </th>
             <th>Material</th>
+            <th>Empfänger</th>
             <th className="num">Menge</th>
             <th>Mangel</th>
           </tr>
@@ -335,9 +431,13 @@ function ReturnDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () =>
                 <input type="checkbox" checked={r.selected} onChange={(e) => update(r.line.id, { selected: e.target.checked })} aria-label="Auswählen" />
               </td>
               <td>
-                <div className="cell-main">{r.line.materialName}</div>
-                <div className="cell-sub">{r.line.materialNumber}</div>
+                <div className="cell-main">{r.line.sheetName || r.line.materialName}</div>
+                <div className="cell-sub">
+                  {r.line.materialNumber}
+                  {r.line.sheetNumber && <span>· {r.line.sheetNumber}</span>}
+                </div>
               </td>
+              <td>{r.line.recipient || <span className="muted">–</span>}</td>
               <td className="num">
                 {openQty(r.line) === 1 ? (
                   '1'

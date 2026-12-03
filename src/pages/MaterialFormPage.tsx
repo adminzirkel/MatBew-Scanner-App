@@ -20,7 +20,7 @@ const EMPTY: MaterialInput = {
   manufacturer: '',
   model: '',
   serialNumber: '',
-  inventoryNumber: '',
+  supplyNumber: '',
   purchaseDate: null,
   price: null,
   inspectionDue: null,
@@ -228,8 +228,8 @@ export function MaterialFormPage() {
                 <input value={form.serialNumber} onChange={(e) => set('serialNumber', e.target.value)} />
               </Field>
             )}
-            <Field label="Inventarnummer">
-              <input value={form.inventoryNumber} onChange={(e) => set('inventoryNumber', e.target.value)} />
+            <Field label="Versorgungsnummer" hint="Steht auf der Ausgabeliste, wenn keine Seriennummer hinterlegt ist.">
+              <input value={form.supplyNumber} onChange={(e) => set('supplyNumber', e.target.value)} />
             </Field>
             <Field label="Kaufdatum">
               <input type="date" value={form.purchaseDate ?? ''} onChange={(e) => set('purchaseDate', e.target.value || null)} />

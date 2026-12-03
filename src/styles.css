@@ -1103,6 +1103,12 @@ input[type='search']::-webkit-search-cancel-button {
   padding-left: 36px;
 }
 
+.search-box.wide {
+  max-width: none;
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+}
+
 .search-box.small {
   max-width: 260px;
   min-width: 160px;
@@ -1830,12 +1836,12 @@ h1 .badge {
 
 .issue-grid {
   display: grid;
-  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 420px);
   gap: 16px;
   align-items: start;
 }
 
-.issue-grid > .card:last-child {
+.issue-grid > .card:first-child {
   min-height: 420px;
   display: flex;
   flex-direction: column;
@@ -1875,75 +1881,6 @@ h1 .badge {
   background: var(--primary-soft);
   padding: 4px 10px;
   border-radius: 999px;
-}
-
-.picked-person {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  margin-bottom: 12px;
-}
-
-.picked-person > div:nth-child(2) {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  align-items: flex-start;
-}
-
-.person-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.person-picker .search-box {
-  max-width: none;
-}
-
-.pick-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.pick {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  text-align: left;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text);
-  padding: 7px 8px;
-  border-radius: 8px;
-  font: inherit;
-  cursor: pointer;
-}
-
-.pick:hover {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-}
-
-.pick span {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.pick small {
-  color: var(--muted);
-  font-size: 0.8rem;
 }
 
 .material-add {
@@ -2471,13 +2408,9 @@ h1 .badge {
 
 .sheet-settings {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(280px, 400px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
-}
-
-.sheet-settings .sheet-scale {
-  zoom: 0.5;
 }
 
 /* -------------------------------------------------------------- Etiketten */
@@ -2964,6 +2897,151 @@ h1 .badge {
   background: var(--surface-3);
 }
 
+/* -------------------------------------------------------------- Ausgabeliste bearbeiten */
+
+.issue-head {
+  margin-bottom: 16px;
+}
+
+.issue-head .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.issue-sheet-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-grid-wrap {
+  overflow-x: auto;
+}
+
+.grid-selection {
+  flex-wrap: wrap;
+}
+
+.grid-selection form {
+  gap: 6px;
+}
+
+.grid-selection input:not([type='checkbox']) {
+  width: auto;
+  min-width: 220px;
+  padding: 5px 8px;
+}
+
+.grid-selection input[type='date'] {
+  min-width: 0;
+}
+
+.sheet-grid td.grid-cell {
+  padding: 4px 6px;
+  vertical-align: top;
+}
+
+.sheet-grid th.col-qty {
+  width: 110px;
+}
+
+.sheet-grid th.col-date {
+  width: 150px;
+}
+
+.sheet-grid .col-actions {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.sheet-grid .col-actions .row-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.grid-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.grid-input input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 4px;
+  padding: 5px 6px;
+  font: inherit;
+  color: var(--text);
+}
+
+.grid-input input:hover {
+  border-color: var(--border);
+}
+
+.grid-input input:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.grid-quantity .grid-input {
+  justify-content: flex-end;
+}
+
+.grid-quantity input {
+  text-align: right;
+  width: 64px;
+  flex: 0 0 auto;
+}
+
+.grid-unit {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.grid-text {
+  display: block;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+}
+
+.grid-cell .cell-sub {
+  padding: 0 7px 2px;
+}
+
+.grid-cell.fill-target .grid-input input,
+.grid-cell.fill-target .grid-text {
+  background: var(--primary-soft);
+  border: 1px dashed var(--primary);
+}
+
+.fill-handle {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 9px;
+  height: 9px;
+  background: var(--primary);
+  border: 2px solid var(--surface);
+  border-radius: 2px;
+  cursor: crosshair;
+  touch-action: none;
+  z-index: 2;
+}
+
+.sheet-grid.filling,
+.sheet-grid.filling * {
+  user-select: none;
+  cursor: crosshair;
+}
+
+.grid-hint {
+  margin: 8px 0 0;
+}
+
 /* -------------------------------------------------------------- Ausgabeliste (A4) */
 
 .sheet-preview {
@@ -3227,6 +3305,193 @@ h1 .badge {
   color: #6b7280;
 }
 
+/* Materialausgabeliste nach Vordruck Bw-2522/V-02.04 (A4 quer, Maße aus dem Vordruck) */
+.sheet-scale.landscape {
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8mm;
+}
+
+.msheet {
+  width: 297mm;
+  height: 209.5mm;
+  padding: 20mm 7.5mm 10mm 18mm;
+  background: #fff;
+  color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 10pt;
+  line-height: 1.15;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+@media screen {
+  .msheet {
+    box-shadow: var(--shadow-lg);
+  }
+}
+
+.msheet-head {
+  height: 21mm;
+  flex: 0 0 auto;
+}
+
+.msheet-head h1 {
+  font-size: 16pt;
+  font-weight: 700;
+  line-height: 1.1;
+  margin: 0;
+  color: #000;
+  letter-spacing: 0;
+}
+
+.msheet-unit-label {
+  font-size: 6pt;
+  margin-top: 1.6mm;
+}
+
+.msheet-unit {
+  width: 88mm;
+  height: 7mm;
+  border-bottom: 0.25mm solid #000;
+  font-size: 10pt;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 0.6mm;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.msheet-table {
+  width: 271.5mm;
+  table-layout: fixed;
+  border-collapse: collapse;
+  border: 0.35mm solid #000;
+}
+
+.msheet-table .c-qty {
+  width: 11.2mm;
+}
+
+.msheet-table .c-name {
+  width: 50mm;
+}
+
+.msheet-table .c-number {
+  width: 52.5mm;
+}
+
+.msheet-table .c-recipient {
+  width: 45mm;
+}
+
+.msheet-table .c-sign {
+  width: 35mm;
+}
+
+.msheet-table .c-issued {
+  width: 37.5mm;
+}
+
+.msheet-table .c-returned {
+  width: 40.3mm;
+}
+
+.msheet-table th {
+  font-size: 8pt;
+  font-weight: 400;
+  text-align: left;
+  padding: 0 1mm;
+  border-left: 0.2mm solid #000;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.msheet-table th small {
+  font-size: 6pt;
+}
+
+.msheet-h1 th {
+  height: 3.6mm;
+  vertical-align: top;
+}
+
+.msheet-h1 th.bottom {
+  vertical-align: bottom;
+  padding-bottom: 0.4mm;
+  border-bottom: 0.35mm solid #000;
+}
+
+.msheet-h2 th {
+  height: 4mm;
+  vertical-align: bottom;
+  padding-bottom: 0.4mm;
+  border-bottom: 0.35mm solid #000;
+}
+
+.msheet-table th.group,
+.msheet-table .group-start {
+  border-left: 0.35mm solid #000;
+}
+
+.msheet-table td {
+  height: 7.76mm;
+  padding: 0 1mm;
+  border-left: 0.2mm solid #000;
+  border-top: 0.2mm solid #000;
+  vertical-align: middle;
+  overflow: hidden;
+}
+
+.msheet-table td.msheet-qty {
+  text-align: right;
+}
+
+.msheet-cell {
+  max-height: 7.4mm;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.msheet-cell.small {
+  font-size: 7.5pt;
+  line-height: 1.12;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.msheet-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  width: 271.5mm;
+  font-size: 6pt;
+  margin-top: 1.2mm;
+  padding-left: 1mm;
+}
+
+.msheet-page {
+  margin-left: 4mm;
+}
+
+.msheet-ref {
+  color: #444;
+}
+
+.msheet-more {
+  margin-left: 4mm;
+  font-size: 10pt;
+  font-weight: 700;
+  color: #000;
+}
 /* -------------------------------------------------------------- Druck */
 
 @media screen {
@@ -3270,6 +3535,11 @@ h1 .badge {
   }
 
   .print-root .label.shadow {
+    box-shadow: none;
+  }
+
+  /* Ausgabeliste: Seite bringt die Ränder des Vordrucks selbst mit */
+  .print-root .msheet {
     box-shadow: none;
   }
 

@@ -16,7 +16,6 @@ import { MATERIAL_STATUS_LABELS } from '../shared/types';
 import { addMovement, audit, formatNumber, getSettings, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { listMovements, openLinesFor } from './issues';
-import { findPersonByBadge } from './persons';
 import {
   badRequest,
   bool,
@@ -48,7 +47,7 @@ interface MaterialRow {
   manufacturer: string;
   model: string;
   serial_number: string;
-  inventory_number: string;
+  supply_number: string;
   purchase_date: string | null;
   price: number | null;
   inspection_due: string | null;
@@ -88,7 +87,7 @@ export function toMaterial(row: MaterialRow): Material {
     manufacturer: row.manufacturer,
     model: row.model,
     serialNumber: row.serial_number,
-    inventoryNumber: row.inventory_number,
+    supplyNumber: row.supply_number,
     purchaseDate: row.purchase_date,
     price: row.price,
     inspectionDue: row.inspection_due,
@@ -138,7 +137,7 @@ export function listMaterials(db: DB, filter: MaterialFilter = {}): Material[] {
     for (const term of terms) {
       const p = likePattern(term);
       where.push(`(m.number LIKE ? ESCAPE '\\' OR m.name LIKE ? ESCAPE '\\' OR m.serial_number LIKE ? ESCAPE '\\'
-        OR m.inventory_number LIKE ? ESCAPE '\\' OR m.manufacturer LIKE ? ESCAPE '\\' OR m.model LIKE ? ESCAPE '\\'
+        OR m.supply_number LIKE ? ESCAPE '\\' OR m.manufacturer LIKE ? ESCAPE '\\' OR m.model LIKE ? ESCAPE '\\'
         OR m.description LIKE ? ESCAPE '\\' OR m.custom LIKE ? ESCAPE '\\' OR m.code = ?)`);
       params.push(p, p, p, p, p, p, p, p, term.toUpperCase());
     }
@@ -238,7 +237,7 @@ export function parseMaterialInput(db: DB, body: unknown): MaterialInput {
     manufacturer: str(b.manufacturer, { max: 200 }),
     model: str(b.model, { max: 200 }),
     serialNumber: kind === 'single' ? str(b.serialNumber, { max: 200 }) : '',
-    inventoryNumber: str(b.inventoryNumber, { max: 200 }),
+    supplyNumber: str(b.supplyNumber, { max: 200 }),
     purchaseDate: optDate(b.purchaseDate, 'Kaufdatum'),
     price: optNum(b.price, 'Preis', { min: 0, max: 1e9 }),
     inspectionDue: optDate(b.inspectionDue, 'Nächste Prüfung'),
@@ -262,7 +261,7 @@ export function insertMaterial(ctx: Ctx, input: MaterialInput): number {
   const result = ctx.db
     .prepare(
       `INSERT INTO materials (seq, number, code, name, kind, quantity, unit, consumable, min_quantity, category_id, location_id,
-        manufacturer, model, serial_number, inventory_number, purchase_date, price, inspection_due, description, notes, status,
+        manufacturer, model, serial_number, supply_number, purchase_date, price, inspection_due, description, notes, status,
         custom, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
@@ -281,7 +280,7 @@ export function insertMaterial(ctx: Ctx, input: MaterialInput): number {
       input.manufacturer,
       input.model,
       input.serialNumber,
-      input.inventoryNumber,
+      input.supplyNumber,
       input.purchaseDate,
       input.price,
       input.inspectionDue,
@@ -334,7 +333,7 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
     ctx.db
       .prepare(
         `UPDATE materials SET name = ?, kind = ?, quantity = ?, unit = ?, consumable = ?, min_quantity = ?, category_id = ?,
-          location_id = ?, manufacturer = ?, model = ?, serial_number = ?, inventory_number = ?, purchase_date = ?, price = ?,
+          location_id = ?, manufacturer = ?, model = ?, serial_number = ?, supply_number = ?, purchase_date = ?, price = ?,
           inspection_due = ?, description = ?, notes = ?, status = ?, custom = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
@@ -349,7 +348,7 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
         input.manufacturer,
         input.model,
         input.serialNumber,
-        input.inventoryNumber,
+        input.supplyNumber,
         input.purchaseDate,
         input.price,
         input.inspectionDue,
@@ -498,7 +497,7 @@ export function materialDetail(db: DB, id: number): MaterialDetail {
 // Scan
 // ---------------------------------------------------------------------------
 
-/** Gescannten Text zuordnen: QR-Code, alter QR-Code, Materialnummer, Seriennummer, Inventarnummer, Ausweis. */
+/** Gescannten Text zuordnen: QR-Code, alter QR-Code, Materialnummer, Seriennummer, eindeutige Versorgungsnummer. */
 export function lookupScan(db: DB, raw: string): ScanLookup {
   const code = parseMaterialCode(raw);
   if (code) {
@@ -518,11 +517,10 @@ export function lookupScan(db: DB, raw: string): ScanLookup {
     .prepare(`SELECT id FROM materials WHERE serial_number != '' AND (serial_number = ? OR UPPER(serial_number) = ?) ORDER BY status = 'retired', seq DESC`)
     .get(original, text) as { id: number } | undefined;
   if (bySerial) return { kind: 'material', material: getMaterial(db, bySerial.id), via: 'serial' };
-  const byInventory = db
-    .prepare(`SELECT id FROM materials WHERE inventory_number != '' AND (inventory_number = ? OR UPPER(inventory_number) = ?) ORDER BY status = 'retired', seq DESC`)
-    .get(original, text) as { id: number } | undefined;
-  if (byInventory) return { kind: 'material', material: getMaterial(db, byInventory.id), via: 'inventory' };
-  const person = findPersonByBadge(db, original);
-  if (person) return { kind: 'person', person };
+  // Versorgungsnummern gelten oft für viele gleiche Geräte: nur zuordnen, wenn sie eindeutig ist
+  const bySupply = db
+    .prepare(`SELECT id FROM materials WHERE supply_number != '' AND status != 'retired' AND (supply_number = ? OR UPPER(supply_number) = ?) LIMIT 2`)
+    .all(original, text) as { id: number }[];
+  if (bySupply.length === 1) return { kind: 'material', material: getMaterial(db, bySupply[0]!.id), via: 'supply' };
   return { kind: 'unknown', raw: original.slice(0, 200) };
 }

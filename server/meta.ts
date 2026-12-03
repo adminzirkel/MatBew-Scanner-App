@@ -246,13 +246,8 @@ export function parseSettings(body: unknown, current: AppSettings): AppSettings 
       b.autoLogoutMinutes === undefined ? current.autoLogoutMinutes : int(b.autoLogoutMinutes, 'Automatisch abmelden', { min: 0, max: 1440 }),
     issueSheet: {
       title: text(sheet.title, cs.title, 120) || DEFAULT_SETTINGS.issueSheet.title,
-      intro: text(sheet.intro, cs.intro, 1000),
-      terms: text(sheet.terms, cs.terms, 4000),
-      signatureIssuer: text(sheet.signatureIssuer, cs.signatureIssuer, 60),
-      signatureRecipient: text(sheet.signatureRecipient, cs.signatureRecipient, 60),
-      footer: text(sheet.footer, cs.footer, 500),
-      showLogo: sheet.showLogo === undefined ? cs.showLogo : bool(sheet.showLogo),
-      showSerial: sheet.showSerial === undefined ? cs.showSerial : bool(sheet.showSerial),
+      unitName: text(sheet.unitName, cs.unitName, 200),
+      formCode: text(sheet.formCode, cs.formCode, 60),
     },
   };
 }

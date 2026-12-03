@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { LoginResult, Material, MaterialDetail, Meta, Person, Stocktake, StocktakeDetail, StocktakeScanResult } from '../shared/types';
+import type { LoginResult, Material, MaterialDetail, Meta, Stocktake, StocktakeDetail, StocktakeScanResult } from '../shared/types';
 import { Core, DB_FILE } from './core';
 import { MIGRATIONS, openDatabase, schemaVersion } from './db';
 
@@ -45,8 +45,8 @@ async function prepare() {
     ladder: await create({ name: 'Leiter', locationId: shop.id }),
     old: await create({ name: 'Alter Helm', locationId: main.id, status: 'retired' }),
   };
-  const person = await call<Person>('POST', '/persons', { firstName: 'Erika', lastName: 'Beispiel' }, t);
-  await call('POST', '/issues', { personId: person.id, lines: [{ materialId: m.radio.id }, { materialId: m.gloves.id, quantity: 10 }] }, t);
+  const to = 'Erika Beispiel';
+  await call('POST', '/issues', { lines: [{ materialId: m.radio.id, recipient: to }, { materialId: m.gloves.id, quantity: 10, recipient: to }] }, t);
   return { t, m, main, shop };
 }
 

@@ -56,7 +56,7 @@ export function IssuesPage() {
         </div>
         <div className="search-box">
           <Icon name="search" />
-          <input type="search" placeholder="Nummer, Person, Material, Seriennummer …" value={search} onChange={(e) => setParam('suche', e.target.value)} aria-label="Ausgaben durchsuchen" />
+          <input type="search" placeholder="Nummer, Empfänger, Einheit, Material, Versorgungs-/Seriennummer …" value={search} onChange={(e) => setParam('suche', e.target.value)} aria-label="Ausgaben durchsuchen" />
         </div>
       </div>
       {error && <p className="error-box">{error}</p>}
@@ -88,8 +88,8 @@ export function IssuesPage() {
                       </Link>
                     </td>
                     <td>
-                      <div className="cell-main">{i.personName}</div>
-                      <div className="cell-sub">{[i.personUnit, i.purpose].filter(Boolean).join(' · ')}</div>
+                      <div className="cell-main">{i.recipients || <span className="muted">ohne Empfänger</span>}</div>
+                      <div className="cell-sub">{[i.unitName, i.purpose].filter(Boolean).join(' · ')}</div>
                     </td>
                     <td className="nowrap">
                       {formatDateTime(i.issuedAt)}

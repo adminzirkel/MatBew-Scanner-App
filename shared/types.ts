@@ -64,7 +64,8 @@ export interface Material {
   manufacturer: string;
   model: string;
   serialNumber: string;
-  inventoryNumber: string;
+  /** Versorgungsnummer (VersNr). Steht auf der Ausgabeliste, wenn keine Seriennummer hinterlegt ist. */
+  supplyNumber: string;
   purchaseDate: string | null;
   price: number | null;
   inspectionDue: string | null;
@@ -120,24 +121,6 @@ export interface FieldDef {
   sort: number;
 }
 
-export interface Person {
-  id: number;
-  rank: string;
-  firstName: string;
-  lastName: string;
-  unit: string;
-  personnelNo: string;
-  phone: string;
-  email: string;
-  /** Ausweis- oder Kartennummer (kann gescannt werden). */
-  badge: string;
-  note: string;
-  active: boolean;
-  openItems: number;
-}
-
-export type PersonInput = Omit<Person, 'id' | 'openItems' | 'active'> & { active?: boolean };
-
 export interface IssueLine {
   id: number;
   issueId: number;
@@ -151,14 +134,25 @@ export interface IssueLine {
   consumed: boolean;
   returnedAt: string | null;
   returnNote: string;
+  /** Empfänger dieser Zeile (Dienstgrad, Name), frei eingetragen. */
+  recipient: string;
+  /** Angaben auf der Ausgabeliste: vorbelegt, aber frei änderbar. */
+  sheetName: string;
+  /** Spalte „Versorgungsnummer“: Seriennummer, sonst Versorgungsnummer. */
+  sheetNumber: string;
+  /** Datum der Ausgabe auf der Liste (JJJJ-MM-TT, leer = von Hand). */
+  sheetDate: string;
+  /** Mengenartikel (Menge änderbar); Einzelstücke haben immer Menge 1. */
+  bulk: boolean;
 }
 
 export interface Issue {
   id: number;
   number: string;
-  personId: number | null;
-  personName: string;
-  personUnit: string;
+  /** Einheit/Teileinheit (Kopf der Ausgabeliste). */
+  unitName: string;
+  /** Alle Empfänger der Liste, durch Komma getrennt (für Übersichten und Suche). */
+  recipients: string;
   issuedAt: string;
   issuedBy: string;
   dueAt: string | null;
@@ -172,9 +166,6 @@ export interface Issue {
 /** Offene Ausgabeposition mit Angaben zur Ausgabe – für Übersichten. */
 export interface OpenLine extends IssueLine {
   issueNumber: string;
-  personId: number | null;
-  personName: string;
-  personUnit: string;
   issuedAt: string;
   dueAt: string | null;
 }
@@ -200,8 +191,8 @@ export interface Movement {
   materialNumber: string;
   materialName: string;
   quantity: number;
-  personId: number | null;
-  personName: string;
+  /** Empfänger bei Ausgabe und Rücknahme. */
+  recipient: string;
   issueId: number | null;
   issueNumber: string;
   userName: string;
@@ -288,15 +279,13 @@ export type LabelLayoutInput = Omit<LabelLayout, 'id' | 'updatedAt'>;
 // Einstellungen, Übersicht, Server
 // ---------------------------------------------------------------------------
 
+/** Ausgabeliste nach Vordruck (Bw-2522/V-02.04). */
 export interface IssueSheetSettings {
   title: string;
-  intro: string;
-  terms: string;
-  signatureIssuer: string;
-  signatureRecipient: string;
-  footer: string;
-  showLogo: boolean;
-  showSerial: boolean;
+  /** Vorgabe für „Einheit/Teileinheit“, je Liste änderbar. */
+  unitName: string;
+  /** Formularnummer unten links, z. B. „Bw-2522/V-02.04“. */
+  formCode: string;
 }
 
 export interface AppSettings {
@@ -337,8 +326,7 @@ export interface DashboardData {
 }
 
 export type ScanLookup =
-  | { kind: 'material'; material: Material; via: 'code' | 'old-code' | 'number' | 'serial' | 'inventory' }
-  | { kind: 'person'; person: Person }
+  | { kind: 'material'; material: Material; via: 'code' | 'old-code' | 'number' | 'serial' | 'supply' }
   | { kind: 'unknown'; raw: string };
 
 export interface AuditEntry {

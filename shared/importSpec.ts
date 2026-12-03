@@ -1,10 +1,10 @@
 /**
- * CSV-Import von Material und Personen: welche Felder es gibt und wie Spaltenüberschriften
+ * CSV-Import von Material: welche Felder es gibt und wie Spaltenüberschriften
  * (aus Excel-Listen, dem MatBew-Export oder der Vorlage) automatisch zugeordnet werden.
  */
 import type { FieldDef } from './types';
 
-export type ImportKind = 'materials' | 'persons';
+export type ImportKind = 'materials';
 
 export interface ImportField {
   key: string;
@@ -80,7 +80,12 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
   { key: 'manufacturer', label: 'Hersteller', aliases: ['hersteller', 'marke', 'fabrikat'], example: 'Muster AG' },
   { key: 'model', label: 'Modell', aliases: ['modell', 'typ', 'modelltyp', 'typbezeichnung'], example: 'AS-18' },
   { key: 'serialNumber', label: 'Seriennummer', aliases: ['seriennummer', 'seriennr', 'sn', 'serialnumber', 'fertigungsnummer'], example: 'SN-0001' },
-  { key: 'inventoryNumber', label: 'Inventarnummer', aliases: ['inventarnummer', 'inventarnr', 'invnr', 'inventar'] },
+  {
+    key: 'supplyNumber',
+    label: 'Versorgungsnummer',
+    aliases: ['versorgungsnummer', 'versorgungsnr', 'versnr', 'vnr', 'ynummer', 'inventarnummer', 'inventarnr', 'invnr'],
+    example: '1005-12-345-6789',
+  },
   {
     key: 'purchaseDate',
     label: 'Kaufdatum',
@@ -99,35 +104,10 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
   { key: 'notes', label: 'Notizen', aliases: ['notizen', 'notiz', 'bemerkung', 'bemerkungen', 'hinweis', 'kommentar'] },
 ];
 
-export const PERSON_IMPORT_FIELDS: ImportField[] = [
-  { key: 'rank', label: 'Dienstgrad', aliases: ['dienstgrad', 'titel', 'anrede'] },
-  { key: 'firstName', label: 'Vorname', aliases: ['vorname', 'firstname'], example: 'Max' },
-  {
-    key: 'lastName',
-    label: 'Nachname',
-    aliases: ['nachname', 'name', 'familienname', 'lastname'],
-    required: true,
-    hint: '„Nachname, Vorname“ in einer Spalte wird aufgeteilt',
-    example: 'Mustermann',
-  },
-  {
-    key: 'unit',
-    label: 'Einheit/Abteilung',
-    aliases: ['einheitabteilung', 'einheit', 'abteilung', 'bereich', 'firma', 'organisation'],
-    example: 'Logistik',
-  },
-  { key: 'personnelNo', label: 'Personalnummer', aliases: ['personalnummer', 'personalnr', 'persnr', 'mitarbeiternummer'], example: 'P-1001' },
-  { key: 'phone', label: 'Telefon', aliases: ['telefon', 'tel', 'telefonnummer', 'mobil', 'handy'] },
-  { key: 'email', label: 'E-Mail', aliases: ['email', 'mail', 'emailadresse'] },
-  { key: 'badge', label: 'Ausweisnummer', aliases: ['ausweisnummer', 'ausweis', 'ausweisnr', 'kartennummer', 'karte'] },
-  { key: 'note', label: 'Notiz', aliases: ['notiz', 'notizen', 'bemerkung', 'bemerkungen'] },
-];
-
 /** Spalten des MatBew-Exports, die beim Import bewusst nicht übernommen werden. */
 export const IGNORED_IMPORT_HEADERS = ['nummer', 'qrcode', 'ausgegeben', 'offeneteile'];
 
-export function importFields(kind: ImportKind, customFields: FieldDef[] = []): ImportField[] {
-  if (kind === 'persons') return PERSON_IMPORT_FIELDS;
+export function importFields(_kind: ImportKind, customFields: FieldDef[] = []): ImportField[] {
   return [
     ...MATERIAL_IMPORT_FIELDS,
     ...customFields.map((f) => ({ key: `custom.${f.key}`, label: f.label, aliases: [normalizeHeader(f.label), normalizeHeader(f.key)] })),

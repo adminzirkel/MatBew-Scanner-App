@@ -1,5 +1,5 @@
 /**
- * CSV-Import von Material und Personen (Erstbefüllung aus vorhandenen Listen).
+ * CSV-Import von Material (Erstbefüllung aus vorhandenen Listen).
  *
  * Die Oberfläche liest die Datei und ordnet die Spalten zu; hier werden die Werte umgewandelt
  * (deutsche Datums- und Zahlenformate, „ja/nein“, Kategorien und Lagerorte nach Namen), mit den
@@ -8,11 +8,10 @@
  */
 import type { ImportCheckResult, ImportResult, ImportRow, ImportRowResult } from '../shared/importSpec';
 import { MAX_IMPORT_ROWS } from '../shared/importSpec';
-import type { MaterialInput, PersonInput } from '../shared/types';
+import type { MaterialInput } from '../shared/types';
 import { audit, type Ctx } from './common';
 import { transaction, type DB } from './db';
 import { insertMaterial, parseMaterialInput } from './materials';
-import { insertPerson, parsePersonInput } from './persons';
 import { badRequest } from './validate';
 
 const pad = (n: string | number) => String(n).padStart(2, '0');
@@ -140,16 +139,14 @@ function planMaterials(
   const missingCategories = new Map<string, string>();
   const missingLocations = new Map<string, string>();
   const seenSerial = new Set<string>();
-  const seenInventory = new Set<string>();
   const serialExists = db.prepare('SELECT number FROM materials WHERE serial_number = ? COLLATE NOCASE');
-  const inventoryExists = db.prepare('SELECT number FROM materials WHERE inventory_number = ? COLLATE NOCASE');
 
   const plans = rows.map((row, i): MaterialPlan => {
     const g = (k: string) => row[k] ?? '';
     const title = [
       g('name') || '(ohne Bezeichnung)',
       g('serialNumber') && `SN ${g('serialNumber')}`,
-      g('inventoryNumber') && `Inv. ${g('inventoryNumber')}`,
+      g('supplyNumber') && `VersNr ${g('supplyNumber')}`,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -199,7 +196,7 @@ function planMaterials(
         manufacturer: g('manufacturer'),
         model: g('model'),
         serialNumber: g('serialNumber'),
-        inventoryNumber: g('inventoryNumber'),
+        supplyNumber: g('supplyNumber'),
         purchaseDate: parseDateDe(g('purchaseDate'), 'Kaufdatum'),
         price: normalizeNumberDe(g('price')),
         inspectionDue: parseDateDe(g('inspectionDue'), 'Nächste Prüfung'),
@@ -207,26 +204,16 @@ function planMaterials(
         notes: g('notes'),
         custom,
       });
-      // Dubletten: gleiche Seriennummer oder Inventarnummer (in MatBew oder weiter oben in der Datei)
+      // Dubletten: gleiche Seriennummer (in MatBew oder weiter oben in der Datei). Versorgungsnummern
+      // gelten für viele gleiche Geräte und sind deshalb keine Dubletten.
       const sn = input.serialNumber.toLowerCase();
-      const inv = input.inventoryNumber.toLowerCase();
       const existingSn = sn ? (serialExists.get(input.serialNumber) as { number: string } | undefined) : undefined;
-      const existingInv = inv ? (inventoryExists.get(input.inventoryNumber) as { number: string } | undefined) : undefined;
       if (existingSn)
         return {
           result: {
             ...result,
             status: 'duplicate',
             message: `Seriennummer gibt es schon (${existingSn.number}).`,
-          },
-          input: null,
-        };
-      if (existingInv)
-        return {
-          result: {
-            ...result,
-            status: 'duplicate',
-            message: `Inventarnummer gibt es schon (${existingInv.number}).`,
           },
           input: null,
         };
@@ -239,17 +226,7 @@ function planMaterials(
           },
           input: null,
         };
-      if (inv && seenInventory.has(inv))
-        return {
-          result: {
-            ...result,
-            status: 'duplicate',
-            message: 'Inventarnummer kommt in der Datei doppelt vor.',
-          },
-          input: null,
-        };
       if (sn) seenSerial.add(sn);
-      if (inv) seenInventory.add(inv);
       return { result, input, category: cat.pending, location: loc.pending };
     } catch (err) {
       return {
@@ -310,117 +287,6 @@ export function importMaterials(ctx: Ctx, rows: unknown, createMissing: boolean)
       createdIds,
       createdCategories: usedCategories,
       createdLocations: usedLocations,
-    };
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Personen
-// ---------------------------------------------------------------------------
-
-function planPersons(db: DB, rawRows: unknown): { result: ImportRowResult; input: PersonInput | null }[] {
-  const rows = cleanRows(rawRows);
-  const byPersonnelNo = db.prepare("SELECT last_name FROM persons WHERE personnel_no != '' AND personnel_no = ? COLLATE NOCASE");
-  const byBadge = db.prepare("SELECT last_name FROM persons WHERE badge != '' AND badge = ? COLLATE NOCASE AND active = 1");
-  const byName = db.prepare('SELECT 1 FROM persons WHERE first_name = ? COLLATE NOCASE AND last_name = ? COLLATE NOCASE AND unit = ? COLLATE NOCASE');
-  const seen = new Set<string>();
-  return rows.map((row, i) => {
-    const g = (k: string) => row[k] ?? '';
-    let firstName = g('firstName');
-    let lastName = g('lastName');
-    // „Mustermann, Max“ in einer Spalte
-    if (!firstName && lastName.includes(',')) {
-      const [last, ...rest] = lastName.split(',');
-      lastName = last!.trim();
-      firstName = rest.join(',').trim();
-    }
-    const title = [g('rank'), firstName, lastName].filter(Boolean).join(' ') || '(ohne Namen)';
-    const result: ImportRowResult = {
-      line: i + 2,
-      status: 'ok',
-      message: '',
-      title: g('unit') ? `${title} · ${g('unit')}` : title,
-    };
-    try {
-      const input = parsePersonInput({ ...row, firstName, lastName });
-      const keys = [
-        input.personnelNo && `p:${input.personnelNo.toLowerCase()}`,
-        input.badge && `b:${input.badge.toLowerCase()}`,
-        !input.personnelNo && `n:${input.firstName.toLowerCase()}|${input.lastName.toLowerCase()}|${input.unit.toLowerCase()}`,
-      ].filter(Boolean) as string[];
-      if (input.personnelNo && byPersonnelNo.get(input.personnelNo))
-        return {
-          result: {
-            ...result,
-            status: 'duplicate',
-            message: 'Personalnummer gibt es schon.',
-          },
-          input: null,
-        };
-      if (input.badge && byBadge.get(input.badge))
-        return {
-          result: {
-            ...result,
-            status: 'duplicate',
-            message: 'Ausweisnummer gibt es schon.',
-          },
-          input: null,
-        };
-      if (!input.personnelNo && byName.get(input.firstName, input.lastName, input.unit))
-        return {
-          result: {
-            ...result,
-            status: 'duplicate',
-            message: 'Person gibt es schon.',
-          },
-          input: null,
-        };
-      if (keys.some((k) => seen.has(k)))
-        return {
-          result: {
-            ...result,
-            status: 'duplicate',
-            message: 'Kommt in der Datei doppelt vor.',
-          },
-          input: null,
-        };
-      keys.forEach((k) => seen.add(k));
-      return { result, input };
-    } catch (err) {
-      return {
-        result: { ...result, status: 'error', message: (err as Error).message },
-        input: null,
-      };
-    }
-  });
-}
-
-export function checkPersonImport(db: DB, rows: unknown): ImportCheckResult {
-  const results = planPersons(db, rows).map((p) => p.result);
-  return {
-    rows: results,
-    ...summarize(results),
-    missingCategories: [],
-    missingLocations: [],
-  };
-}
-
-export function importPersons(ctx: Ctx, rows: unknown): ImportResult {
-  return transaction(ctx.db, () => {
-    const plans = planPersons(ctx.db, rows);
-    const results = plans.map((p) => p.result);
-    const createdIds = plans.filter((p) => p.input).map((p) => insertPerson(ctx, p.input!));
-    const s = summarize(results);
-    const skipped = s.duplicates + s.errors;
-    audit(ctx, 'import', 'person', '', `CSV-Import: ${createdIds.length} Personen angelegt${skipped ? `, ${skipped} Zeilen übersprungen` : ''}`);
-    return {
-      rows: results,
-      ...s,
-      missingCategories: [],
-      missingLocations: [],
-      createdIds,
-      createdCategories: [],
-      createdLocations: [],
     };
   });
 }

@@ -25,8 +25,11 @@ regeln die MatBew-Benutzerkonten.
   keine CDNs, Webfonts oder Analytics. Im Programm wird kein Port geöffnet.
 - Keine nativen Node-Module. SQLite kommt aus `node:sqlite` (in Electron eingebaut), der
   Programmteil wird mit esbuild gebündelt, im Paket gibt es keine `node_modules`.
-- **Materialausgabeliste**: Die Vorlage des Nutzers steht noch aus. `src/components/IssueSheet.tsx`
-  ist ein vorläufiger Entwurf und wird nach der Vorlage umgebaut.
+- **Materialausgabeliste** nach Vordruck Bw-2522/V-02.04 (A4 quer, `src/components/IssueSheet.tsx`,
+  Seitenaufteilung 19/21 Zeilen in `shared/issueSheet.ts`). Vorgabe des Nutzers: **keine Personen
+  verwalten, keine Ausweise scannen**. Der Empfänger steht frei als Text je Zeile
+  (`issue_lines.recipient`), frühere Empfänger sind nur Vorschläge (`GET /recipients`).
+  Spalte „Versorgungsnummer“ = Seriennummer, sonst Versorgungsnummer (`sheetNumberFor`).
 
 ## Befehle
 
@@ -58,11 +61,17 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     (`user_version`).
   - `api.ts`: Router `add(method, path, access, handler)`. `access` ist `public`, `auth` oder eine
     Mindestrolle (`roleAllows`).
-  - Fachlogik in `materials.ts`, `issues.ts`, `persons.ts`, `meta.ts`.
+  - Fachlogik in `materials.ts`, `issues.ts`, `meta.ts`. Die Tabelle `persons` ist ein Überbleibsel
+    (seit Migration 3 ungenutzt).
+  - `issues.ts`: Eine Ausgabe = eine Ausgabeliste. Die Spalten der Liste (`sheet_name`,
+    `sheet_number`, `sheet_date`, `recipient`) werden beim Buchen vorbelegt und bleiben änderbar
+    (`PUT /issues/:id/lines`, mehrere Zeilen auf einmal). Mengenänderungen buchen den Bestand mit,
+    `POST`/`DELETE …/lines` ergänzt bzw. storniert Zeilen. `issues.person_name` enthält die
+    Empfänger der Liste zusammengefasst (`refreshIssue`).
   - `stocktakes.ts`: Inventur. Beim Beginnen wird das Material im Umfang festgehalten
     (`stocktake_items`); solange sie läuft, gelten die aktuellen Materialdaten, beim Abschluss
     werden sie eingefroren. Der Zustand je Position kommt aus `itemState()`.
-  - `importer.ts`: CSV-Import (Material, Personen). Felder und Spaltenzuordnung in
+  - `importer.ts`: CSV-Import (Material). Felder und Spaltenzuordnung in
     `shared/importSpec.ts`, CSV lesen in `shared/csv.ts`. `…/check`-Routen sind `readOnly`
     (kein neuer Änderungsstand). Der Import läuft in einer Transaktion, vorher wird gesichert.
   - `auth.ts`: scrypt, Sitzungen, Sperre.
@@ -82,6 +91,8 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   - `lib/print.ts` und `components/PrintPortal.tsx`: Drucken über `.print-root`, Seitengröße per
     `@page`.
   - `domain/keyboardScan.ts`: Erkennung von Scannern im Tastatur-Modus anhand der Tippgeschwindigkeit.
+  - `components/SheetGrid.tsx`: bearbeitbare Ausgabeliste wie in Excel (Ausfüllkästchen ziehen,
+    Doppelklick bis zum Ende, Strg+D, markierte Zeilen gemeinsam ändern).
   - `styles.css`: gesamtes Design. Farben als CSS-Variablen, heller und dunkler Modus.
 
 ## Wichtige Regeln im Code

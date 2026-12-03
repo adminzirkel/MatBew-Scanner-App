@@ -23,8 +23,22 @@ import { checkBackupFolder, PasswordRequiredError } from './backup';
 import { audit, getSettings, saveSettings, type Ctx } from './common';
 import type { Core } from './core';
 import { nowIso } from './db';
-import { checkMaterialImport, checkPersonImport, importMaterials, importPersons } from './importer';
-import { createIssue, dashboard, getIssue, listIssues, listMovements, openLinesFor, returnLines, updateIssue } from './issues';
+import { checkMaterialImport, importMaterials } from './importer';
+import {
+  addLines,
+  createIssue,
+  dashboard,
+  getIssue,
+  listIssues,
+  listMovements,
+  listRecipients,
+  openLinesFor,
+  removeLine,
+  returnLines,
+  updateIssue,
+  updateLines,
+  type LineInput,
+} from './issues';
 import {
   changeStock,
   createMaterials,
@@ -56,7 +70,6 @@ import {
   seedDefaults,
   updateSettings,
 } from './meta';
-import { createPerson, getPerson, listPersons, parsePersonInput, updatePerson } from './persons';
 import { cancelStocktake, closeStocktake, getStocktake, listStocktakes, scanStocktake, setStocktakeCount, startStocktake } from './stocktakes';
 import { ApiError, badRequest, bool, id, int, num, obj, oneOf, optDate, optId, str } from './validate';
 
@@ -98,6 +111,22 @@ interface Route {
   /** Ändert nichts (z. B. Importprüfung) – kein neuer Änderungsstand. */
   readOnly?: boolean;
   handler: (a: HandlerArgs) => unknown;
+}
+
+/** Zeilen einer Ausgabe aus der Anfrage: Material, Menge, Empfänger und ggf. geänderte Angaben der Liste. */
+function parseLines(value: unknown): LineInput[] {
+  const list = Array.isArray(value) ? value : [];
+  return list.map((l) => {
+    const o = obj(l);
+    return {
+      materialId: id(o.materialId, 'Material'),
+      quantity: num(o.quantity, 'Menge', { fallback: 1, min: 0, max: 1e9 }),
+      recipient: str(o.recipient, { max: 200 }),
+      sheetName: o.sheetName === undefined ? undefined : str(o.sheetName, { max: 300 }),
+      sheetNumber: o.sheetNumber === undefined ? undefined : str(o.sheetNumber, { max: 200 }),
+      sheetDate: o.sheetDate === undefined ? undefined : optDate(o.sheetDate, 'Datum') ?? '',
+    };
+  });
 }
 
 const LOGIN_WINDOW_MS = 15 * 60_000;
@@ -261,17 +290,6 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     return out;
   });
 
-  // ---------------------------------------------------------------- Personen
-  add('GET', '/persons', 'viewer', ({ query }) =>
-    listPersons(db(), { search: str(query.get('search'), { max: 200 }), includeInactive: bool(query.get('all')) }),
-  );
-  add('POST', '/persons', 'staff', ({ body, ctx }) => createPerson(ctx, parsePersonInput(body)));
-  add('GET', '/persons/:id', 'viewer', ({ params }) => {
-    const pid = id(params.id);
-    return { person: getPerson(db(), pid), openLines: openLinesFor(db(), { personId: pid }), issues: listIssues(db(), { personId: pid, limit: 100 }) };
-  });
-  add('PUT', '/persons/:id', 'staff', ({ params, body, ctx }) => updatePerson(ctx, id(params.id), parsePersonInput(body)));
-
   // ---------------------------------------------------------------- Ausgabe / Rücknahme
   add('GET', '/issues', 'viewer', ({ query }) =>
     listIssues(db(), {
@@ -284,27 +302,48 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('GET', '/issues/:id', 'viewer', ({ params }) => getIssue(db(), id(params.id)));
   add('POST', '/issues', 'staff', ({ body, ctx }) => {
     const b = obj(body);
-    const lines = Array.isArray(b.lines) ? b.lines : [];
     return createIssue(ctx, {
-      personId: id(b.personId, 'Empfänger'),
+      unitName: str(b.unitName, { max: 200 }),
       dueAt: optDate(b.dueAt, 'Rückgabe bis'),
       purpose: str(b.purpose, { max: 300 }),
       note: str(b.note, { max: 2000 }),
-      lines: lines.map((l) => {
-        const o = obj(l);
-        return { materialId: id(o.materialId, 'Material'), quantity: num(o.quantity, 'Menge', { fallback: 1, min: 0, max: 1e9 }) };
-      }),
+      lines: parseLines(b.lines),
     });
   });
   add('PUT', '/issues/:id', 'staff', ({ params, body, ctx }) => {
     const b = obj(body);
     return updateIssue(ctx, id(params.id), {
+      unitName: b.unitName === undefined ? undefined : str(b.unitName, { max: 200 }),
       dueAt: b.dueAt === undefined ? undefined : optDate(b.dueAt, 'Rückgabe bis'),
       purpose: b.purpose === undefined ? undefined : str(b.purpose, { max: 300 }),
       note: b.note === undefined ? undefined : str(b.note, { max: 2000 }),
       signed: b.signed === undefined ? undefined : bool(b.signed),
     });
   });
+  // Ausgabeliste korrigieren: mehrere Zeilen auf einmal (Herunterziehen, markierte Zeilen)
+  add('PUT', '/issues/:id/lines', 'staff', ({ params, body, ctx }) => {
+    const list = Array.isArray(obj(body).lines) ? (obj(body).lines as unknown[]) : [];
+    if (list.length > 500) throw badRequest('Zu viele Zeilen (höchstens 500).');
+    return updateLines(
+      ctx,
+      id(params.id),
+      list.map((l) => {
+        const o = obj(l);
+        const text = (v: unknown, max: number) => (v === undefined ? undefined : str(v, { max }));
+        return {
+          id: id(o.id, 'Zeile'),
+          recipient: text(o.recipient, 200),
+          sheetName: text(o.sheetName, 300),
+          sheetNumber: text(o.sheetNumber, 200),
+          sheetDate: o.sheetDate === undefined ? undefined : optDate(o.sheetDate, 'Datum') ?? '',
+          quantity: o.quantity === undefined ? undefined : num(o.quantity, 'Menge', { min: 0, max: 1e9 }),
+        };
+      }),
+    );
+  });
+  add('POST', '/issues/:id/lines', 'staff', ({ params, body, ctx }) => addLines(ctx, id(params.id), parseLines(obj(body).lines)));
+  add('DELETE', '/issues/:id/lines/:line', 'staff', ({ params, ctx }) => removeLine(ctx, id(params.id), id(params.line)));
+  add('GET', '/recipients', 'viewer', () => listRecipients(db()));
   add('POST', '/returns', 'staff', ({ body, ctx }) => {
     const items = Array.isArray(obj(body).items) ? (obj(body).items as unknown[]) : [];
     return returnLines(
@@ -320,7 +359,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       }),
     );
   });
-  add('GET', '/open-lines', 'viewer', () => openLinesFor(db()));
+  add('GET', '/open-lines', 'viewer', ({ query }) => openLinesFor(db(), { search: str(query.get('search'), { max: 200 }) }));
   add('GET', '/movements', 'viewer', ({ query }) =>
     listMovements(db(), {
       from: query.get('from') || null,
@@ -328,7 +367,6 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       types: (query.get('types') ?? '').split(',').filter((t): t is MovementType => t in MOVEMENT_LABELS),
       search: str(query.get('search'), { max: 200 }),
       materialId: optId(query.get('material')),
-      personId: optId(query.get('person')),
       limit: int(query.get('limit'), 'Anzahl', { fallback: 1000, min: 1, max: 50000 }),
     }),
   );
@@ -384,12 +422,6 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const backedUp = checkMaterialImport(db(), a.rows, a.createMissing).ok > 0 && backupBeforeImport();
     return { ...importMaterials(ctx, a.rows, a.createMissing), backedUp };
   });
-  add('POST', '/import/persons/check', 'staff', ({ body }) => checkPersonImport(db(), obj(body).rows), { readOnly: true });
-  add('POST', '/import/persons', 'staff', ({ body, ctx }) => {
-    const rows = obj(body).rows;
-    const backedUp = checkPersonImport(db(), rows).ok > 0 && backupBeforeImport();
-    return { ...importPersons(ctx, rows), backedUp };
-  });
 
   // ---------------------------------------------------------------- Export
   add('GET', '/export/materials', 'viewer', () => {
@@ -410,7 +442,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       'Hersteller',
       'Modell',
       'Seriennummer',
-      'Inventarnummer',
+      'Versorgungsnummer',
       'Kaufdatum',
       'Preis',
       'Nächste Prüfung',
@@ -436,7 +468,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
           m.manufacturer,
           m.model,
           m.serialNumber,
-          m.inventoryNumber,
+          m.supplyNumber,
           formatDate(m.purchaseDate),
           m.price ?? '',
           formatDate(m.inspectionDue),
@@ -448,26 +480,19 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       ),
     };
   });
-  add('GET', '/export/persons', 'viewer', () => ({
-    filename: `MatBew-Personen_${nowIso().slice(0, 10)}.csv`,
-    content: toCsv(
-      ['Dienstgrad', 'Vorname', 'Nachname', 'Einheit/Abteilung', 'Personalnummer', 'Telefon', 'E-Mail', 'Ausweisnummer', 'Notiz', 'Offene Teile'],
-      listPersons(db()).map((p) => [p.rank, p.firstName, p.lastName, p.unit, p.personnelNo, p.phone, p.email, p.badge, p.note, p.openItems]),
-    ),
-  }));
   add('GET', '/export/movements', 'viewer', ({ query }) => {
     const rows = listMovements(db(), { from: query.get('from') || null, to: query.get('to') || null, limit: 50000 });
     return {
       filename: `MatBew-Bewegungen_${nowIso().slice(0, 10)}.csv`,
       content: toCsv(
-        ['Zeitpunkt', 'Art', 'Materialnummer', 'Bezeichnung', 'Menge', 'Person', 'Ausgabe', 'Bearbeiter', 'Bemerkung'],
+        ['Zeitpunkt', 'Art', 'Materialnummer', 'Bezeichnung', 'Menge', 'Empfänger', 'Ausgabe', 'Bearbeiter', 'Bemerkung'],
         rows.map((r) => [
           new Date(r.at).toLocaleString('de-DE'),
           MOVEMENT_LABELS[r.type],
           r.materialNumber,
           r.materialName,
           r.quantity,
-          r.personName,
+          r.recipient,
           r.issueNumber,
           r.userName,
           r.note,

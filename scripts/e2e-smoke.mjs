@@ -126,16 +126,14 @@ async function main() {
   const cat = (name) => meta.categories.find((c) => c.name.startsWith(name))?.id ?? null;
   const base = {
     kind: 'single', quantity: 1, unit: 'Stück', consumable: false, minQuantity: null, locationId: meta.locations[0]?.id ?? null,
-    manufacturer: '', model: '', serialNumber: '', inventoryNumber: '', purchaseDate: null, price: null, inspectionDue: null,
+    manufacturer: '', model: '', serialNumber: '', supplyNumber: '', purchaseDate: null, price: null, inspectionDue: null,
     description: '', notes: '', status: 'active', custom: {},
   };
   await api('POST', '/materials', { material: { ...base, name: 'Akkuschrauber 18 V', categoryId: cat('Werkzeug'), manufacturer: 'Makita', serialNumber: 'MK-55821' } });
-  await api('POST', '/materials', { material: { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funk'), manufacturer: 'Sepura', model: 'SC20' }, count: 3 });
+  await api('POST', '/materials', { material: { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funk'), manufacturer: 'Sepura', model: 'SC20', supplyNumber: '5820-12-345-6789' }, count: 3 });
   await api('POST', '/materials', { material: { ...base, name: 'Warnweste Gr. L', kind: 'bulk', quantity: 40, minQuantity: 10, categoryId: cat('Schutz') } });
   await api('POST', '/materials', { material: { ...base, name: 'Kabelbinder 300 mm', kind: 'bulk', quantity: 500, unit: 'Stück', consumable: true, categoryId: cat('Verbrauch') } });
   await api('POST', '/materials', { material: { ...base, name: 'Messgerät Isolation', categoryId: cat('Elektronik'), inspectionDue: '2020-01-01', status: 'repair' } });
-  await api('POST', '/persons', { rank: '', firstName: 'Lena', lastName: 'Becker', unit: 'Logistik', personnelNo: '1042', phone: '0151 234567', email: '', badge: 'AUSWEIS-1042', note: '' });
-  await api('POST', '/persons', { rank: 'OFw', firstName: 'Tom', lastName: 'Krüger', unit: 'Fernmelder', personnelNo: '2077', phone: '', email: '', badge: '', note: '' });
 
   // ------------------------------------------------------------ Material anlegen (Oberfläche)
   log('Material anlegen');
@@ -180,28 +178,61 @@ async function main() {
   await page.goto(`${BASE}#/ausgabe`);
   await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
-  await scan('AUSWEIS-1042'); // Ausweis der Person
-  await page.getByText('Lena Becker').first().waitFor();
   await scan(`MB1.${drill.code}`);
   await scan(`MB1.${radio.code}`);
   await scan(`MB1.${vest.code}`);
   await scan(`MB1.${vest.code}`);
   await scan(`MB1.${ties.code}`);
-  await page.getByText('Akkuschrauber 18 V').waitFor();
-  const rows = await page.locator('.table.cart tbody tr').count();
-  if (rows !== 4) throw new Error(`Erwartet 4 Positionen im Warenkorb, gefunden ${rows}`);
+  await page.getByLabel('Artikelbezeichnung Zeile 1').waitFor();
+  const rows = await page.locator('.sheet-grid tbody tr').count();
+  if (rows !== 4) throw new Error(`Erwartet 4 Zeilen in der Ausgabeliste, gefunden ${rows}`);
+  const cellValue = (label) => page.getByLabel(label, { exact: true }).inputValue();
+  // automatisch eingetragen: Bezeichnung, Seriennummer bzw. Versorgungsnummer, Menge, Datum
+  if ((await cellValue('Versorgungsnummer Zeile 1')) !== 'MK-55821') throw new Error('Seriennummer nicht in der Spalte Versorgungsnummer');
+  if ((await cellValue('Versorgungsnummer Zeile 2')) !== '5820-12-345-6789') throw new Error('Versorgungsnummer nicht übernommen');
+  if ((await cellValue('Menge Zeile 3')) !== '2') throw new Error('Zweiter Scan der Warnweste hat die Menge nicht erhöht');
+  if (!(await cellValue('Datum der Ausgabe Zeile 4'))) throw new Error('Ausgabedatum fehlt');
+  // Empfänger in Zeile 1 eintragen und mit dem Ausfüllkästchen bis Zeile 3 herunterziehen
+  await page.getByLabel('Empfänger Zeile 1', { exact: true }).fill('OFw Krüger');
+  const handle = await page.locator('.fill-handle').boundingBox();
+  const target = await page.getByLabel('Empfänger Zeile 3', { exact: true }).boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 });
+  await page.mouse.up();
+  for (const row of [1, 2, 3]) {
+    if ((await cellValue(`Empfänger Zeile ${row}`)) !== 'OFw Krüger') throw new Error(`Herunterziehen: Zeile ${row} ohne Empfänger`);
+  }
+  // markierte Zeilen gemeinsam ändern
+  await page.getByLabel('Zeile 4 markieren').click();
+  await page.getByLabel('Empfänger für markierte Zeilen').fill('HptGefr Becker');
+  await page.locator('.grid-selection').getByRole('button', { name: 'Übernehmen' }).click();
+  if ((await cellValue('Empfänger Zeile 4')) !== 'HptGefr Becker') throw new Error('Empfänger für markierte Zeilen nicht übernommen');
+  await page.getByLabel('Einheit/Teileinheit').fill('2./Beispielbataillon 1');
   await page.getByLabel('Zweck / Einsatz').fill('Übung Nord');
   await shot(page, 'ausgabe');
   await page.getByRole('button', { name: 'Ausgabe buchen' }).click();
   await page.getByText(/Ausgabe A-\d{4}-0001 gebucht/).first().waitFor();
+  await page.getByText('OFw Krüger, HptGefr Becker').waitFor();
   await shot(page, 'ausgabe-gebucht');
   await page.getByRole('link', { name: 'Ausgabeliste drucken' }).click();
   await page.getByRole('heading', { name: /Ausgabe/ }).first().waitFor();
   await page.waitForFunction(() => window.__printed >= 2, null, { timeout: 5000 });
+  await page.locator('.sheet-preview .msheet').first().waitFor();
+  // Korrektur nach dem Buchen: Empfänger in Zeile 2 ändern
+  await page.getByLabel('Empfänger Zeile 2', { exact: true }).fill('StUffz Beispiel');
+  await page.getByLabel('Empfänger Zeile 2', { exact: true }).press('Enter');
+  await page.locator('.sheet-preview .msheet').getByText('StUffz Beispiel').waitFor();
+  const [booked] = await api('GET', '/issues');
+  if (booked.unitName !== '2./Beispielbataillon 1' || booked.lines[1].recipient !== 'StUffz Beispiel' || booked.lines[0].recipient !== 'OFw Krüger') {
+    throw new Error(`Ausgabeliste nicht korrigiert: ${JSON.stringify(booked)}`);
+  }
   await shot(page, 'ausgabe-detail');
   await page.emulateMedia({ media: 'print' });
-  await page.pdf({ path: path.join(shots, 'ausgabeliste.pdf'), format: 'A4', margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' } });
+  const sheetPdf = await page.pdf({ path: path.join(shots, 'ausgabeliste.pdf'), preferCSSPageSize: true, printBackground: true });
   await page.emulateMedia({ media: 'screen' });
+  const pdfPages = (sheetPdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+  if (pdfPages !== 1) throw new Error(`Ausgabeliste: erwartet 1 Seite (A4 quer), erzeugt ${pdfPages}`);
 
   // ------------------------------------------------------------ Rücknahme
   log('Rücknahme');
@@ -213,6 +244,9 @@ async function main() {
   await shot(page, 'ruecknahme');
   await page.getByRole('button', { name: 'Rücknahme buchen' }).click();
   await page.getByText('vollständig zurückgegeben').or(page.getByText('noch Teile offen')).first().waitFor();
+  // offene Teile nach Empfänger suchen
+  await page.getByLabel('Offene Ausgaben suchen').fill('Krüger');
+  await page.locator('.mini-list').getByText('Warnweste Gr. L').waitFor();
 
   // ------------------------------------------------------------ Weitere Seiten
   log('Weitere Seiten');
@@ -220,7 +254,6 @@ async function main() {
     ['#/', 'uebersicht', 'Aktuell ausgegeben'],
     ['#/ausgaben', 'ausgaben', 'Ausgaben'],
     ['#/bewegungen', 'bewegungen', 'Bewegungen'],
-    ['#/personen', 'personen', 'Lena Becker'],
     ['#/etiketten', 'etiketten', 'Standard'],
   ]) {
     await page.goto(`${BASE}${hash}`);
@@ -269,7 +302,7 @@ async function main() {
   await scan(`MB1.${drill.code}`);
   await page.locator('.scan-result-ok').getByText(`${drill.number} Akkuschrauber 18 V erfasst.`).waitFor();
   await scan(`MB1.${radio.code}`);
-  await page.locator('.scan-result-warn').getByText(/ausgegeben an Lena Becker/).waitFor();
+  await page.locator('.scan-result-warn').getByText(/ausgegeben an StUffz Beispiel/).waitFor();
   await scan(`MB1.${imported[0].code}`);
   await page.locator('.scan-result-warn').getByText('gehört zum Lagerort „Werkstatt“').waitFor();
   await scan(`MB1.${vest.code}`);
@@ -337,6 +370,26 @@ async function main() {
     }
     await shot(page, `einstellungen-${tab}`);
   }
+
+  // Lange Ausgabeliste: Seite 1 mit 19 Zeilen, Folgeseite mit 21 Zeilen
+  log('Lange Ausgabeliste');
+  const long = await api('POST', '/issues', {
+    unitName: '3./Beispielbataillon 1',
+    dueAt: null,
+    purpose: 'Ausbildung',
+    note: '',
+    lines: Array.from({ length: 25 }, (_, i) => ({ materialId: ties.id, quantity: 2, recipient: `Gefr Muster ${i + 1}` })),
+  });
+  await page.goto(`${BASE}#/ausgaben/${long.id}`);
+  await page.locator('.sheet-preview .msheet').nth(1).getByText('Gefr Muster 25').waitFor();
+  const printedLong = await page.evaluate(() => window.__printed);
+  await page.getByRole('button', { name: 'Ausgabeliste drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedLong, { timeout: 5000 });
+  await page.emulateMedia({ media: 'print' });
+  const longPdf = await page.pdf({ path: path.join(shots, 'ausgabeliste-lang.pdf'), preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: 'screen' });
+  const longPages = (longPdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+  if (longPages !== 2) throw new Error(`Lange Ausgabeliste: erwartet 2 Seiten, erzeugt ${longPages}`);
 
   // Hinweis, wenn die externe Festplatte fehlt (Ordner unter einer Datei lässt sich nicht anlegen)
   log('Sicherungshinweis');

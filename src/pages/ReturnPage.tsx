@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type { Issue, MaterialDetail, OpenLine, Person, ScanLookup } from '../../shared/types';
+import type { Issue, MaterialDetail, OpenLine, ScanLookup } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
 import { Modal } from '../components/Modal';
-import { PersonPicker, personLabel } from '../components/PersonPicker';
 import { useToast } from '../components/Toast';
 import { apiGet, apiPost, errorText } from '../lib/api';
 import { formatDate, formatQuantity, relativeDays, todayIso } from '../lib/format';
@@ -29,8 +28,8 @@ export function ReturnPage() {
   const [params] = useSearchParams();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [choice, setChoice] = useState<OpenLine[] | null>(null);
-  const [person, setPerson] = useState<{ person: Person; openLines: OpenLine[] } | null>(null);
-  const [showPicker, setShowPicker] = useState(false);
+  const [search, setSearch] = useState('');
+  const [found, setFound] = useState<OpenLine[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Issue[] | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -93,12 +92,21 @@ export function ReturnPage() {
     else setChoice(notListed);
   };
 
-  const loadPerson = async (personId: number) => {
-    const r = await apiGet<{ person: Person; openLines: OpenLine[] }>(`/persons/${personId}`);
-    setPerson(r);
-    setShowPicker(false);
-    if (r.openLines.length === 0) setLastError(`${personLabel(r.person)} hat kein Material offen.`);
-  };
+  // offene Zeilen nach Empfänger, Listennummer oder Material suchen
+  useEffect(() => {
+    const q = search.trim();
+    if (!q) return setFound(null);
+    let cancelled = false;
+    const t = setTimeout(() => {
+      apiGet<OpenLine[]>(`/open-lines?search=${encodeURIComponent(q)}`)
+        .then((r) => !cancelled && setFound(r))
+        .catch((err) => !cancelled && toast(errorText(err), 'error'));
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [search, result]); // eslint-disable-line
 
   useEffect(() => {
     const id = params.get('material');
@@ -111,10 +119,7 @@ export function ReturnPage() {
     try {
       const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(scan.raw)}`);
       if (r.kind === 'material') await handleMaterial(r.material.id);
-      else if (r.kind === 'person') {
-        if (settings.beep) beep('ok');
-        await loadPerson(r.person.id);
-      } else {
+      else {
         if (settings.beep) beep('error');
         setLastError(`Unbekannter Code: ${scan.raw}`);
       }
@@ -130,7 +135,7 @@ export function ReturnPage() {
     <div className="page">
       <PageHeader
         title="Rücknahme"
-        subtitle="Zurückgegebenes Material scannen – oder Person wählen und offene Teile zurückbuchen."
+        subtitle="Zurückgegebenes Material scannen – oder nach Empfänger bzw. Ausgabeliste suchen und offene Teile zurückbuchen."
         actions={
           <label className="check">
             <input
@@ -164,7 +169,7 @@ export function ReturnPage() {
               <div>
                 {result.map((i) => (
                   <div key={i.id}>
-                    <Link to={`/ausgaben/${i.id}`}>{i.number}</Link> ({i.personName}): {i.closedAt ? 'vollständig zurückgegeben' : 'noch Teile offen'}
+                    <Link to={`/ausgaben/${i.id}`}>{i.number}</Link>{i.recipients ? ` (${i.recipients})` : ''}: {i.closedAt ? 'vollständig zurückgegeben' : 'noch Teile offen'}
                   </div>
                 ))}
               </div>
@@ -187,14 +192,14 @@ export function ReturnPage() {
                 {entries.map((e) => (
                   <tr key={e.line.id}>
                     <td>
-                      <div className="cell-main">{e.line.materialName}</div>
+                      <div className="cell-main">{e.line.sheetName || e.line.materialName}</div>
                       <div className="cell-sub">
                         {e.line.materialNumber}
-                        {e.line.serialNumber ? ` · SN ${e.line.serialNumber}` : ''}
+                        {e.line.sheetNumber ? ` · ${e.line.sheetNumber}` : ''}
                       </div>
                     </td>
                     <td>
-                      <div className="cell-main">{e.line.personName}</div>
+                      <div className="cell-main">{e.line.recipient || '–'}</div>
                       <div className="cell-sub">
                         {e.line.issueNumber}
                         {e.line.dueAt && e.line.dueAt < today ? <span className="badge badge-danger">überfällig</span> : ''}
@@ -260,64 +265,57 @@ export function ReturnPage() {
 
         <section className="card">
           <div className="step-head">
-            <h2>Nach Person</h2>
+            <h2>Offene Ausgaben suchen</h2>
           </div>
-          {person ? (
+          <div className="search-box wide">
+            <Icon name="search" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Empfänger, Ausgabeliste (A-…) oder Material"
+              aria-label="Offene Ausgaben suchen"
+            />
+          </div>
+          {found === null ? (
+            <p className="muted small">Zum Beispiel den Namen des Empfängers oder die Nummer der Ausgabeliste eingeben.</p>
+          ) : found.length === 0 ? (
+            <Empty title="Nichts offen" text="Zu dieser Suche ist kein Material ausgegeben." />
+          ) : (
             <>
-              <div className="picked-person">
-                <div className="avatar">{(person.person.lastName[0] ?? '?').toUpperCase()}</div>
-                <div>
-                  <strong>{personLabel(person.person)}</strong>
-                  <div className="muted small">{person.person.unit}</div>
-                </div>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPerson(null)}>
-                  Andere Person
+              <ul className="mini-list">
+                {found.slice(0, 100).map((l) => {
+                  const listed = entries.some((e) => e.line.id === l.id);
+                  return (
+                    <li key={l.id} className="with-action">
+                      <div>
+                        <strong>{l.sheetName || l.materialName}</strong>
+                        <span>
+                          {l.recipient || 'ohne Empfänger'} · {l.issueNumber} · {formatQuantity(open(l))} {l.unit} · seit {relativeDays(l.issuedAt)}
+                          {l.dueAt ? ` · bis ${formatDate(l.dueAt)}` : ''}
+                        </span>
+                      </div>
+                      <button type="button" className="btn btn-sm" disabled={listed} onClick={() => addLine(l)}>
+                        {listed ? 'In Liste' : 'Zurück'}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {found.length > 100 && <p className="muted small">Weitere {found.length - 100} Treffer – bitte die Suche genauer fassen.</p>}
+              {!instant && (
+                <button
+                  type="button"
+                  className="btn btn-block"
+                  onClick={() => {
+                    const add = found.slice(0, 100).filter((l) => !entriesRef.current.some((e) => e.line.id === l.id));
+                    setEntries((list) => [...list, ...add.map((line) => ({ line, quantity: open(line), defect: false, note: '' }))]);
+                  }}
+                >
+                  Alle Treffer in die Liste übernehmen
                 </button>
-              </div>
-              {person.openLines.length === 0 ? (
-                <Empty title="Nichts offen" />
-              ) : (
-                <>
-                  <ul className="mini-list">
-                    {person.openLines.map((l) => {
-                      const listed = entries.some((e) => e.line.id === l.id);
-                      return (
-                        <li key={l.id} className="with-action">
-                          <div>
-                            <strong>{l.materialName}</strong>
-                            <span>
-                              {l.materialNumber} · {formatQuantity(open(l))} {l.unit} · seit {relativeDays(l.issuedAt)}
-                              {l.dueAt ? ` · bis ${formatDate(l.dueAt)}` : ''}
-                            </span>
-                          </div>
-                          <button type="button" className="btn btn-sm" disabled={listed} onClick={() => addLine(l)}>
-                            {listed ? 'In Liste' : 'Zurück'}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {!instant && (
-                    <button
-                      type="button"
-                      className="btn btn-block"
-                      onClick={() => {
-                        const add = person.openLines.filter((l) => !entriesRef.current.some((e) => e.line.id === l.id));
-                        setEntries((list) => [...list, ...add.map((line) => ({ line, quantity: open(line), defect: false, note: '' }))]);
-                      }}
-                    >
-                      Alle in die Liste übernehmen
-                    </button>
-                  )}
-                </>
               )}
             </>
-          ) : showPicker ? (
-            <PersonPicker onPick={(p) => void loadPerson(p.id)} canCreate={false} />
-          ) : (
-            <button type="button" className="btn btn-block" onClick={() => setShowPicker(true)}>
-              <Icon name="user" /> Person auswählen
-            </button>
           )}
         </section>
       </div>
@@ -337,7 +335,7 @@ export function ReturnPage() {
               >
                 <Icon name="user" />
                 <span>
-                  <strong>{l.personName}</strong>
+                  <strong>{l.recipient || 'ohne Empfänger'}</strong>
                   <small>
                     {l.issueNumber} · {formatQuantity(open(l))} {l.unit} offen · seit {formatDate(l.issuedAt.slice(0, 10))}
                   </small>

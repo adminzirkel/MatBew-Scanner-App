@@ -25,7 +25,7 @@ import { badRequest, conflict, notFound } from './validate';
 
 const ISSUED_SQL = `COALESCE((SELECT SUM(l.quantity - l.returned_qty) FROM issue_lines l
   WHERE l.material_id = m.id AND l.consumed = 0 AND l.returned_qty < l.quantity), 0)`;
-const ISSUED_TO_SQL = `(SELECT group_concat(DISTINCT i.person_name) FROM issue_lines l JOIN issues i ON i.id = l.issue_id
+const ISSUED_TO_SQL = `(SELECT group_concat(DISTINCT NULLIF(l.recipient, '')) FROM issue_lines l
   WHERE l.material_id = m.id AND l.consumed = 0 AND l.returned_qty < l.quantity)`;
 
 interface StocktakeRow {
@@ -238,7 +238,6 @@ export function scanStocktake(ctx: Ctx, id: number, input: { code?: string; mate
     let materialId = input.materialId ?? null;
     if (!materialId) {
       const found = lookupScan(ctx.db, input.code ?? '');
-      if (found.kind === 'person') throw badRequest('Das ist ein Ausweis, kein Material.');
       if (found.kind !== 'material') throw notFound(`Unbekannter Code: ${found.raw}`);
       materialId = found.material.id;
     }

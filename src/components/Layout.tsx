@@ -33,7 +33,6 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     title: 'Bestand',
     items: [
       { to: '/material', label: 'Material', icon: 'box' },
-      { to: '/personen', label: 'Personen', icon: 'users' },
       { to: '/etiketten', label: 'Etiketten', icon: 'tag' },
       { to: '/inventur', label: 'Inventur', icon: 'clipboard' },
     ],
@@ -53,9 +52,6 @@ export function useScanLookup() {
         if (settings.beep) beep('ok');
         if (result.via === 'old-code') toast(`Alter QR-Code – das Etikett von ${result.material.number} wurde ersetzt.`, 'warn');
         navigate(`/material/${result.material.id}`);
-      } else if (result.kind === 'person') {
-        if (settings.beep) beep('ok');
-        navigate(`/personen/${result.person.id}`);
       } else if (opts.fallbackSearch) {
         navigate(`/material?suche=${encodeURIComponent(raw)}`);
       } else {
