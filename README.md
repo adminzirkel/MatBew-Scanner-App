@@ -75,7 +75,7 @@ aktualisieren Sie:
 3. MatBew starten. Muss der Datenbankaufbau umgestellt werden, sichert MatBew vorher automatisch
    (Sicherung „vor-update“) und stellt die Daten dann um.
 
-Ab Version 0.4.0 wird beim ersten Start das alte Personenverzeichnis aus Version 0.2 (Namen,
+Ab Version 0.4.1 wird beim ersten Start das alte Personenverzeichnis aus Version 0.2 (Namen,
 Ausweisnummern, Telefon usw.) endgültig aus der Datenbank gelöscht. Empfänger und Entleiher in
 Ausgaben, Leihen und Bewegungen bleiben als Text erhalten. Ältere Sicherungen enthalten das
 Verzeichnis noch, bis sie nach der Aufbewahrungsfrist automatisch gelöscht werden. Wird eine
