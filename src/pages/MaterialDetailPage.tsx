@@ -6,7 +6,7 @@ import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type Mat
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
-import { LabelView } from '../components/LabelView';
+import { ScaledLabel } from '../components/LabelView';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import { availability } from '../domain/availability';
@@ -136,13 +136,13 @@ export function MaterialDetailPage() {
             <section className="card">
               <h2>Etikett</h2>
               <div className="label-preview">
-                <div className="label-scale" style={{ transform: `scale(${Math.min(1.6, 300 / (layout.widthMm * 3.78))})` }}>
-                  <LabelView
-                    layout={layout}
-                    data={{ values: labelValues(m, { ...meta, settings: meta.settings }), code: m.code, photo }}
-                    logo={meta.settings.orgLogo}
-                  />
-                </div>
+                <ScaledLabel
+                  scale={Math.min(1.6, 72 / layout.widthMm, 48 / layout.heightMm)}
+                  layout={layout}
+                  data={{ values: labelValues(m, { ...meta, settings: meta.settings }), code: m.code, photo }}
+                  logo={meta.settings.orgLogo}
+                  className="shadow"
+                />
               </div>
             </section>
           )}

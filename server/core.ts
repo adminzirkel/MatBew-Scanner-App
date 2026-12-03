@@ -27,7 +27,7 @@ import {
 } from './backup';
 import type { HighWaterStore } from './common';
 import { migrate, openDatabase, SCHEMA_VERSION, schemaVersion, type DB } from './db';
-import { ensureCertificate, listen, localAddresses, type Listener, type TlsMaterial } from './http';
+import { ensureCertificate, listen, localAddresses, shortFingerprint, type Listener, type TlsMaterial } from './http';
 import { seedDefaults } from './meta';
 
 export const DB_FILE = 'matbew.sqlite';
@@ -330,7 +330,7 @@ export class Core {
         enabled: Boolean(this.listener),
         port: this.listener?.port ?? this.config.network.port,
         addresses: localAddresses(),
-        fingerprint: this.tls?.fingerprint ?? null,
+        fingerprint: this.tls ? shortFingerprint(this.tls.fingerprint) : null,
         error: this.networkError,
       },
     };

@@ -1,40 +1,60 @@
 /**
- * Drucken: Die Seite rendert einen Druckbereich (.print-area); alles andere wird beim Druck
- * ausgeblendet. Die Papiergröße kommt per CSSOM als @page-Regel (CSP-verträglich).
+ * Drucken: Die Seite rendert ihren Druckinhalt in <PrintPortal> (außerhalb der Oberfläche);
+ * beim Druck ist nur dieser sichtbar. Die Papiergröße kommt per CSSOM als @page-Regel
+ * (CSP-verträglich). Im Programm setzt der Druckdialog die Ränder selbst, im Browser die @page-Regel.
  */
 import { getDesktop } from './desktop';
 
 let pageSheet: CSSStyleSheet | null = null;
 
-export function setPageSize(widthMm: number, heightMm: number): void {
+export interface PageOptions {
+  widthMm: number;
+  heightMm: number;
+  /** Seitenrand in mm (Etiketten: 0, A4-Dokumente: ca. 12). */
+  marginMm?: number;
+}
+
+export function setPageSize(widthMm: number, heightMm: number, marginMm = 0): void {
   if (!pageSheet) {
     pageSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
   }
-  pageSheet.replaceSync(`@page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }`);
+  pageSheet.replaceSync(`@page { size: ${widthMm}mm ${heightMm}mm; margin: ${marginMm}mm; }`);
 }
 
 export function clearPageSize(): void {
   pageSheet?.replaceSync('');
 }
 
-export async function printPages(opts: { widthMm: number; heightMm: number }): Promise<{ ok: boolean; error?: string }> {
-  setPageSize(opts.widthMm, opts.heightMm);
-  // erst rendern lassen (Schriftgrößen-Anpassung), dann drucken
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+export async function printPages(opts: PageOptions & { copies?: number; deviceName?: string; silent?: boolean }): Promise<{ ok: boolean; error?: string }> {
   const desktop = getDesktop();
-  if (desktop) return desktop.print({ widthMm: opts.widthMm, heightMm: opts.heightMm });
+  // im Programm übernimmt der Druckauftrag die Ränder (sonst doppelt)
+  setPageSize(opts.widthMm, opts.heightMm, desktop ? 0 : opts.marginMm ?? 0);
+  // erst rendern lassen (Schriftgrößen-Anpassung), dann drucken
+  await nextFrame();
+  if (desktop) {
+    return desktop.print({
+      widthMm: opts.widthMm,
+      heightMm: opts.heightMm,
+      marginMm: opts.marginMm ?? 0,
+      copies: opts.copies,
+      deviceName: opts.deviceName,
+      silent: Boolean(opts.silent && opts.deviceName),
+    });
+  }
   window.print();
   return { ok: true };
 }
 
-export async function savePdf(opts: { widthMm: number; heightMm: number; defaultName: string }): Promise<string | null> {
+export async function savePdf(opts: PageOptions & { defaultName: string }): Promise<string | null> {
   const desktop = getDesktop();
-  setPageSize(opts.widthMm, opts.heightMm);
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  setPageSize(opts.widthMm, opts.heightMm, desktop ? 0 : opts.marginMm ?? 0);
+  await nextFrame();
   if (!desktop) {
     window.print();
     return null;
   }
-  return desktop.printToPdf({ defaultName: opts.defaultName, widthMm: opts.widthMm, heightMm: opts.heightMm });
+  return desktop.printToPdf({ defaultName: opts.defaultName, widthMm: opts.widthMm, heightMm: opts.heightMm, marginMm: opts.marginMm ?? 0 });
 }

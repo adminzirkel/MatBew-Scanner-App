@@ -363,22 +363,30 @@ function registerIpc(): void {
     return { name: path.basename(file), data: fs.readFileSync(file).toString('base64') };
   });
 
+  const clampMargin = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.min(30, n) : 0;
+  };
+
   handle('mb:printers', async (event) => {
     const printers = await event.sender.getPrintersAsync();
     return printers.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: Boolean((p as { isDefault?: boolean }).isDefault) }));
   });
 
   handle('mb:print', (event, opts: unknown) => {
-    const o = (opts ?? {}) as { widthMm?: unknown; heightMm?: unknown; landscape?: unknown; silent?: unknown; deviceName?: unknown; copies?: unknown };
+    const o = (opts ?? {}) as { widthMm?: unknown; heightMm?: unknown; marginMm?: unknown; landscape?: unknown; silent?: unknown; deviceName?: unknown; copies?: unknown };
     const w = Number(o.widthMm);
     const h = Number(o.heightMm);
     const pageSize = w > 5 && h > 5 && w < 1000 && h < 1000 ? { width: Math.round(w * 1000), height: Math.round(h * 1000) } : 'A4';
+    const marginMm = clampMargin(o.marginMm);
+    // Ränder für den Druckauftrag in Pixeln (96 dpi)
+    const px = Math.round((marginMm / 25.4) * 96);
     return new Promise((resolve) => {
       event.sender.print(
         {
           silent: o.silent === true,
           printBackground: true,
-          margins: { marginType: 'none' },
+          margins: marginMm > 0 ? { marginType: 'custom', top: px, bottom: px, left: px, right: px } : { marginType: 'none' },
           pageSize,
           landscape: o.landscape === true,
           copies: Math.min(20, Math.max(1, Math.round(Number(o.copies) || 1))),
@@ -390,15 +398,16 @@ function registerIpc(): void {
   });
 
   handle('mb:print-pdf', async (event, opts: unknown) => {
-    const o = (opts ?? {}) as { defaultName?: unknown; widthMm?: unknown; heightMm?: unknown; landscape?: unknown };
+    const o = (opts ?? {}) as { defaultName?: unknown; widthMm?: unknown; heightMm?: unknown; marginMm?: unknown; landscape?: unknown };
     const name = typeof o.defaultName === 'string' && FILE_NAME_RE.test(o.defaultName) ? o.defaultName : 'MatBew.pdf';
     const w = Number(o.widthMm);
     const h = Number(o.heightMm);
+    const m = clampMargin(o.marginMm) / 25.4;
     const pdf = await event.sender.printToPDF({
       printBackground: true,
-      preferCSSPageSize: true,
+      preferCSSPageSize: false,
       landscape: o.landscape === true,
-      margins: { top: 0, bottom: 0, left: 0, right: 0 },
+      margins: { top: m, bottom: m, left: m, right: m },
       pageSize: w > 5 && h > 5 ? { width: w / 25.4, height: h / 25.4 } : 'A4',
     });
     const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {

@@ -102,3 +102,14 @@ function LabelText({ el, text }: { el: TextElement; text: string }) {
     </div>
   );
 }
+
+/** Etikett vergrößert/verkleinert anzeigen; der Rahmen nimmt die skalierte Größe ein. */
+export function ScaledLabel({ scale, layout, ...rest }: { scale: number } & Parameters<typeof LabelView>[0]) {
+  return (
+    <div className="label-scaled" style={{ width: `${layout.widthMm * scale}mm`, height: `${layout.heightMm * scale}mm` }}>
+      <div className="label-scale" style={{ transform: `scale(${scale})` }}>
+        <LabelView layout={layout} {...rest} />
+      </div>
+    </div>
+  );
+}

@@ -33,6 +33,8 @@ export interface SerialPortChoice {
 export interface PrintOptions {
   widthMm?: number;
   heightMm?: number;
+  /** Seitenrand in mm (0 = randlos, z. B. Etiketten). */
+  marginMm?: number;
   landscape?: boolean;
   silent?: boolean;
   deviceName?: string;
@@ -52,7 +54,7 @@ export interface MatBewDesktop {
   openBackupFile(): Promise<{ name: string; data: string } | null>;
   printers(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
   print(opts: PrintOptions): Promise<{ ok: boolean; error?: string }>;
-  printToPdf(opts: { defaultName: string; widthMm?: number; heightMm?: number; landscape?: boolean }): Promise<string | null>;
+  printToPdf(opts: { defaultName: string; widthMm?: number; heightMm?: number; marginMm?: number; landscape?: boolean }): Promise<string | null>;
   openDataFolder(): Promise<boolean>;
   getAutostart(): Promise<boolean>;
   setAutostart(on: boolean): Promise<boolean>;
