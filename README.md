@@ -2,14 +2,22 @@
 
 Windows-Programm zum Verwalten, Ausgeben und Zurücknehmen von Material. Jedes Materialstück
 bekommt ein Etikett mit einem einmaligen QR-Code; ausgegeben und zurückgenommen wird per
-Scanner (USB-Kabel oder Bluetooth). Alle Daten liegen **ausschließlich auf dem Rechner, auf dem
+Scanner (USB-Kabel oder Bluetooth) oder mit der Webcam. Alle Daten liegen **ausschließlich auf dem Rechner, auf dem
 MatBew installiert ist**, und werden automatisch gesichert.
 
 ## Funktionen
 
-- **Material**: Bezeichnung, Kategorie, Lagerort, Hersteller, Modell, Seriennummer, Versorgungsnummer,
-  Anschaffung, Preis, Prüftermin, Foto, Kommentar und frei definierbare Zusatzfelder. Einzelstücke
-  oder Mengenartikel mit Mindestbestand, auch Verbrauchsmaterial.
+- **Material**: Bezeichnung, Kategorie, Lagerort, **Fahrzeug**, Hersteller, Modell, Seriennummer,
+  Versorgungsnummer, Zubehör, Prüfungen, Foto, Kommentar und frei definierbare Zusatzfelder.
+  Einzelstücke oder Mengenartikel mit Mindestbestand, auch Verbrauchsmaterial. Angezeigt und auf
+  das Etikett gedruckt wird die **Kennung**: Seriennummer, sonst Versorgungsnummer (die interne
+  Materialnummer bleibt im Hintergrund).
+- **Stammdaten** (Einstellungen → Stammdaten): Kategorien (vorgegeben ist nur **Funkgerät**, weitere
+  lassen sich anlegen), **Zubehör je Kategorie** (z. B. 3 Frequenzspeicher „FSP“ je Funkgerät),
+  **Prüfarten** mit Frist in Wochen oder Monaten und **Fahrzeuge**.
+- **Prüfungen**: Ein Gerät kann mehrere Prüfungen mit unterschiedlichen Fristen haben. „Prüfung
+  durchgeführt“ trägt das Datum ein und berechnet den nächsten Termin; fällige Prüfungen stehen auf
+  der Startseite.
 - **Zustände**: Verfügbar, Ausgegeben (MAL), Leihe, Instandsetzung und Ausgemustert (siehe
   [Zustände und Kommentar](#zustände-und-kommentar)). Der **Kommentar** beschreibt Mängel oder
   Besonderheiten und erscheint in der Materialliste.
@@ -22,8 +30,13 @@ MatBew installiert ist**, und werden automatisch gesichert.
   pro Seite), auf A4-Etikettenbögen (z. B. Avery Zweckform, mit Startposition und
   Feinjustierung) oder auf Normalpapier.
 - **Ausgabe und Rücknahme**: Material scannen, Empfänger je Zeile eintragen, buchen. Personen werden
-  nicht verwaltet; früher eingetragene Empfänger erscheinen nur als Vorschläge. Teilrückgaben,
-  Rückgabefristen und Überfällig-Hinweise sind möglich.
+  nicht verwaltet; früher eingetragene Empfänger erscheinen nur als Vorschläge. Je Zeile wird
+  gewählt, ob und wie viele **FSP** (bzw. anderes Zubehör) mitgehen; bei der Rücknahme wird es
+  gezählt. Teilrückgaben sind möglich.
+- **Frist 6 Wochen und neu unterschreiben**: Eine Materialausgabeliste gilt standardmäßig 6 Wochen.
+  Eine Woche vorher erinnert MatBew auf der Startseite, oben in der Kopfleiste und am Menüpunkt
+  „Ausgabelisten“. **Neu unterschreiben** übernimmt das gewählte Material in eine neue Liste (siehe
+  [Neu unterschreiben](#neu-unterschreiben)).
 - **Materialausgabeliste**: Nach Vordruck Bw-2522/V-02.04 (A4 quer), wird beim Ausgeben erzeugt und
   zum Unterschreiben gedruckt oder als PDF gespeichert. Alle Zeilen bleiben änderbar, Empfänger
   lassen sich wie in Excel herunterziehen (siehe [Materialausgabeliste](#materialausgabeliste)).
@@ -39,9 +52,10 @@ MatBew installiert ist**, und werden automatisch gesichert.
   laufend, was noch fehlt, was am falschen Lagerort liegt und wo Mengen abweichen. Beim Abschluss
   lassen sich gezählte Mengen und Lagerorte übernehmen; das Inventurprotokoll wird auf A4 zum
   Unterschreiben gedruckt (siehe [Inventur](#inventur)).
-- **Übersichten**: Startseite mit Kennzahlen; außerdem offene, überfällige und unsignierte
-  Ausgaben und Leihen und eine Bewegungsliste (alle Aus-, Leih- und Rückgaben mit Empfänger,
-  Export als CSV).
+- **Übersichten**: Startseite mit Kennzahlen und ablaufenden Fristen; **Ausgabelisten** mit den
+  Ansichten offen, läuft ab, überfällig, ohne Unterschrift und abgeschlossen, jede Liste mit
+  Knopf zum erneuten Drucken; außerdem eine Bewegungsliste (alle Aus-, Leih- und Rückgaben mit
+  Empfänger, Export als CSV).
 - **Benutzer und Rechte**:
   - Rollen: Administrator, Lager (Ausgabe & Pflege), Nur lesen.
   - Sperre nach Fehlversuchen, automatische Abmeldung, Änderungsprotokoll.
@@ -74,6 +88,16 @@ aktualisieren Sie:
    vorhandene Version.
 3. MatBew starten. Muss der Datenbankaufbau umgestellt werden, sichert MatBew vorher automatisch
    (Sicherung „vor-update“) und stellt die Daten dann um.
+
+Beim Update auf **Version 0.5** stellt MatBew außerdem um:
+
+- Nicht verwendete Standardkategorien werden entfernt; „Funk & Kommunikation“ heißt jetzt
+  **Funkgerät** und bekommt das Zubehör **3 FSP**.
+- Einheit „Stück“ wird zu **EA**. Etiketten zeigen die Kennung (Seriennummer, sonst
+  Versorgungsnummer) statt der Materialnummer.
+- Ein bisheriger Prüftermin wird zur Prüfart **„Prüfung“** (12 Monate).
+- Offene Materialausgabelisten ohne Frist bekommen die Frist **Ausgabedatum + 6 Wochen**. Ältere
+  Listen erscheinen deshalb gleich als „Frist abgelaufen“ und lassen sich neu unterschreiben.
 
 Ab Version 0.4.1 wird beim ersten Start das alte Personenverzeichnis aus Version 0.2 (Namen,
 Ausweisnummern, Telefon usw.) endgültig aus der Datenbank gelöscht. Empfänger und Entleiher in
@@ -120,6 +144,21 @@ Eingabefeld angeklickt werden muss.
 
 **Serieller Modus (COM-Port, Bluetooth-SPP oder USB-Seriell):** Unter **Einstellungen → Scanner**
 im Bereich „Bluetooth-SPP oder USB-Seriell“ den Port wählen und verbinden. MatBew verbindet sich bei jedem Start erneut.
+
+**Webcam:** Ohne Handscanner geht es mit einer Webcam. Oben rechts auf das **Kamerasymbol**
+klicken: Unten rechts öffnet sich ein kleines Kamerafenster, die Seite darunter bleibt bedienbar.
+Etikett (QR-Code) oder Strichcode vor die Kamera halten. Das Fenster bleibt beim Seitenwechsel offen.
+
+- Erkannt werden QR-Codes, Data Matrix und gängige Strichcodes (Code 128, Code 39, EAN, UPC, ITF).
+- Derselbe Code wird erst gemeldet, wenn er kurz aus dem Bild war. So entstehen keine doppelten
+  Zeilen.
+- Ist gerade ein Textfeld aktiv (z. B. Seriennummer beim Anlegen), landet ein fremder Strichcode
+  dort. MatBew-Codes gehen immer an die Seite.
+- Kamera wählen und Bild spiegeln unter **Einstellungen → Scanner**. Die Bilder werden nur auf
+  diesem Rechner ausgewertet und nicht gespeichert. MatBew fragt nur das Kamerabild an, nie das
+  Mikrofon.
+- Kommt kein Bild: In Windows unter **Einstellungen → Datenschutz und Sicherheit → Kamera** den
+  Zugriff für Desktop-Apps erlauben.
 
 Unter **Einstellungen → Scanner** gibt es einen Testbereich, der jeden Scan anzeigt.
 
@@ -201,19 +240,21 @@ Handeinträge leer. In der Fußzeile stehen Formularnummer, Seite und die Nummer
 
 | Spalte | Inhalt |
 | --- | --- |
-| Menge | automatisch (bei Mengenartikeln mit Einheit, wenn nicht „Stück“) |
-| Versorgungsartikelbezeichnung | automatisch: Bezeichnung des Materials |
+| Menge | automatisch mit Einheit, in der Regel „1 EA“ (änderbar bei Mengenartikeln) |
+| Versorgungsartikelbezeichnung | automatisch: Bezeichnung des Materials, mit Zubehör z. B. „Handfunkgerät + 2 FSP“ |
 | Versorgungsnummer/Fertigungsnummer/Y-Nummer | automatisch: Seriennummer, sonst Versorgungsnummer |
 | Empfänger (Dienstgrad, Name) | je Zeile eintragen, Vorschläge aus früheren Ausgaben |
 | Unterschrift | von Hand |
 | Datum, Namenszeichen – Ausgabe | automatisch: Ausgabedatum; Namenszeichen von Hand |
-| Datum, Namenszeichen – Rückgabe | Rückgabedatum, sobald zurückgebucht („Verbrauch“ bei Verbrauchsmaterial) |
+| Datum, Namenszeichen – Rückgabe | Rückgabedatum, sobald zurückgebucht („Verbrauch“ bei Verbrauchsmaterial, „neu: A-…“ nach dem Neu-Unterschreiben) |
 
 So wird gearbeitet:
 
-1. **Material ausgeben**: Einheit/Teileinheit, Zweck und Rückgabefrist eintragen, Material scannen
-   oder suchen. Ein zweiter Scan desselben Mengenartikels erhöht die Menge; mit **+** entsteht eine
-   weitere Zeile für einen anderen Empfänger.
+1. **Material ausgeben**: Einheit/Teileinheit und Zweck eintragen, Material scannen oder suchen.
+   Die **Frist** ist mit 6 Wochen vorbelegt (änderbar). Ein zweiter Scan desselben Mengenartikels
+   erhöht die Menge; mit **+** entsteht eine weitere Zeile für einen anderen Empfänger.
+   Bei Funkgeräten in der Spalte **Zubehör** wählen, wie viele **FSP** mitgehen (0 bis Anzahl am
+   Gerät, Vorgabe 0). Mehrere markierte Zeilen lassen sich gemeinsam setzen („FSP für markierte“).
 2. **Empfänger eintragen** wie in Excel: in die erste Zeile schreiben und das Kästchen unten rechts
    in der Zelle nach unten ziehen (Doppelklick: bis zur letzten Zeile). Strg+D übernimmt den Wert
    der Zeile darüber. Alternativ Zeilen markieren (Umschalt für Bereiche) und Empfänger oder Datum
@@ -230,6 +271,26 @@ So wird gearbeitet:
 **Einstellungen → Ausgabeliste**.
 
 Die **Rücknahme** läuft per Scan oder über die Suche nach Empfänger, Ausgabeliste oder Material.
+Mitgegebene FSP sind als zurück vorbelegt. Fehlt etwas, wird die Anzahl angepasst. MatBew zieht
+das fehlende Zubehör dann am Gerät ab und vermerkt es im Kommentar des Materials (z. B.
+„04.12.2026 Rücknahme A-2026-0003 (Gefr Funk): 1 FSP fehlt“).
+
+Alle Listen stehen unter **Ausgabelisten**. Mit dem Druckersymbol in jeder Zeile wird eine Liste
+erneut gedruckt, ohne sie zu öffnen.
+
+### Neu unterschreiben
+
+Nach Ablauf der Frist (Standard 6 Wochen) muss die Materialausgabeliste neu unterschrieben werden.
+
+1. Eine Woche vorher erscheint die Liste auf der Startseite unter **Fristen laufen ab**, oben in der
+   Kopfleiste („1 Liste läuft ab“) und als Zahl am Menüpunkt **Ausgabelisten** (Ansicht „Läuft ab“).
+2. Auf der Liste **Neu unterschreiben** wählen. Alle offenen Zeilen sind angehakt; Material, das
+   bald zurückkommt, abwählen. Frist und Einheit/Teileinheit lassen sich anpassen.
+3. MatBew legt eine **neue Ausgabeliste** mit demselben Material, denselben Empfängern und demselben
+   Zubehör an und druckt sie. In der alten Liste stehen die übernommenen Zeilen als „neu
+   unterschrieben: A-…“. Nicht gewähltes Material bleibt dort offen.
+
+Frist (in Wochen) und Vorlauf der Erinnerung (in Tagen) stehen unter **Einstellungen → Allgemein**.
 
 ## Leihe
 
@@ -241,10 +302,10 @@ verleihen**. Eine Leihe hat einen eigenen Nummernkreis (`L-2026-0001`, Präfix u
    **Rückgabe bis** (Pflicht) eintragen.
 2. Material scannen oder suchen. Verbrauchsmaterial kann nicht verliehen werden.
 3. **Leihe buchen** und den **Leihschein** drucken (A4 hoch): Entleiher, Leihdatum, Rückgabedatum,
-   Positionen mit Versorgungs- bzw. Seriennummer, Unterschriften für Übergabe und Empfang sowie ein
-   Feld für die Rücknahme.
+   Positionen mit Versorgungs- bzw. Seriennummer und Zubehör, Unterschriften für Übergabe und
+   Empfang sowie ein Feld für die Rücknahme.
 
-Leihen stehen zusammen mit den Ausgaben unter **Ausgaben & Leihen** (Filter „Leihen“) und bleiben dort
+Leihen stehen zusammen mit den Ausgabelisten unter **Ausgabelisten** (Filter „Leihen“) und bleiben dort
 änderbar, auch der Entleiher. Die Rücknahme läuft wie bei einer Ausgabe per Scan. Überfällige Leihen
 erscheinen auf der Startseite.
 

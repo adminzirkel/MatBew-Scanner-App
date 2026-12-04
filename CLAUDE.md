@@ -1,7 +1,7 @@
 # CLAUDE.md – Projektleitfaden
 
 MatBew: Windows-Programm (Electron) zur Materialbewirtschaftung mit einmaligen QR-Codes,
-gestaltbaren Etiketten, Ausgabe/Rücknahme per Scanner und druckbarer Materialausgabeliste.
+gestaltbaren Etiketten, Ausgabe/Rücknahme per Scanner oder Webcam und druckbarer Materialausgabeliste.
 Angelehnt an die Zutrittskontrolle (`adminzirkel/Zutrittskontrolle-`).
 
 **Vorgabe des Nutzers: Die Daten liegen ausschließlich auf dem Rechner, auf dem MatBew installiert
@@ -30,6 +30,11 @@ regeln die MatBew-Benutzerkonten.
   verwalten, keine Ausweise scannen**. Der Empfänger steht frei als Text je Zeile
   (`issue_lines.recipient`), frühere Empfänger sind nur Vorschläge (`GET /recipients`).
   Spalte „Versorgungsnummer“ = Seriennummer, sonst Versorgungsnummer (`sheetNumberFor`).
+- **Kennung statt M-Nr** (Vorgabe des Nutzers): Angezeigt und auf Etiketten gedruckt wird
+  `materialIdent()` (`shared/materialInfo.ts`): Seriennummer, sonst Versorgungsnummer. Die interne
+  Materialnummer (`materials.number`) bleibt nur als Rückfall und für Exporte. Einheit
+  standardmäßig „EA“, kein Kaufdatum/Preis (Spalten `purchase_date`, `price`, `inspection_due`
+  bleiben in der Datenbank, werden aber nicht mehr verwendet).
 
 ## Befehle
 
@@ -61,7 +66,14 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     (`user_version`).
   - `api.ts`: Router `add(method, path, access, handler)`. `access` ist `public`, `auth` oder eine
     Mindestrolle (`roleAllows`).
-  - Fachlogik in `materials.ts`, `issues.ts`, `meta.ts`. Das frühere Personenverzeichnis (`persons`)
+  - Fachlogik in `materials.ts`, `issues.ts`, `meta.ts`.
+    Stammdaten in `meta.ts`: Kategorien (vorbelegt nur „Funkgerät“), Zubehörarten je Kategorie
+    (`accessory_types`, z. B. FSP mit `default_qty` 3), Prüfarten (`inspection_types`, Frist in
+    Wochen/Monaten, Kategorien) und Fahrzeuge (`vehicles`, `materials.vehicle_id`).
+    Prüfungen je Material in `material_inspections` (mehrere je Gerät); `Material.inspectionDue`
+    ist das früheste `next_due`. `POST /materials/:id/inspections/:typeId/done` rechnet mit
+    `addInterval` weiter. Zubehör am Gerät: `materials.accessories` (JSON je Zubehörart, ohne
+    Eintrag gilt `default_qty`, siehe `accessoryCount`). Das frühere Personenverzeichnis (`persons`)
     ist mit Migration 5 gelöscht. Migrationen, die Daten entfernen, stehen in `VACUUM_AFTER`
     (`db.ts`), damit nichts in freien Seiten der Datei zurückbleibt.
   - Zustände (`materials.status`): `active` (Verfügbar), `repair` (Instandsetzung), `retired`
@@ -74,6 +86,13 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     (`PUT /issues/:id/lines`, mehrere Zeilen auf einmal). Mengenänderungen buchen den Bestand mit,
     `POST`/`DELETE …/lines` ergänzt bzw. storniert Zeilen. `issues.person_name` enthält die
     Empfänger der Liste zusammengefasst (`refreshIssue`).
+  - Zubehör je Zeile: `issue_lines.accessories` (`LineAccessory[]` mit `qty`/`returned`), höchstens
+    Anzahl am Gerät × Menge (`buildAccessories`). Fehlt bei vollständiger Rücknahme etwas, wird es
+    am Gerät abgezogen und an den Kommentar angehängt.
+  - Frist: MAL standardmäßig `issueDueWeeks` (6) Wochen, Erinnerung `dueReminderDays` (7) vorher
+    (`dueIssues`, `GET /status` → `due`, `GET /issues?due=1`, Startseite, Kopfleiste, Menü).
+    Neu unterschreiben: `POST /issues/:id/renew` übernimmt gewählte offene Zeilen in eine neue MAL
+    (`issues.renewed_from`); alte Zeilen gelten als zurück mit `transferred_to`, Bewegungsart `renew`.
   - Leihe = Ausgabe mit `issues.kind = 'loan'`: eigener Zähler `loan-JJJJ` und Präfix `loanPrefix`,
     Bewegungsart `loan`, Entleiher in jeder Zeile (`recipient`), Rückgabedatum Pflicht, kein
     Verbrauchsmaterial. Gedruckt wird `src/components/LoanSheet.tsx` (A4 hoch) statt der
@@ -101,6 +120,11 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   - `lib/print.ts` und `components/PrintPortal.tsx`: Drucken über `.print-root`, Seitengröße per
     `@page`.
   - `domain/keyboardScan.ts`: Erkennung von Scannern im Tastatur-Modus anhand der Tippgeschwindigkeit.
+  - Webcam: `components/CameraPanel.tsx` (schwebendes Fenster, offen über Seitenwechsel,
+    `cameraOpen` im Scanner-Kontext) und `domain/cameraDecode.ts` (ZXing, per `import()` erst beim
+    Öffnen geladen). Scans laufen über `emit(…, 'camera')`. `desktop/main.ts` erlaubt `media` nur für
+    Video, nie Audio. Im Oberflächentest ersetzt eine erzeugte Y4M-Datei die Kamera.
+  - `components/AccessoryPicker.tsx`: Auswahl „0–3 FSP“ je Zeile (Ausgabe, Liste, Rücknahme).
   - `components/SheetGrid.tsx`: bearbeitbare Ausgabeliste wie in Excel (Ausfüllkästchen ziehen,
     Doppelklick bis zum Ende, Strg+D, markierte Zeilen gemeinsam ändern).
   - `styles.css`: gesamtes Design. Farben als CSS-Variablen, heller und dunkler Modus.
