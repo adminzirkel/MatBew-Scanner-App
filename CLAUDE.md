@@ -113,8 +113,14 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     (nur PDF/JPEG/PNG/WebP mit Prüfung der Dateisignatur, höchstens 8 MB, 30 je Auftrag).
   - Leihe = Ausgabe mit `issues.kind = 'loan'`: eigener Zähler `loan-JJJJ` und Präfix `loanPrefix`,
     Bewegungsart `loan`, Entleiher in jeder Zeile (`recipient`), Rückgabedatum Pflicht, kein
-    Verbrauchsmaterial. Gedruckt wird `src/components/LoanSheet.tsx` (A4 hoch) statt der
-    Materialausgabeliste. Oberfläche: `IssuePage kind="loan"` unter `#/leihe`.
+    Verbrauchsmaterial. Vorgabe des Nutzers: Leihe ist selten, **kein Leihschein**; gedruckt wird
+    die normale Materialausgabeliste (`IssueSheet`). Oberfläche: Schalter „Leihe“ auf `IssuePage`
+    (`kind`-Zustand, `?leihe=1`; `#/leihe` leitet dorthin um). Erkennbar am Kennzeichen „Leihe“.
+  - `IssuePage` = **Ausgabe & Rücknahme auf einer Seite** (`#/ausgabe`, `#/ruecknahme` leitet um,
+    `?material=ID`, `?suche=`). Der Scan entscheidet (`routeMaterial`): im Lager → Ausgabeliste,
+    ausgegeben → Rücknahme (`components/ReturnPanel.tsx`, `useReturns`); Mengenartikel teils/teils →
+    Rückfrage „Ausgeben/Zurücknehmen“. „Buchen“ fragt zuerst alles ab, bucht dann die Rücknahme
+    (`POST /returns`) und danach die Ausgabe (Tausch eines Geräts in einem Vorgang).
   - `IssuePage` hat vier Modi: sofort buchen, vormerken („Ausgabe am“/„Leihe ab“ in der Zukunft oder
     `?vormerken=1`), Vormerkung ändern (`?vormerkung=ID&aendern=1`) und Vormerkung ausgeben
     (`?vormerkung=ID`: Scan bestätigt die Zeile, ein anderes Einzelstück derselben Kategorie ersetzt
@@ -180,9 +186,17 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     localStorage), `components/EventDialog.tsx` (bei Reihen zuerst den Umfang wählen),
     `components/CalendarSheet.tsx` (Monat A4 quer mit 10 mm Rand, Liste A4 hoch),
     `domain/calendarView.ts`. Verknüpfte Termine führen zu `#/pruefungen?ansicht=pruefen&pruefart=`
-    bzw. `#/inventur?neu=1&lagerort=`. `CalendarPill` in der Kopfleiste, „Nächste Termine“ auf der
-    Startseite (auch Vormerkungen). Vormerkungen sind ein eigener Filter (`reservations`), Farbe Rosa
-    (`--rose-*`, Türkis bleibt den Feiertagen). `ReservationPill` in der Kopfleiste.
+    bzw. `#/inventur?neu=1&lagerort=`. Vormerkungen sind ein eigener Filter (`reservations`), Farbe
+    Rosa (`--rose-*`, Türkis bleibt den Feiertagen).
+  - Kopfleiste: **ein** Feld „Hinweise“ (`HintsMenu`/`buildHints` in `components/StatusIssues.tsx`,
+    Daten aus `GET /status`): Datensicherung/Datenschutz, Fristen, Vormerkungen, Termine und
+    Erinnerungen, aufklappbar. Keine weiteren Einzelfelder dort einbauen.
+  - Startseite (`pages/DashboardPage.tsx`): 5 Kennzahlen, „Heute zu tun“ (`TodoCard`: Fristen,
+    Vormerkungen, fällige Prüfungen, heutige Termine, Mindestbestand), „Nächste Termine“ ab morgen,
+    aktuell Ausgegebenes. Kennzahl „Ausgegeben / verliehen“ = `totals.out`, Filter `status=out`.
+  - Menü (`components/Layout.tsx`): „Übersichten“ fasst Ausgabelisten, Vormerkungen, Offen je
+    Empfänger und Bewegungen als Reiter zusammen (`components/OverviewTabs.tsx`, `OVERVIEW_PATHS`).
+    Etiketten-Layouts stehen unter Einstellungen (`#/einstellungen/etiketten`, `#/etiketten` leitet um).
   - Änderungsprotokoll (`pages/settings/AuditLog.tsx`): Filter nach Bereich (`AUDIT_AREAS` in
     `shared/types.ts`, Zuordnung über `audit_log.entity`) und Zeitraum, `GET /audit?area=&from=&to=`.
     Neue `entity`-Werte in `AUDIT_AREAS` eintragen.

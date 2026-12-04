@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { HashRouter, Navigate, Route, Routes } from 'react-router';
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import type { Meta, User } from '../shared/types';
 import { Layout } from './components/Layout';
 import { ToastProvider } from './components/Toast';
@@ -17,14 +17,12 @@ import { ImportPage } from './pages/ImportPage';
 import { InspectionsPage } from './pages/InspectionsPage';
 import { LabelEditorPage } from './pages/LabelEditorPage';
 import { LabelPrintPage } from './pages/LabelPrintPage';
-import { LabelsPage } from './pages/LabelsPage';
 import { LoginPage, ChangePasswordPage } from './pages/LoginPage';
 import { MaterialDetailPage } from './pages/MaterialDetailPage';
 import { MaterialFormPage } from './pages/MaterialFormPage';
 import { MaterialsPage } from './pages/MaterialsPage';
 import { MovementsPage } from './pages/MovementsPage';
 import { RecipientsPage } from './pages/RecipientsPage';
-import { ReturnPage } from './pages/ReturnPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { StocktakePage } from './pages/StocktakePage';
@@ -45,6 +43,15 @@ type Phase =
   | { kind: 'login' }
   | { kind: 'password'; user: User }
   | { kind: 'ready'; user: User; meta: Meta };
+
+/** Frühere Adressen (z. B. „#/ruecknahme?suche=…“) auf die neue Seite umleiten, Parameter bleiben. */
+function RedirectKeepingQuery({ to, add }: { to: string; add?: string }) {
+  const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  if (add) for (const [k, v] of new URLSearchParams(add)) params.set(k, v);
+  const query = params.toString();
+  return <Navigate to={`${to}${query ? `?${query}` : ''}`} replace />;
+}
 
 export function App() {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
@@ -165,11 +172,11 @@ export function App() {
             <Routes>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/kalender" element={<CalendarPage />} />
-              <Route path="/ausgabe" element={<IssuePage key="issue" kind="issue" />} />
-              <Route path="/leihe" element={<IssuePage key="loan" kind="loan" />} />
+              <Route path="/ausgabe" element={<IssuePage />} />
+              <Route path="/leihe" element={<RedirectKeepingQuery to="/ausgabe" add="leihe=1" />} />
               <Route path="/vormerkungen" element={<ReservationsPage />} />
               <Route path="/vormerkungen/:id" element={<ReservationDetailPage />} />
-              <Route path="/ruecknahme" element={<ReturnPage />} />
+              <Route path="/ruecknahme" element={<RedirectKeepingQuery to="/ausgabe" />} />
               <Route path="/ausgaben" element={<IssuesPage />} />
               <Route path="/ausgaben/:id" element={<IssueDetailPage />} />
               <Route path="/empfaenger" element={<RecipientsPage />} />
@@ -186,7 +193,7 @@ export function App() {
               <Route path="/werkstatt/:id" element={<WorkshopOrderPage />} />
               <Route path="/inventur" element={<StocktakesPage />} />
               <Route path="/inventur/:id" element={<StocktakePage />} />
-              <Route path="/etiketten" element={<LabelsPage />} />
+              <Route path="/etiketten" element={<Navigate to="/einstellungen/etiketten" replace />} />
               <Route path="/etiketten/drucken" element={<LabelPrintPage />} />
               <Route path="/etiketten/layout/:id" element={<LabelEditorPage />} />
               <Route path="/einstellungen/*" element={<SettingsPage desktop={desktop} />} />

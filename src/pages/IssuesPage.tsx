@@ -1,5 +1,5 @@
 /**
- * Übersicht der Ausgabelisten (MAL) und Leihscheine: Fristen im Blick behalten („Läuft ab“),
+ * Übersicht der Ausgabelisten (MAL) und Leihen: Fristen im Blick behalten („Läuft ab“),
  * Listen öffnen und erneut drucken.
  */
 import { useEffect, useState } from 'react';
@@ -8,8 +8,8 @@ import { ISSUE_KIND_LABELS, type Issue } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { IssueSheet, ISSUE_SHEET_PAGE } from '../components/IssueSheet';
-import { LoanSheet, LOAN_SHEET_PAGE } from '../components/LoanSheet';
 import { PageHeader } from '../components/Layout';
+import { OverviewTabs } from '../components/OverviewTabs';
 import { PrintPortal } from '../components/PrintPortal';
 import { useToast } from '../components/Toast';
 import { apiGet, errorText, useApi } from '../lib/api';
@@ -45,7 +45,7 @@ export function IssuesPage() {
   useEffect(() => {
     if (!printing) return;
     let cancelled = false;
-    void printPages(printing.kind === 'loan' ? LOAN_SHEET_PAGE : ISSUE_SHEET_PAGE).then((r) => {
+    void printPages(ISSUE_SHEET_PAGE).then((r) => {
       if (!r.ok && r.error) toast(`Drucken fehlgeschlagen: ${r.error}`, 'error');
       if (!cancelled) setPrinting(null);
     });
@@ -88,25 +88,16 @@ export function IssuesPage() {
 
   return (
     <div className="page">
+      <OverviewTabs />
       <PageHeader
         title="Ausgabelisten"
-        subtitle={`Materialausgabelisten (neu unterschreiben nach ${meta.settings.issueDueWeeks ?? 6} Wochen) und Leihscheine – öffnen, korrigieren und erneut drucken.`}
+        subtitle={`Materialausgabelisten (neu unterschreiben nach ${meta.settings.issueDueWeeks ?? 6} Wochen) und Leihen – öffnen, korrigieren und erneut drucken.`}
         actions={
-          <>
-            <Link to="/empfaenger" className="btn">
-              <Icon name="user" /> Offen je Empfänger
+          staff && (
+            <Link to="/ausgabe" className="btn btn-primary">
+              <Icon name="issue" /> Ausgabe & Rücknahme
             </Link>
-            {staff && (
-              <>
-                <Link to="/leihe" className="btn">
-                  <Icon name="loan" /> Material verleihen
-                </Link>
-                <Link to="/ausgabe" className="btn btn-primary">
-                  <Icon name="issue" /> Material ausgeben
-                </Link>
-              </>
-            )}
-          </>
+          )
         }
       />
       <div className="toolbar">
@@ -221,7 +212,7 @@ export function IssuesPage() {
                           e.stopPropagation();
                           void reprint(i);
                         }}
-                        title={`${i.kind === 'loan' ? 'Leihschein' : 'Ausgabeliste'} ${i.number} drucken`}
+                        title={`Ausgabeliste ${i.number} drucken`}
                         aria-label={`${i.number} drucken`}
                       >
                         <Icon name="printer" />
@@ -247,7 +238,7 @@ export function IssuesPage() {
       )}
       {printing && (
         <PrintPortal>
-          {printing.kind === 'loan' ? <LoanSheet issue={printing} settings={meta.settings} /> : <IssueSheet issue={printing} settings={meta.settings} />}
+          <IssueSheet issue={printing} settings={meta.settings} />
         </PrintPortal>
       )}
     </div>

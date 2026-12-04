@@ -30,25 +30,27 @@ MatBew installiert ist**, und werden automatisch gesichert.
   Löschen eines Materials oder dem Ersatz eines Etiketts. MatBew prüft dafür gegen ein
   Verzeichnis aller jemals vergebenen Codes. Ein Zählerstand außerhalb der Datenbank verhindert
   Wiederholungen auch nach dem Zurückspielen einer älteren Sicherung.
-- **Etiketten**: Gestaltung im Editor mit Text, Platzhaltern für Materialdaten, QR-Code, Logo,
-  Foto, Bild und Rahmen; freie Größe und Vorlagen. Gedruckt wird auf Etikettendrucker (ein Etikett
-  pro Seite), auf A4-Etikettenbögen (z. B. Avery Zweckform, mit Startposition und
-  Feinjustierung) oder auf Normalpapier.
-- **Ausgabe und Rücknahme**: Material scannen, Empfänger je Zeile eintragen, buchen. Personen werden
-  nicht verwaltet; früher eingetragene Empfänger erscheinen nur als Vorschläge. Je Zeile wird
-  gewählt, ob und wie viele **FSP** (bzw. anderes Zubehör) mitgehen; bei der Rücknahme wird es
-  gezählt. Teilrückgaben sind möglich.
+- **Etiketten** (Einstellungen → Etiketten): Gestaltung im Editor mit Text, Platzhaltern für
+  Materialdaten, QR-Code, Logo, Foto, Bild und Rahmen; freie Größe und Vorlagen. Gedruckt wird auf
+  Etikettendrucker (ein Etikett pro Seite), auf A4-Etikettenbögen (z. B. Avery Zweckform, mit
+  Startposition und Feinjustierung) oder auf Normalpapier.
+- **Ausgabe & Rücknahme auf einer Seite**: Einfach scannen – Material im Lager kommt auf die
+  Ausgabeliste, ausgegebenes Material in die Rücknahme. **Buchen** bucht beides auf einmal, so lässt
+  sich ein Gerät auch direkt gegen ein anderes tauschen. Personen werden nicht verwaltet; früher
+  eingetragene Empfänger erscheinen nur als Vorschläge. Je Zeile wird gewählt, ob und wie viele
+  **FSP** (bzw. anderes Zubehör) mitgehen; bei der Rücknahme wird es gezählt. Teilrückgaben sind
+  möglich (siehe [Ausgabe und Rücknahme](#ausgabe-und-rücknahme)).
 - **Frist 6 Wochen und neu unterschreiben**: Eine Materialausgabeliste gilt standardmäßig 6 Wochen.
-  Eine Woche vorher erinnert MatBew auf der Startseite, oben in der Kopfleiste und am Menüpunkt
-  „Ausgabelisten“. **Neu unterschreiben** übernimmt das gewählte Material in eine neue Liste. Mehrere
+  Eine Woche vorher erinnert MatBew auf der Startseite unter „Heute zu tun“, oben unter **Hinweise**
+  und am Menüpunkt „Übersichten“. **Neu unterschreiben** übernimmt das gewählte Material in eine neue Liste. Mehrere
   Listen lassen sich dabei zu **einer** neuen Liste zusammenfassen (siehe
   [Neu unterschreiben](#neu-unterschreiben)).
 - **Materialausgabeliste**: Nach Vordruck Bw-2522/V-02.04 (A4 quer), wird beim Ausgeben erzeugt und
   zum Unterschreiben gedruckt oder als PDF gespeichert. Alle Zeilen bleiben änderbar, Empfänger
   lassen sich wie in Excel herunterziehen (siehe [Materialausgabeliste](#materialausgabeliste)).
-- **Leihe mit Leihschein**: Material an einen Entleiher verleihen, mit Rückgabedatum und eigenem
-  Leihschein (A4 hoch) statt Materialausgabeliste. Rücknahme per Scan wie bei der Ausgabe (siehe
-  [Leihe](#leihe)).
+- **Leihe**: Für die seltene Leihe genügt auf der Ausgabeseite der Schalter **Leihe**. Dann zählen
+  Entleiher und Rückgabedatum statt der 6-Wochen-Frist; gedruckt wird die normale
+  Materialausgabeliste (siehe [Leihe](#leihe)).
 - **Vormerkungen**: Ausgaben und Leihen für einen späteren Tag vormerken. Das Gerät bleibt bis dahin
   verfügbar und ist überall als **Vorgemerkt** gekennzeichnet; Vormerkungen stehen im Kalender. Bei
   der Ausgabe werden die Geräte per Scan bestätigt (siehe [Vormerkungen](#vormerkungen)).
@@ -69,9 +71,15 @@ MatBew installiert ist**, und werden automatisch gesichert.
 - **Kalender**: Eigene Termine, auch wiederkehrend (z. B. „Prüfung der Kammer“ alle 2 Wochen), und
   automatisch eingetragene Fristen – Ausgabelisten, Leihen, Vormerkungen, fällige Prüfungen – sowie Feiertage, je
   Tag zusammengefasst. Monatsansicht und Liste, Druck auf A4 (siehe [Kalender](#kalender)).
-- **Übersichten**: Startseite mit Kennzahlen, ablaufenden Fristen und den nächsten Terminen; **Ausgabelisten** mit den
-  Ansichten offen, läuft ab, überfällig, ohne Unterschrift und abgeschlossen, jede Liste mit
-  Knopf zum erneuten Drucken; außerdem eine Bewegungsliste (alle Aus-, Leih- und Rückgaben mit
+- **Startseite**: fünf Kennzahlen und die Liste **Heute zu tun** – abgelaufene und ablaufende
+  Fristen, nicht ausgegebene und heutige Vormerkungen, fällige Prüfungen, heutige Termine und
+  unterschrittener Mindestbestand, jeweils mit Knopf zum Erledigen. Darunter die nächsten Termine
+  und das aktuell ausgegebene Material.
+- **Hinweise in der Kopfleiste**: Ein Feld **Hinweise** zeigt die Anzahl; aufgeklappt stehen dort
+  Datensicherung und Datenschutz, Fristen, Vormerkungen und Termine mit Link zur passenden Seite.
+- **Übersichten** (ein Menüpunkt mit Reitern): **Ausgabelisten** mit den Ansichten offen, läuft ab,
+  überfällig, ohne Unterschrift und abgeschlossen, jede Liste mit Knopf zum erneuten Drucken;
+  **Vormerkungen**; **Offen je Empfänger**; **Bewegungen** (alle Aus-, Leih- und Rückgaben mit
   Empfänger, Export als CSV).
 - **Benutzer und Rechte**:
   - Rollen: Administrator, Lager (Ausgabe & Pflege), Nur lesen.
@@ -82,8 +90,8 @@ MatBew installiert ist**, und werden automatisch gesichert.
 - **Datensicherung**:
   - Automatisch, beim Beenden und auf Knopfdruck, wahlweise verschlüsselt.
   - Optional zusätzlich auf eine externe Festplatte an diesem Rechner (dann immer verschlüsselt).
-  - Hinweise auf der Startseite, wenn eine Sicherung fehlt, die externe Festplatte länger nicht
-    angeschlossen war oder BitLocker aus ist.
+  - Hinweise auf der Startseite und in der Kopfleiste, wenn eine Sicherung fehlt, die externe
+    Festplatte länger nicht angeschlossen war oder BitLocker aus ist.
   - Wiederherstellen direkt im Programm.
 
 ## Installation
@@ -118,6 +126,16 @@ Beim Update auf **Version 0.5** stellt MatBew außerdem um:
 - Ein bisheriger Prüftermin wird zur Prüfart **„Prüfung“** (12 Monate).
 - Offene Materialausgabelisten ohne Frist bekommen die Frist **Ausgabedatum + 6 Wochen**. Ältere
   Listen erscheinen deshalb gleich als „Frist abgelaufen“ und lassen sich neu unterschreiben.
+
+Mit **Version 0.9** wird die Bedienung einfacher, die Daten bleiben unverändert:
+
+- **Ausgabe** und **Rücknahme** sind eine Seite (**Ausgabe & Rücknahme**). Der Scan entscheidet,
+  wohin ein Gerät gehört.
+- **Material verleihen** ist jetzt der Schalter **Leihe** auf dieser Seite. Auch bisherige Leihen
+  werden mit der Materialausgabeliste gedruckt, den Leihschein gibt es nicht mehr.
+- **Ausgabelisten**, **Vormerkungen**, **Offen je Empfänger** und **Bewegungen** stehen unter
+  dem Menüpunkt **Übersichten** als Reiter, die **Etiketten** unter **Einstellungen**.
+- Oben gibt es statt mehrerer Felder ein Feld **Hinweise**, die Startseite zeigt **Heute zu tun**.
 
 Ab Version 0.4.1 wird beim ersten Start das alte Personenverzeichnis aus Version 0.2 (Namen,
 Ausweisnummern, Telefon usw.) endgültig aus der Datenbank gelöscht. Empfänger und Entleiher in
@@ -252,6 +270,22 @@ Unter **Einstellungen → Scanner** gibt es einen Testbereich, der jeden Scan an
 Eine laufende Inventur lässt sich unterbrechen und später fortsetzen, auch nach einem Neustart.
 Pro Lagerort läuft höchstens eine Inventur gleichzeitig.
 
+## Ausgabe und Rücknahme
+
+Beides geschieht auf **einer** Seite (Menü **Ausgabe & Rücknahme**). Es wird einfach gescannt:
+
+- Material **im Lager** kommt auf die Ausgabeliste (oben).
+- **Ausgegebenes** Material kommt in die Rücknahme (unten). Ist dasselbe Gerät auf mehreren Listen
+  offen, fragt MatBew „Von wem wird zurückgegeben?“.
+- Bei **Mengenartikeln**, die teils im Lager und teils ausgegeben sind, fragt MatBew einmal nach:
+  **Ausgeben** oder **Zurücknehmen**.
+- **Buchen** bucht Rücknahme und Ausgabe zusammen. So lässt sich ein defektes Gerät direkt gegen
+  ein anderes tauschen: altes Gerät scannen (Rücknahme), neues Gerät scannen (Ausgabe), buchen.
+
+Ohne Scanner sucht man oben nach Material bzw. unten nach offenen Ausgaben (Empfänger,
+Ausgabeliste oder Material). Mit **Beim Scannen sofort zurückbuchen** wird jede Rücknahme direkt
+gebucht, ohne erst zu sammeln.
+
 ## Materialausgabeliste
 
 Die Liste folgt dem Vordruck **Bw-2522/V-02.04** (DIN A4 quer): Seite 1 mit Überschrift und
@@ -270,7 +304,7 @@ Handeinträge leer. In der Fußzeile stehen Formularnummer, Seite und die Nummer
 
 So wird gearbeitet:
 
-1. **Material ausgeben**: Einheit/Teileinheit und Zweck eintragen, Material scannen oder suchen.
+1. **Ausgabe & Rücknahme**: Einheit/Teileinheit und Zweck eintragen, Material scannen oder suchen.
    Die **Frist** ist mit 6 Wochen vorbelegt (änderbar). Ein zweiter Scan desselben Mengenartikels
    erhöht die Menge; mit **+** entsteht eine weitere Zeile für einen anderen Empfänger.
    Bei Funkgeräten in der Spalte **Zubehör** wählen, wie viele **FSP** mitgehen (0 bis Anzahl am
@@ -290,27 +324,27 @@ So wird gearbeitet:
 Überschrift, Vorschlag für die Einheit/Teileinheit und Formularnummer stehen unter
 **Einstellungen → Ausgabeliste**.
 
-Die **Rücknahme** läuft per Scan oder über die Suche nach Empfänger, Ausgabeliste oder Material.
-Mitgegebene FSP sind als zurück vorbelegt. Fehlt etwas, wird die Anzahl angepasst. MatBew zieht
+Die **Rücknahme** läuft auf derselben Seite per Scan oder über die Suche nach Empfänger,
+Ausgabeliste oder Material. Mitgegebene FSP sind als zurück vorbelegt. Fehlt etwas, wird die Anzahl angepasst. MatBew zieht
 das fehlende Zubehör dann am Gerät ab und vermerkt es im Kommentar des Materials (z. B.
 „04.12.2026 Rücknahme A-2026-0003 (Gefr Funk): 1 FSP fehlt“).
 
-Alle Listen stehen unter **Ausgabelisten**. Mit dem Druckersymbol in jeder Zeile wird eine Liste
+Alle Listen stehen unter **Übersichten → Ausgabelisten**. Mit dem Druckersymbol in jeder Zeile wird eine Liste
 erneut gedruckt, ohne sie zu öffnen.
 
 ### Neu unterschreiben
 
 Nach Ablauf der Frist (Standard 6 Wochen) muss die Materialausgabeliste neu unterschrieben werden.
 
-1. Eine Woche vorher erscheint die Liste auf der Startseite unter **Fristen laufen ab**, oben in der
-   Kopfleiste („1 Liste läuft ab“) und als Zahl am Menüpunkt **Ausgabelisten** (Ansicht „Läuft ab“).
+1. Eine Woche vorher erscheint die Liste auf der Startseite unter **Heute zu tun**, oben unter
+   **Hinweise** („1 Liste läuft bald ab“) und als Zahl am Menüpunkt **Übersichten** (Ansicht „Läuft ab“).
 2. Auf der Liste **Neu unterschreiben** wählen. Alle offenen Zeilen sind angehakt; Material, das
    bald zurückkommt, abwählen. Frist und Einheit/Teileinheit lassen sich anpassen.
 3. MatBew legt eine **neue Ausgabeliste** mit demselben Material, denselben Empfängern und demselben
    Zubehör an und druckt sie. In der alten Liste stehen die übernommenen Zeilen als „neu
    unterschrieben: A-…“. Nicht gewähltes Material bleibt dort offen.
 
-**Mehrere Listen zusammenfassen:** Unter **Ausgabelisten** die Listen links anhaken und
+**Mehrere Listen zusammenfassen:** Unter **Übersichten → Ausgabelisten** die Listen links anhaken und
 **Zusammenfassen und neu unterschreiben** wählen. Das gewählte Material aller markierten Listen
 kommt in **eine** neue Ausgabeliste, die alten Listen verweisen darauf. Die neue Liste nennt alle
 bisherigen Listen („zusammengefasst aus A-…, A-…“).
@@ -319,7 +353,7 @@ Frist (in Wochen) und Vorlauf der Erinnerung (in Tagen) stehen unter **Einstellu
 
 ## Offen je Empfänger und Bestandsnachweis
 
-**Offen je Empfänger** (Menü Ausgabe) listet alle Empfänger, die noch Material haben, mit Anzahl
+**Offen je Empfänger** (Menü **Übersichten**) listet alle Empfänger, die noch Material haben, mit Anzahl
 und abgelaufenen Fristen. Ein Klick zeigt alles Offene dieses Empfängers aus allen Ausgabelisten
 und Leihen. **Zum Abhaken drucken** erzeugt eine A4-Liste mit Kästchen und Unterschriftsfeldern
 für die Rückgabe. Personen werden dafür nicht gespeichert: Grundlage ist der Empfänger, der in den
@@ -372,20 +406,19 @@ liegen in der Datenbank und sind damit in jeder Sicherung enthalten.
 
 ## Leihe
 
-Für Material, das an andere (z. B. eine andere Einheit) verliehen wird, gibt es **Material
-verleihen**. Eine Leihe hat einen eigenen Nummernkreis (`L-2026-0001`, Präfix unter
-**Einstellungen → Allgemein**) und erscheint nicht auf der Materialausgabeliste.
+Eine Leihe (z. B. an eine andere Einheit) ist selten und braucht keinen eigenen Beleg. Auf
+**Ausgabe & Rücknahme** genügt der Schalter **Leihe (Entleiher und Rückgabedatum)**:
 
-1. **Entleiher** (Pflicht, Vorschläge aus früheren Einträgen), verleihende Einheit, Zweck und
-   **Rückgabe bis** (Pflicht) eintragen.
+1. **Entleiher** (Pflicht, Vorschläge aus früheren Einträgen) und **Rückgabe bis** (Pflicht,
+   vorbelegt mit 14 Tagen) eintragen. Sie ersetzen die 6-Wochen-Frist der Ausgabeliste.
 2. Material scannen oder suchen. Verbrauchsmaterial kann nicht verliehen werden.
-3. **Leihe buchen** und den **Leihschein** drucken (A4 hoch): Entleiher, Leihdatum, Rückgabedatum,
-   Positionen mit Versorgungs- bzw. Seriennummer und Zubehör, Unterschriften für Übergabe und
-   Empfang sowie ein Feld für die Rücknahme.
+3. **Leihe buchen** und die normale **Materialausgabeliste** drucken und unterschreiben lassen.
 
-Leihen stehen zusammen mit den Ausgabelisten unter **Ausgabelisten** (Filter „Leihen“) und bleiben dort
-änderbar, auch der Entleiher. Die Rücknahme läuft wie bei einer Ausgabe per Scan. Überfällige Leihen
-erscheinen auf der Startseite.
+Eine Leihe hat einen eigenen Nummernkreis (`L-2026-0001`, Präfix unter **Einstellungen →
+Allgemein**) und ist überall am Kennzeichen **Leihe** zu erkennen. Leihen stehen zusammen mit den
+Ausgabelisten unter **Übersichten → Ausgabelisten** (Filter „Leihen“) und bleiben dort änderbar, auch
+der Entleiher. Die Rücknahme läuft wie bei einer Ausgabe per Scan. Abgelaufene Leihen erscheinen auf
+der Startseite und unter **Hinweise**.
 
 ## Vormerkungen
 
@@ -393,10 +426,10 @@ Steht schon fest, dass Material an einem späteren Tag ausgegeben oder verliehen
 **vormerken**. Das Material bleibt bis dahin in der Kammer und **verfügbar**; es wird nur als
 **Vorgemerkt** gekennzeichnet (z. B. „Vorgemerkt 14.12.“). Gebucht wird erst bei der Ausgabe.
 
-**Vormerken:** Auf **Material ausgeben** bzw. **Material verleihen** bei **Ausgabe am** bzw.
-**Leihe ab** einen späteren Tag wählen – aus „Ausgabe buchen“ wird dann **Vormerken**. Alternativ
-auf der Materialseite **Vormerken** oder unter **Vormerkungen** „Ausgabe vormerken“ bzw. „Leihe
-vormerken“. Material wird wie gewohnt gescannt, Empfänger und Zubehör je Zeile lassen sich schon
+**Vormerken:** Auf **Ausgabe & Rücknahme** bei **Ausgabe am** (mit Schalter Leihe: **Leihe ab**)
+einen späteren Tag wählen – aus „Ausgabe buchen“ wird dann **Vormerken**. Alternativ auf der
+Materialseite **Vormerken** oder unter **Übersichten → Vormerkungen** „Ausgabe vormerken“ bzw.
+„Leihe vormerken“. Material wird wie gewohnt gescannt, Empfänger und Zubehör je Zeile lassen sich schon
 eintragen.
 
 - Der Ausgabetag ist Pflicht. Bei einer Ausgabe ist **Voraussichtlich zurück** freiwillig, bei einer
@@ -410,20 +443,21 @@ eintragen.
   ist.
 
 **Wo man es sieht:** Materialliste und Materialseite (Kennzeichen „Vorgemerkt“, Filter „Vorgemerkt“,
-Karte mit der Vormerkung), Startseite (Kennzahl und „Nächste Termine“), Kalender (eigener Filter
-„Vormerkungen“, auch im Druck), Kopfleiste und Menüpunkt **Vormerkungen** (heute oder morgen
-auszugeben bzw. nicht abgeholt). Bei der Rücknahme eines vorgemerkten Geräts weist MatBew darauf hin,
+Karte mit der Vormerkung), Startseite (Kennzahl, „Heute zu tun“ und „Nächste Termine“), Kalender
+(eigener Filter „Vormerkungen“, auch im Druck), **Hinweise** in der Kopfleiste und Menüpunkt
+**Übersichten** (heute oder morgen auszugeben bzw. nicht abgeholt). Bei der Rücknahme eines vorgemerkten Geräts weist MatBew darauf hin,
 es bereitzulegen.
 
-**Ausgeben:** Unter **Vormerkungen**, im Kalender oder an der Vormerkung **Jetzt ausgeben** wählen.
+**Ausgeben:** Auf der Startseite unter „Heute zu tun“, unter **Vormerkungen**, im Kalender oder an
+der Vormerkung **Jetzt ausgeben** wählen.
 Die Liste ist mit allen Angaben vorbelegt. Jedes Gerät wird zur Bestätigung gescannt („2 von 3
 gescannt“). Ein anderes Gerät **derselben Kategorie** ersetzt ein noch nicht gescanntes, Empfänger
 und Zubehör bleiben. Wurde nicht alles gescannt, fragt MatBew nach. Nach dem Buchen wird wie
-gewohnt die Materialausgabeliste bzw. der Leihschein gedruckt; die Vormerkung gilt als
+gewohnt die Materialausgabeliste gedruckt; die Vormerkung gilt als
 **ausgegeben** und verweist auf die Ausgabe.
 
 Wird eine Vormerkung am Ausgabetag nicht abgeholt, steht sie als **nicht ausgegeben** beim heutigen
-Tag im Kalender und oben in der Kopfleiste, bis sie ausgegeben, auf einen anderen Tag geändert oder
+Tag im Kalender und oben unter **Hinweise**, bis sie ausgegeben, auf einen anderen Tag geändert oder
 **storniert** wird. Vormerkungen haben einen eigenen Nummernkreis (`VM-2026-0001`); Anlegen, Ändern,
 Stornieren und Ausgeben stehen im Änderungsprotokoll (Bereich „Ausgabe, Leihe und Vormerkung“).
 
@@ -455,8 +489,8 @@ Reihe**. Abgesagte Termine lassen sich wiederherstellen. Jede Änderung steht im
 
 Ein Termin kann mit einer **Prüfung** (Prüfart, optional Fahrzeug und Kategorie) oder einer
 **Inventur** (Lagerort) verknüpft werden. Am Termin erscheint dann **Jetzt prüfen** bzw. **Inventur
-beginnen**. Mit **Erinnerung** (z. B. 1 Tag vorher) erscheint der Termin vorab oben in der
-Kopfleiste; Termine des heutigen Tages stehen dort immer.
+beginnen**. Mit **Erinnerung** (z. B. 1 Tag vorher) erscheint der Termin vorab oben unter
+**Hinweise**; Termine des heutigen Tages stehen dort und auf der Startseite unter „Heute zu tun“.
 
 ## Zustände und Kommentar
 
@@ -464,7 +498,7 @@ Kopfleiste; Termine des heutigen Tages stehen dort immer.
 | --- | --- |
 | Verfügbar | im Lager, kann ausgegeben oder verliehen werden |
 | Ausgegeben (MAL) | mit Materialausgabeliste ausgegeben |
-| Leihe | mit Leihschein verliehen |
+| Leihe | verliehen (Ausgabe mit Schalter „Leihe“, Entleiher und Rückgabedatum) |
 | Instandsetzung | defekt oder in Reparatur, kann nicht ausgegeben werden |
 | Ausgemustert | nicht mehr im Bestand, bleibt im Verlauf erhalten |
 

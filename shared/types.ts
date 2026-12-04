@@ -302,7 +302,7 @@ export interface AccessoryQty {
   qty: number;
 }
 
-/** Art einer Ausgabe: mit Materialausgabeliste (MAL) oder als Leihe mit Leihschein. */
+/** Art einer Ausgabe: mit Materialausgabeliste (MAL, Frist zum neu Unterschreiben) oder als Leihe (Rückgabedatum). */
 export type IssueKind = 'issue' | 'loan';
 
 export const ISSUE_KIND_LABELS: Record<IssueKind, string> = {
@@ -628,6 +628,8 @@ export interface DashboardData {
     issued: number;
     /** Verliehen (Leihe). */
     loaned: number;
+    /** Ausgegeben oder verliehen (Material mit offener Zeile). */
+    out: number;
     overdue: number;
     /** Listen, deren Frist in den nächsten Tagen abläuft (noch nicht überfällig). */
     dueSoon: number;
@@ -641,7 +643,6 @@ export interface DashboardData {
   openLines: OpenLine[];
   /** Listen und Leihen mit ablaufender oder abgelaufener Frist (fälligste zuerst). */
   due: DueIssue[];
-  recent: Movement[];
   attention: Material[];
 }
 

@@ -32,9 +32,9 @@ export function reservationState(r: Pick<Reservation, 'status' | 'plannedDate'>)
   return { label: 'Vorgemerkt', tone: 'reserved' };
 }
 
-/** Ziel „Jetzt ausgeben“: Ausgabe- bzw. Leihe-Seite mit der Vormerkung. */
-export const handoverTarget = (r: Pick<Reservation, 'id' | 'kind'>) => `${r.kind === 'loan' ? '/leihe' : '/ausgabe'}?vormerkung=${r.id}`;
-export const editTarget = (r: Pick<Reservation, 'id' | 'kind'>) => `${handoverTarget(r)}&aendern=1`;
+/** Ziel „Jetzt ausgeben“: Seite „Ausgabe & Rücknahme“ mit der Vormerkung (Ausgabe oder Leihe). */
+export const handoverTarget = (r: Pick<Reservation, 'id'>) => `/ausgabe?vormerkung=${r.id}`;
+export const editTarget = (r: Pick<Reservation, 'id'>) => `${handoverTarget(r)}&aendern=1`;
 
 export function conflictQuestion(list: ReservationConflict[]): string {
   const lines = list

@@ -1833,7 +1833,7 @@ h1 .badge {
 
 .kpis {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -1915,20 +1915,6 @@ h1 .badge {
 .kpi-amber .kpi-icon {
   background: var(--warn-bg);
   color: var(--warn-text);
-}
-
-.dash-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.span-2 {
-  grid-column: span 2;
-}
-
-.span-3 {
-  grid-column: 1 / -1;
 }
 
 .grid-2 {
@@ -2465,6 +2451,23 @@ h1 .badge {
 .settings-body {
   min-width: 0;
   max-width: 920px;
+}
+
+.settings-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.settings-section-head h2 {
+  margin: 0 0 2px;
+}
+
+.settings-section-head p {
+  margin: 0;
 }
 
 .logo-row {
@@ -3064,6 +3067,102 @@ h1 .badge {
   flex-direction: column;
 }
 
+/* Reiter der Übersichten (Ausgabelisten, Vormerkungen, Offen je Empfänger, Bewegungen) */
+.page-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  margin: -6px 0 18px;
+}
+
+.page-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.page-tab:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.page-tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+/* Ausgabe & Rücknahme auf einer Seite */
+.counter-page .card + .card {
+  margin-top: 16px;
+}
+
+.counter-page .step-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.loan-switch {
+  margin-left: auto;
+}
+
+.loan-switch.disabled {
+  opacity: 0.6;
+}
+
+.issue-fields {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  margin-bottom: 14px;
+}
+
+.sheet-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.sheet-search > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.empty-hint,
+.return-hint {
+  margin: 4px 0 0;
+}
+
+.return-search {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.return-search .mini-list {
+  max-height: 340px;
+  overflow: auto;
+}
+
+.submit-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
+}
+
 .sheet-grid-wrap {
   overflow-x: auto;
 }
@@ -3394,13 +3493,6 @@ h1 .badge {
   break-inside: avoid;
 }
 
-.sheet-terms {
-  font-size: 8.5pt;
-  color: #374151;
-  margin: 0 0 4mm;
-  white-space: pre-wrap;
-}
-
 .sheet-signatures {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3421,29 +3513,6 @@ h1 .badge {
 .sig-role {
   font-size: 9pt;
   margin-top: 0.5mm;
-}
-
-.sheet-return {
-  margin-top: 8mm;
-  display: flex;
-  align-items: flex-end;
-  gap: 5mm;
-  font-size: 9pt;
-  padding: 3mm;
-  border: 0.3mm dashed #9ca3af;
-  border-radius: 1mm;
-}
-
-.sheet-return .fill {
-  flex: 0 0 35mm;
-  border-bottom: 0.3mm solid #111827;
-  font-size: 7pt;
-  color: #6b7280;
-  padding-top: 7mm;
-}
-
-.sheet-return .fill.wide {
-  flex: 1;
 }
 
 .sheet-foot {
@@ -3708,9 +3777,9 @@ h1 .badge {
 
 /* -------------------------------------------------------------- Kleine Fenster */
 
-@media (max-width: 1380px) {
+@media (max-width: 1000px) {
   .kpis {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -3754,14 +3823,6 @@ h1 .badge {
 
   .sidebar-actions {
     flex-direction: column;
-  }
-
-  .dash-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .span-2 {
-    grid-column: auto;
   }
 
   .settings {
@@ -3851,14 +3912,68 @@ h1 .badge {
   min-width: 0;
 }
 
-.due-card {
+.todo-card,
+.upcoming-card {
   margin-bottom: 18px;
 }
 
-.due-card h2 {
+.todo-card h2 {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.count-badge {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--badge-bg);
+  color: var(--text-2);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.todo-empty {
+  margin: 4px 0 0;
+}
+
+.todo-list .cell-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.todo-icon {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.todo-danger .todo-icon {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.todo-warn .todo-icon {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.todo-info .todo-icon {
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+
+.todo-reserved .todo-icon {
+  background: var(--rose-bg);
+  color: var(--rose-text);
 }
 
 /* Kamera-Scanner (Webcam): schwebendes Fenster unten rechts, die Seite bleibt bedienbar */
@@ -4354,11 +4469,105 @@ body.camera-open .toasts {
   color: var(--info-text);
 }
 
-.calendar-pill span {
-  max-width: 280px;
+/* Kopfleiste: ein Feld „Hinweise“ mit Aufklappliste */
+.hints {
+  position: relative;
+}
+
+.hints-btn {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.hints-label {
+  max-width: 300px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.hints-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 60;
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+}
+
+.hints-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hints-empty {
+  margin: 0;
+  padding: 12px;
+}
+
+.hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  border-left: 3px solid transparent;
+}
+
+.hint:hover {
+  text-decoration: none;
+  background: var(--surface-2);
+}
+
+.hint > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.hint span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hint strong {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.hint small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.hint-error {
+  border-left-color: var(--danger-text);
+}
+.hint-error > svg {
+  color: var(--danger-text);
+}
+.hint-warn {
+  border-left-color: var(--warn-text);
+}
+.hint-warn > svg {
+  color: var(--warn-text);
+}
+.hint-info {
+  border-left-color: var(--info-text);
+}
+.hint-info > svg {
+  color: var(--info-text);
 }
 
 /* Arten von Einträgen: Farbe für Filter, Markierungen und Hinweise */
@@ -4905,10 +5114,6 @@ body.camera-open .toasts {
 }
 
 /* Startseite: nächste Termine */
-.upcoming-card {
-  margin-bottom: 18px;
-}
-
 .upcoming-list {
   list-style: none;
   margin: 0;
@@ -5215,11 +5420,6 @@ body.camera-open .toasts {
 }
 
 .success-icon.reserved {
-  background: var(--rose-bg);
-  color: var(--rose-text);
-}
-
-.scanner-pill.reservation-pill.tone-info {
   background: var(--rose-bg);
   color: var(--rose-text);
 }

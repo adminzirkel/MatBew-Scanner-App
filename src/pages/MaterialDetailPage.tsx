@@ -138,13 +138,8 @@ export function MaterialDetailPage() {
               </Link>
             )}
             {staff && m.issuedQty > 0 && (
-              <Link to={`/ruecknahme?material=${m.id}`} className="btn">
+              <Link to={`/ausgabe?material=${m.id}`} className="btn">
                 <Icon name="return" /> Zurücknehmen
-              </Link>
-            )}
-            {staff && avail.available > 0 && !m.consumable && (
-              <Link to={`/leihe?material=${m.id}`} className="btn">
-                <Icon name="loan" /> Verleihen
               </Link>
             )}
             {staff && m.status !== 'retired' && (

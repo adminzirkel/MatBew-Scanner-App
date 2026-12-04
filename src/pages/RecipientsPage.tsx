@@ -8,6 +8,7 @@ import type { OpenLine, OpenRecipient } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
+import { OverviewTabs } from '../components/OverviewTabs';
 import { PrintPortal } from '../components/PrintPortal';
 import { openLineAccessories, openQty, RecipientSheet } from '../components/RecipientSheet';
 import { useToast } from '../components/Toast';
@@ -47,12 +48,8 @@ export function RecipientsPage() {
 
   return (
     <div className="page">
+      <OverviewTabs />
       <PageHeader
-        back={
-          <Link to="/ausgaben" className="back-link">
-            <Icon name="chevronLeft" size={16} /> Ausgabelisten
-          </Link>
-        }
         title="Offen je Empfänger"
         subtitle="Alles, was ein Empfänger noch hat – über alle Ausgabelisten und Leihen. Zum Ausdrucken und Abhaken bei der Rückgabe."
       />
@@ -102,7 +99,7 @@ export function RecipientsPage() {
                 </h2>
                 <div className="row">
                   {staff && (
-                    <button type="button" className="btn" onClick={() => navigate(`/ruecknahme?suche=${encodeURIComponent(selected)}`)}>
+                    <button type="button" className="btn" onClick={() => navigate(`/ausgabe?suche=${encodeURIComponent(selected)}`)}>
                       <Icon name="return" /> Zur Rücknahme
                     </button>
                   )}

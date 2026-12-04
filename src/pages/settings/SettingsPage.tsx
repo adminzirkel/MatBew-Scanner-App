@@ -8,6 +8,7 @@ import { AuditLog } from './AuditLog';
 import { BackupSettings } from './BackupSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { IssueSheetSettingsPage } from './IssueSheetSettings';
+import { LabelsPage } from '../LabelsPage';
 import { MasterDataSettings } from './MasterDataSettings';
 import { ScannerSettings } from './ScannerSettings';
 import { UsersSettings } from './UsersSettings';
@@ -23,6 +24,7 @@ const TABS: Tab[] = [
   { path: 'allgemein', label: 'Allgemein', icon: 'settings', admin: true },
   { path: 'stammdaten', label: 'Stammdaten', icon: 'list', admin: true },
   { path: 'ausgabeliste', label: 'Ausgabeliste', icon: 'file', admin: true },
+  { path: 'etiketten', label: 'Etiketten', icon: 'tag' },
   { path: 'scanner', label: 'Scanner', icon: 'scan' },
   { path: 'benutzer', label: 'Benutzer', icon: 'users', admin: true },
   { path: 'sicherung', label: 'Datensicherung', icon: 'database', admin: true },
@@ -35,7 +37,7 @@ export function SettingsPage({ desktop }: { desktop: DesktopState | null }) {
   const tabs = TABS.filter((t) => admin || !t.admin);
   return (
     <div className="page">
-      <PageHeader title="Einstellungen" subtitle={admin ? 'Organisation, Stammdaten, Benutzer, Datensicherung und Geräte.' : 'Scanner und eigenes Konto.'} />
+      <PageHeader title="Einstellungen" subtitle={admin ? 'Organisation, Stammdaten, Etiketten, Benutzer, Datensicherung und Geräte.' : 'Etiketten, Scanner und eigenes Konto.'} />
       <div className="settings">
         <nav className="settings-nav">
           {tabs.map((t) => (
@@ -51,6 +53,7 @@ export function SettingsPage({ desktop }: { desktop: DesktopState | null }) {
             {admin && <Route path="allgemein" element={<GeneralSettings desktop={desktop} />} />}
             {admin && <Route path="stammdaten" element={<MasterDataSettings />} />}
             {admin && <Route path="ausgabeliste" element={<IssueSheetSettingsPage />} />}
+            <Route path="etiketten" element={<LabelsPage />} />
             <Route path="scanner" element={<ScannerSettings />} />
             {admin && <Route path="benutzer" element={<UsersSettings />} />}
             {admin && <Route path="sicherung" element={<BackupSettings desktop={desktop} />} />}

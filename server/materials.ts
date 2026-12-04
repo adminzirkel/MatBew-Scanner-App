@@ -200,6 +200,7 @@ export function listMaterials(db: DB, filter: MaterialFilter = {}): Material[] {
   let rows = (db.prepare(sql).all(...params) as unknown as MaterialRow[]).map(toMaterial);
   if (status === 'available') rows = rows.filter((m) => m.status === 'active' && availableQty(m) > 0);
   // Ausgegeben (MAL) bzw. verliehen – ein Mengenartikel kann in beiden Listen stehen
+  if (status === 'out') rows = rows.filter((m) => m.issuedQty > 0);
   if (status === 'issued') rows = rows.filter((m) => m.issuedQty - m.loanedQty > 0);
   if (status === 'loan') rows = rows.filter((m) => m.loanedQty > 0);
   if (status === 'reserved') rows = rows.filter((m) => m.reservation);

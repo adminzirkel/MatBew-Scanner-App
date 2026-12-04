@@ -1,14 +1,15 @@
 /**
- * Hinweise zu Datensicherung und Datenschutz (z. B. externe Festplatte fehlt, Sicherung überfällig,
- * BitLocker aus) – in der Kopfleiste und auf der Startseite, damit sie im Alltag auffallen.
+ * Hinweise: Datensicherung und Datenschutz (z. B. externe Festplatte fehlt, Sicherung überfällig,
+ * BitLocker aus), ablaufende Fristen, Vormerkungen und Termine. In der Kopfleiste als ein Feld
+ * „Hinweise“ zum Aufklappen, auf der Startseite ausführlich.
  */
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { CalendarOccurrence, CalendarReservation, CalendarStatus, ReservationsDue, StatusIssue } from '../../shared/types';
 import { shortDate } from '../domain/calendarView';
 import { apiPost, errorText, useApi } from '../lib/api';
 import { useCan } from '../lib/session';
-import { Icon } from './Icons';
+import { Icon, type IconName } from './Icons';
 import { useToast } from './Toast';
 
 /** Ausgabelisten und Leihen, deren Frist bald abläuft bzw. abgelaufen ist. */
@@ -40,92 +41,133 @@ export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; cale
   };
 }
 
-function occurrenceLine(o: CalendarOccurrence): string {
-  return `${shortDate(o.date)}${o.startTime ? ` ${o.startTime} Uhr` : ''}: ${o.title}${o.location ? ` (${o.location})` : ''}`;
-}
-
-/** Termine heute und Erinnerungen an kommende Termine in der Kopfleiste. */
-export function CalendarPill({ calendar }: { calendar: CalendarStatus }) {
-  const { today, reminders } = calendar;
-  if (!today.length && !reminders.length) return null;
-  const first = today[0] ?? reminders[0]!;
-  let text: string;
-  if (today.length === 1) text = `Heute: ${today[0]!.startTime ? `${today[0]!.startTime} ` : ''}${today[0]!.title}`;
-  else if (today.length > 1) text = `${today.length} Termine heute`;
-  else if (reminders.length === 1) text = `${shortDate(first.date)}: ${first.title}`;
-  else text = `${reminders.length} Termine demnächst`;
-  const title = [
-    ...(today.length ? ['Heute:', ...today.map(occurrenceLine)] : []),
-    ...(reminders.length ? ['Erinnerung:', ...reminders.map(occurrenceLine)] : []),
-  ].join('\n');
-  const target = today.length ? '/kalender' : `/kalender?monat=${first.date.slice(0, 7)}&tag=${first.date}`;
-  return (
-    <Link to={target} className="scanner-pill tone-info calendar-pill" title={title}>
-      <Icon name="calendar" size={16} />
-      <span>{text}</span>
-    </Link>
-  );
+/** „Heute: 09:00 Prüfung“ bzw. „Do 10.12.: 09:00 Prüfung“ */
+function occurrenceText(o: CalendarOccurrence, today: boolean): string {
+  return `${today ? 'Heute' : shortDate(o.date)}: ${o.startTime ? `${o.startTime} ` : ''}${o.title}`;
 }
 
 function reservationLine(r: CalendarReservation): string {
-  return `${r.number} (${shortDate(r.plannedDate)}): ${r.lines} ${r.lines === 1 ? 'Zeile' : 'Zeilen'}${r.recipients ? ` an ${r.recipients}` : ''}`;
+  return `${r.number}: ${r.lines} ${r.lines === 1 ? 'Zeile' : 'Zeilen'}${r.recipients ? ` an ${r.recipients}` : ''}`;
 }
 
-/** Vormerkungen in der Kopfleiste: nicht abgeholt, heute und morgen auszugeben. */
-export function ReservationPill({ reservations }: { reservations: ReservationsDue }) {
+export type HintTone = 'error' | 'warn' | 'info';
+
+export interface Hint {
+  key: string;
+  tone: HintTone;
+  icon: IconName;
+  text: string;
+  detail?: string;
+  to: string;
+}
+
+export interface StatusData {
+  issues: StatusIssue[];
+  due: DueCounts;
+  calendar: CalendarStatus;
+  reservations: ReservationsDue;
+}
+
+/** Alle Hinweise für die Kopfleiste, das Wichtigste zuerst. */
+export function buildHints({ issues, due, calendar, reservations }: StatusData, admin: boolean): Hint[] {
+  const hints: Hint[] = [];
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  for (const i of [...issues].sort((a, b) => (a.level === 'error' ? 0 : 1) - (b.level === 'error' ? 0 : 1))) {
+    hints.push({
+      key: `status-${i.id}`,
+      tone: i.level === 'error' ? 'error' : 'warn',
+      icon: i.id.startsWith('bitlocker') || i.id === 'second-unencrypted' ? 'lock' : 'alert',
+      text: i.title,
+      detail: i.detail,
+      to: admin ? '/einstellungen/sicherung' : '/',
+    });
+  }
+  if (due.overdue)
+    hints.push({ key: 'due-overdue', tone: 'error', icon: 'calendar', text: `${n(due.overdue, 'Frist', 'Fristen')} abgelaufen`, detail: 'Ausgabelisten neu unterschreiben bzw. Leihen zurückfordern', to: '/ausgaben?ansicht=ueberfaellig' });
+  if (due.soon)
+    hints.push({ key: 'due-soon', tone: 'warn', icon: 'calendar', text: `${n(due.soon, 'Liste läuft', 'Listen laufen')} bald ab`, detail: 'Neu unterschreiben lassen', to: '/ausgaben?ansicht=laeuftab' });
   const { overdue, today, tomorrow } = reservations;
-  const first = overdue[0] ?? today[0] ?? tomorrow[0];
-  if (!first) return null;
-  const n = (k: number) => `${k} ${k === 1 ? 'Vormerkung' : 'Vormerkungen'}`;
-  const text = overdue.length ? `${n(overdue.length)} nicht ausgegeben` : today.length ? `Heute ${n(today.length)} ausgeben` : `Morgen ${n(tomorrow.length)}`;
-  const title = [
-    ...(overdue.length ? ['Nicht ausgegeben:', ...overdue.map(reservationLine)] : []),
-    ...(today.length ? ['Heute:', ...today.map(reservationLine)] : []),
-    ...(tomorrow.length ? ['Morgen:', ...tomorrow.map(reservationLine)] : []),
-  ].join('\n');
-  const all = [...overdue, ...today, ...tomorrow];
-  return (
-    <Link
-      to={all.length === 1 ? `/vormerkungen/${first.id}` : '/vormerkungen'}
-      className={`scanner-pill tone-${overdue.length ? 'warn' : 'info'} reservation-pill`}
-      title={title}
-    >
-      <Icon name="bookmark" size={16} />
-      <span>{text}</span>
-    </Link>
-  );
+  const target = (list: CalendarReservation[]) => (list.length === 1 ? `/vormerkungen/${list[0]!.id}` : '/vormerkungen');
+  if (overdue.length)
+    hints.push({ key: 'res-overdue', tone: 'warn', icon: 'bookmark', text: `${n(overdue.length, 'Vormerkung', 'Vormerkungen')} nicht ausgegeben`, detail: overdue.map(reservationLine).join(' · '), to: target(overdue) });
+  if (today.length)
+    hints.push({ key: 'res-today', tone: 'info', icon: 'bookmark', text: `Heute ${n(today.length, 'Vormerkung', 'Vormerkungen')} ausgeben`, detail: today.map(reservationLine).join(' · '), to: target(today) });
+  if (tomorrow.length)
+    hints.push({ key: 'res-tomorrow', tone: 'info', icon: 'bookmark', text: `Morgen ${n(tomorrow.length, 'Vormerkung', 'Vormerkungen')}`, detail: tomorrow.map(reservationLine).join(' · '), to: target(tomorrow) });
+  for (const o of calendar.today)
+    hints.push({ key: `cal-${o.eventId}-${o.occurrence}`, tone: 'info', icon: 'calendar', text: occurrenceText(o, true), detail: o.location || undefined, to: '/kalender' });
+  for (const o of calendar.reminders)
+    hints.push({
+      key: `rem-${o.eventId}-${o.occurrence}`,
+      tone: 'info',
+      icon: 'calendar',
+      text: occurrenceText(o, false),
+      detail: ['Erinnerung', o.location].filter(Boolean).join(' · '),
+      to: `/kalender?monat=${o.date.slice(0, 7)}&tag=${o.date}`,
+    });
+  return hints;
 }
 
-/** Erinnerung in der Kopfleiste: Ausgabelisten neu unterschreiben, Leihen zurückfordern. */
-export function DuePill({ due }: { due: DueCounts }) {
-  const total = due.soon + due.overdue;
-  if (!total) return null;
-  const text = due.overdue
-    ? `${due.overdue} ${due.overdue === 1 ? 'Frist' : 'Fristen'} abgelaufen`
-    : `${due.soon} ${due.soon === 1 ? 'Liste läuft' : 'Listen laufen'} ab`;
-  return (
-    <Link
-      to="/ausgaben?ansicht=laeuftab"
-      className={`scanner-pill tone-${due.overdue ? 'error' : 'warn'}`}
-      title={`${due.overdue} abgelaufen, ${due.soon} laufen bald ab – Ausgabelisten neu unterschreiben bzw. Leihen zurückfordern`}
-    >
-      <Icon name="calendar" size={16} />
-      <span>{text}</span>
-    </Link>
-  );
-}
+/** Ein Feld „Hinweise“ in der Kopfleiste: Anzahl und Aufklappliste (Datensicherung, Fristen, Vormerkungen, Termine). */
+export function HintsMenu({ status }: { status: StatusData }) {
+  const admin = useCan('admin');
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const hints = buildHints(status, admin);
+  const tone: HintTone | 'none' = hints.some((h) => h.tone === 'error') ? 'error' : hints.some((h) => h.tone === 'warn') ? 'warn' : hints.length ? 'info' : 'none';
 
-/** Kurzer Hinweis in der Kopfleiste. */
-export function StatusPill() {
-  const { issues } = useStatusIssues();
-  if (!issues.length) return null;
-  const error = issues.some((i) => i.level === 'error');
-  const backup = issues.some((i) => !i.id.startsWith('bitlocker'));
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  // ein einzelner Hinweis steht direkt in der Kopfleiste, mehrere als Anzahl
+  const label = hints.length === 0 ? 'Keine Hinweise' : hints.length === 1 ? hints[0]!.text : `${hints.length} Hinweise`;
   return (
-    <Link to="/" className={`scanner-pill tone-${error ? 'error' : 'warn'}`} title={issues.map((i) => `${i.title}: ${i.detail}`).join('\n')}>
-      <Icon name="alert" size={16} />
-      <span>{backup ? 'Datensicherung prüfen' : 'Datenschutz prüfen'}</span>
-    </Link>
+    <div className="hints" ref={box}>
+      <button
+        type="button"
+        className={`scanner-pill hints-btn tone-${tone === 'none' ? 'muted' : tone}`}
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-haspopup="true"
+        aria-label={`Hinweise: ${label}`}
+        title={hints.map((h) => h.text).join('\n') || 'Keine Hinweise'}
+      >
+        <Icon name="bell" size={16} />
+        <span className="hints-label">{label}</span>
+      </button>
+      {open && (
+        <div className="hints-panel" role="menu" aria-label="Hinweise">
+          {hints.length === 0 ? (
+            <p className="muted small hints-empty">Keine Hinweise – alles erledigt.</p>
+          ) : (
+            <ul>
+              {hints.map((h) => (
+                <li key={h.key}>
+                  <Link to={h.to} className={`hint hint-${h.tone}`} role="menuitem" onClick={() => setOpen(false)}>
+                    <Icon name={h.icon} size={16} />
+                    <span>
+                      <strong>{h.text}</strong>
+                      {h.detail && <small>{h.detail}</small>}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

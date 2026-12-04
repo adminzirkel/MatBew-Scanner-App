@@ -7,7 +7,7 @@
  * lassen sich korrigieren; Mengenkorrekturen buchen den Bestand mit.
  *
  * Eine Leihe (kind = 'loan') funktioniert genauso, bekommt aber eigene Nummern (Präfix „L-“), einen
- * Leihschein statt der Ausgabeliste und braucht Entleiher und Rückgabedatum.
+ * eigenen Nummernkreis und braucht Entleiher und Rückgabedatum (gedruckt wird ebenfalls die Ausgabeliste).
  *
  * Eine Materialausgabeliste gilt sechs Wochen (Einstellung `issueDueWeeks`). Danach wird sie neu
  * unterschrieben: Die gewählten offenen Zeilen wandern in eine neue Liste (`renewIssue`).
@@ -332,7 +332,7 @@ export interface LineInput {
 }
 
 export interface IssueInput {
-  /** Ausgabe mit Materialausgabeliste oder Leihe (Leihschein). */
+  /** Ausgabe mit Materialausgabeliste oder Leihe (mit Rückgabedatum). */
   kind: IssueKind;
   unitName: string;
   dueAt: string | null;
@@ -1042,6 +1042,7 @@ export function dashboard(db: DB, today = todayIso()): DashboardData {
       available: materials.filter((m) => m.status === 'active' && availableQty(m) > 0).length,
       issued: materials.filter((m) => m.issuedQty - m.loanedQty > 0).length,
       loaned: materials.filter((m) => m.loanedQty > 0).length,
+      out: materials.filter((m) => m.issuedQty > 0).length,
       overdue: overdueIssues.size,
       dueSoon: due.filter((d) => !d.overdue).length,
       unavailable: materials.filter((m) => m.status === 'repair').length,
@@ -1052,7 +1053,6 @@ export function dashboard(db: DB, today = todayIso()): DashboardData {
     },
     openLines: openLines.slice(0, 200),
     due: due.slice(0, 50),
-    recent: listMovements(db, { limit: 15 }),
     attention: attention.slice(0, 50),
   };
 }

@@ -39,7 +39,7 @@ export interface GridChange {
 }
 
 const FIELDS: GridField[] = ['quantity', 'sheetName', 'sheetNumber', 'recipient', 'sheetDate'];
-/** Leihe: ein Entleiher für den ganzen Leihschein, deshalb keine Empfängerspalte. */
+/** Leihe: ein Entleiher für die ganze Liste, deshalb keine Empfängerspalte. */
 const LOAN_FIELDS: GridField[] = ['quantity', 'sheetName', 'sheetNumber', 'sheetDate'];
 const SUGGESTIONS_ID = 'recipient-suggestions';
 
@@ -69,7 +69,7 @@ export function SheetGrid({
   onChange: (changes: GridChange[]) => void;
   suggestions: string[];
   showStatus?: boolean;
-  /** Leihschein statt Ausgabeliste: ohne Empfängerspalte. */
+  /** Leihe: ohne Empfängerspalte (Entleiher steht oben). */
   loan?: boolean;
   /** Weitere Aktionen für markierte Zeilen (z. B. entfernen). */
   selectionActions?: (keys: number[], clear: () => void) => ReactNode;

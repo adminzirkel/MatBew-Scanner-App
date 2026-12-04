@@ -1,6 +1,6 @@
 import { materialIdent } from '../../shared/materialInfo';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { NavLink, useNavigate } from 'react-router';
+import { NavLink, useLocation, useNavigate } from 'react-router';
 import { ROLE_LABELS, type ScanLookup } from '../../shared/types';
 import { apiGet, errorText } from '../lib/api';
 import { useCan, useSession } from '../lib/session';
@@ -8,7 +8,8 @@ import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { CameraPanel } from './CameraPanel';
 import { Icon, type IconName } from './Icons';
 import { Modal } from './Modal';
-import { CalendarPill, DuePill, ReservationPill, StatusPill, useStatusIssues } from './StatusIssues';
+import { OVERVIEW_PATHS } from './OverviewTabs';
+import { HintsMenu, useStatusIssues } from './StatusIssues';
 import { useToast } from './Toast';
 import { toggleTheme, useTheme } from '../lib/theme';
 
@@ -18,25 +19,22 @@ interface NavItem {
   icon: IconName;
   staff?: boolean;
   end?: boolean;
+  /** Weitere Pfade, bei denen der Punkt markiert ist (Reiter darunter). */
+  match?: string[];
 }
 
 const NAV: { title?: string; items: NavItem[] }[] = [
   {
     items: [
-      { to: '/', label: 'Übersicht', icon: 'dashboard', end: true },
+      { to: '/', label: 'Startseite', icon: 'dashboard', end: true },
       { to: '/kalender', label: 'Kalender', icon: 'calendar' },
     ],
   },
   {
     title: 'Ausgabe',
     items: [
-      { to: '/ausgabe', label: 'Material ausgeben', icon: 'issue', staff: true },
-      { to: '/leihe', label: 'Material verleihen', icon: 'loan', staff: true },
-      { to: '/vormerkungen', label: 'Vormerkungen', icon: 'bookmark' },
-      { to: '/ruecknahme', label: 'Rücknahme', icon: 'return', staff: true },
-      { to: '/ausgaben', label: 'Ausgabelisten', icon: 'list' },
-      { to: '/empfaenger', label: 'Offen je Empfänger', icon: 'user' },
-      { to: '/bewegungen', label: 'Bewegungen', icon: 'history' },
+      { to: '/ausgabe', label: 'Ausgabe & Rücknahme', icon: 'issue', staff: true },
+      { to: '/ausgaben', label: 'Übersichten', icon: 'list', match: OVERVIEW_PATHS },
     ],
   },
   {
@@ -45,7 +43,6 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/material', label: 'Material', icon: 'box' },
       { to: '/pruefungen', label: 'Prüfungen', icon: 'inspect' },
       { to: '/werkstatt', label: 'Werkstatt', icon: 'wrench' },
-      { to: '/etiketten', label: 'Etiketten', icon: 'tag' },
       { to: '/inventur', label: 'Inventur', icon: 'clipboard' },
     ],
   },
@@ -103,9 +100,11 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
   const [search, setSearch] = useState('');
   const { portChoice, choosePort, cameraOpen, setCameraOpen } = useScanner();
   const theme = useTheme();
-  const { due, calendar, reservations } = useStatusIssues();
+  const { issues, due, calendar, reservations } = useStatusIssues();
   const dueTotal = due.soon + due.overdue;
   const reservationsNow = reservations.overdue.length + reservations.today.length;
+  const { pathname } = useLocation();
+  const matches = (it: NavItem) => it.match?.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ?? false;
 
   useScanHandler((scan) => void lookup(scan.raw));
 
@@ -137,7 +136,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
               <div key={i} className="nav-group">
                 {group.title && <div className="nav-title">{group.title}</div>}
                 {items.map((it) => (
-                  <NavLink key={it.to} to={it.to} end={it.end} className="nav-link">
+                  <NavLink key={it.to} to={it.to} end={it.end} className={({ isActive }) => `nav-link${isActive || matches(it) ? ' active' : ''}`}>
                     <Icon name={it.icon} />
                     <span>{it.label}</span>
                     {it.to === '/kalender' && calendar.today.length > 0 && (
@@ -145,14 +144,12 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
                         {calendar.today.length}
                       </span>
                     )}
-                    {it.to === '/vormerkungen' && reservationsNow > 0 && (
-                      <span className={`nav-badge ${reservations.overdue.length ? 'warn' : 'info'}`} title="Vormerkungen heute auszugeben">
-                        {reservationsNow}
-                      </span>
-                    )}
-                    {it.to === '/ausgaben' && dueTotal > 0 && (
-                      <span className={`nav-badge ${due.overdue ? 'danger' : ''}`} title="Fristen laufen ab">
-                        {dueTotal}
+                    {it.to === '/ausgaben' && dueTotal + reservationsNow > 0 && (
+                      <span
+                        className={`nav-badge ${due.overdue ? 'danger' : ''}`}
+                        title={[dueTotal && `${dueTotal} Fristen laufen ab`, reservationsNow && `${reservationsNow} Vormerkungen heute auszugeben`].filter(Boolean).join(', ')}
+                      >
+                        {dueTotal + reservationsNow}
                       </span>
                     )}
                   </NavLink>
@@ -193,10 +190,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
             />
           </form>
           <div className="topbar-right">
-            <ReservationPill reservations={reservations} />
-            <CalendarPill calendar={calendar} />
-            <DuePill due={due} />
-            <StatusPill />
+            <HintsMenu status={{ issues, due, calendar, reservations }} />
             <ScannerIndicator />
             <button
               type="button"
