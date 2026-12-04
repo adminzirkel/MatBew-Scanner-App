@@ -278,11 +278,24 @@ function IssueDetail({ id }: { id: string }) {
             {issue.unitName && <>{issue.unitName} · </>}
             {issue.recipients ? <>an {issue.recipients} · </> : null}
             {formatDateTime(issue.issuedAt)} durch {issue.issuedBy}
-            {issue.renewedFrom && (
+            {issue.renewedFromAll.length > 0 ? (
               <>
                 {' '}
-                · neu unterschrieben aus <Link to={`/ausgaben/${issue.renewedFrom}`}>{issue.renewedFromNumber}</Link>
+                · {issue.renewedFromAll.length > 1 ? 'zusammengefasst aus ' : 'neu unterschrieben aus '}
+                {issue.renewedFromAll.map((p, n) => (
+                  <span key={p.id}>
+                    {n > 0 && ', '}
+                    <Link to={`/ausgaben/${p.id}`}>{p.number}</Link>
+                  </span>
+                ))}
               </>
+            ) : (
+              issue.renewedFrom && (
+                <>
+                  {' '}
+                  · neu unterschrieben aus <Link to={`/ausgaben/${issue.renewedFrom}`}>{issue.renewedFromNumber}</Link>
+                </>
+              )
             )}
           </>
         }
@@ -435,7 +448,7 @@ function IssueDetail({ id }: { id: string }) {
       {editInfo && <InfoDialog issue={issue} onClose={() => setEditInfo(false)} />}
       {renewing && (
         <RenewDialog
-          issue={issue}
+          issues={[issue]}
           onClose={() => setRenewing(false)}
           onDone={(next) => {
             setRenewing(false);
@@ -526,13 +539,21 @@ function InfoDialog({ issue, onClose }: { issue: Issue; onClose: () => void }) {
  * Ausgabeliste übernommen (gleiches Material, gleiche Empfänger, gleiches Zubehör). Die alte Liste
  * vermerkt bei diesen Zeilen, wohin sie übertragen wurden.
  */
-function RenewDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => void; onDone: (next: Issue) => void }) {
+/**
+ * Neu unterschreiben: offene Zeilen einer oder mehrerer Materialausgabelisten in eine neue Liste
+ * übernehmen. Bei mehreren Listen werden sie so zusammengefasst; die erste liefert die Einheit.
+ */
+export function RenewDialog({ issues: given, onClose, onDone }: { issues: Issue[]; onClose: () => void; onDone: (next: Issue) => void }) {
   const toast = useToast();
+  // älteste Liste zuerst (Reihenfolge der Zeilen in der neuen Liste)
+  const issues = [...given].sort((a, b) => a.id - b.id);
   const { meta } = useSession();
-  const open = issue.lines.filter(lineOpen);
-  const [selected, setSelected] = useState(() => new Set(open.map((l) => l.id)));
+  const base = issues[0]!;
+  const merge = issues.length > 1;
+  const open = issues.flatMap((i) => i.lines.filter(lineOpen).map((l) => ({ line: l, issue: i })));
+  const [selected, setSelected] = useState(() => new Set(open.map((o) => o.line.id)));
   const [dueAt, setDueAt] = useState(todayIso((meta.settings.issueDueWeeks ?? 6) * 7));
-  const [unitName, setUnitName] = useState(issue.unitName);
+  const [unitName, setUnitName] = useState(base.unitName);
   const [busy, setBusy] = useState(false);
   const toggle = (lineId: number, on: boolean) =>
     setSelected((s) => {
@@ -544,7 +565,10 @@ function RenewDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => 
   const submit = async () => {
     setBusy(true);
     try {
-      const next = await apiPost<Issue>(`/issues/${issue.id}/renew`, { lineIds: open.filter((l) => selected.has(l.id)).map((l) => l.id), dueAt: dueAt || null, unitName });
+      const body = { lineIds: open.filter((o) => selected.has(o.line.id)).map((o) => o.line.id), dueAt: dueAt || null, unitName };
+      const next = merge
+        ? await apiPost<Issue>('/issues/renew', { ...body, issueIds: issues.map((i) => i.id) })
+        : await apiPost<Issue>(`/issues/${base.id}/renew`, body);
       toast(`Neue Ausgabeliste ${next.number} angelegt.`);
       onDone(next);
     } catch (err) {
@@ -553,9 +577,10 @@ function RenewDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => 
       setBusy(false);
     }
   };
+  const numbers = issues.map((i) => i.number).join(', ');
   return (
     <Modal
-      title={`Neu unterschreiben – ${issue.number}`}
+      title={merge ? `Listen zusammenfassen – ${numbers}` : `Neu unterschreiben – ${base.number}`}
       onClose={onClose}
       wide
       footer={
@@ -570,8 +595,9 @@ function RenewDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => 
       }
     >
       <p className="small muted">
-        Das gewählte Material wird in eine neue Ausgabeliste übernommen, die die Empfänger neu unterschreiben. In dieser Liste ({issue.number}) werden die
-        Zeilen als „neu unterschrieben“ abgeschlossen. Nicht gewähltes Material bleibt hier offen.
+        {merge
+          ? `Das gewählte Material aus ${issues.length} Listen wird in eine gemeinsame neue Ausgabeliste übernommen, die die Empfänger neu unterschreiben. In den bisherigen Listen werden die Zeilen als „neu unterschrieben“ abgeschlossen. Nicht gewähltes Material bleibt dort offen.`
+          : `Das gewählte Material wird in eine neue Ausgabeliste übernommen, die die Empfänger neu unterschreiben. In dieser Liste (${base.number}) werden die Zeilen als „neu unterschrieben“ abgeschlossen. Nicht gewähltes Material bleibt hier offen.`}
       </p>
       <div className="form-grid">
         <label className="field">
@@ -590,10 +616,11 @@ function RenewDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => 
               <input
                 type="checkbox"
                 checked={selected.size === open.length}
-                onChange={(e) => setSelected(new Set(e.target.checked ? open.map((l) => l.id) : []))}
+                onChange={(e) => setSelected(new Set(e.target.checked ? open.map((o) => o.line.id) : []))}
                 aria-label="Alle Zeilen"
               />
             </th>
+            {merge && <th>Liste</th>}
             <th>Material</th>
             <th>Empfänger</th>
             <th className="num">Menge</th>
@@ -601,11 +628,12 @@ function RenewDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => 
           </tr>
         </thead>
         <tbody>
-          {open.map((l) => (
+          {open.map(({ line: l, issue: i }) => (
             <tr key={l.id} className={selected.has(l.id) ? 'selected' : ''}>
               <td className="check-col">
                 <input type="checkbox" checked={selected.has(l.id)} onChange={(e) => toggle(l.id, e.target.checked)} aria-label={`${l.sheetNumber || l.materialName} übernehmen`} />
               </td>
+              {merge && <td className="mono nowrap small">{i.number}</td>}
               <td>
                 <div className="cell-main">{l.sheetName || l.materialName}</div>
                 <div className="cell-sub">{l.sheetNumber || l.materialNumber}</div>

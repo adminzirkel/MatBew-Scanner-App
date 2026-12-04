@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LABEL_PRESETS, labelValues } from '../shared/labelLayout';
 import { addInterval, intervalLabel, materialIdent } from '../shared/materialInfo';
-import type { AccessoryType, DashboardData, InspectionType, Issue, LoginResult, Material, MaterialDetail, MaterialInspection, Meta, Vehicle } from '../shared/types';
+import type { AccessoryType, DashboardData, InspectionType, Issue, LoginResult, Material, MaterialDetail, MaterialInspection, Meta, OpenLine, Vehicle } from '../shared/types';
 import { Core, DB_FILE } from './core';
 import { MIGRATIONS, openDatabase, schemaVersion } from './db';
 import { accessoryText } from './issues';
@@ -326,5 +326,69 @@ describe('Frequenzspeicher und neu unterschreiben', () => {
     expect(dash.due.map((d) => [d.number, d.openLines])).toEqual([[old.number, 1]]);
     await call('POST', `/issues/${old.id}/renew`, { lineIds: [old.lines[2]!.id], dueAt: '2026-12-08' }, t);
     expect((await call<Issue>('GET', `/issues/${old.id}`, undefined, t)).closedAt).not.toBeNull();
+  });
+
+  it('fasst mehrere Listen zu einer neuen Liste zusammen', async () => {
+    const t = await setup();
+    const { fsp, a, b, lamp } = await radios(t);
+    const first = await call<Issue>(
+      'POST',
+      '/issues',
+      { unitName: '1./Beispielbataillon 1', lines: [{ materialId: a.id, recipient: 'OFw Krüger', accessories: [{ typeId: fsp.id, qty: 2 }] }, { materialId: lamp.id, recipient: 'OFw Krüger' }] },
+      t,
+    );
+    const second = await call<Issue>('POST', '/issues', { unitName: '2./Beispielbataillon 1', lines: [{ materialId: b.id, recipient: 'Gefr Wagner' }] }, t);
+    const loan = await call<Issue>('POST', '/issues', { kind: 'loan', dueAt: '2030-01-01', lines: [{ materialId: (await call<Material[]>('POST', '/materials', { name: 'Fernglas', serialNumber: 'FG-1' }, t))[0]!.id, recipient: 'Herr Test' }] }, t);
+    // Leihen nicht; Zeilen nur aus den genannten Listen
+    await expect(call('POST', '/issues/renew', { lineIds: [loan.lines[0]!.id] }, t)).rejects.toThrow(/Nur Materialausgabelisten/);
+    await expect(call('POST', '/issues/renew', { issueIds: [first.id], lineIds: [second.lines[0]!.id] }, t)).rejects.toThrow(/nicht gefunden/);
+
+    const merged = await call<Issue>(
+      'POST',
+      '/issues/renew',
+      { issueIds: [second.id, first.id], lineIds: [second.lines[0]!.id, first.lines[0]!.id] },
+      t,
+    );
+    expect(merged).toMatchObject({ renewedFrom: second.id, unitName: '2./Beispielbataillon 1' });
+    expect(merged.renewedFromAll.map((i) => i.number)).toEqual([first.number, second.number]);
+    expect(merged.lines.map((l) => [l.sheetNumber, l.recipient, accessoryText(l.accessories)])).toEqual([
+      ['FNR-2', 'Gefr Wagner', ''],
+      ['FNR-1', 'OFw Krüger', '2 FSP'],
+    ]);
+    // zweite Liste vollständig übernommen, in der ersten bleibt die Stirnlampe offen
+    expect((await call<Issue>('GET', `/issues/${second.id}`, undefined, t)).closedAt).not.toBeNull();
+    const rest = await call<Issue>('GET', `/issues/${first.id}`, undefined, t);
+    expect(rest.closedAt).toBeNull();
+    expect(rest.lines.map((l) => l.transferredNumber)).toEqual([merged.number, '']);
+    expect((await call<MaterialDetail>('GET', `/materials/${a.id}`, undefined, t)).movements[0]).toMatchObject({ type: 'renew', note: `aus ${first.number} mit 2 FSP` });
+  });
+
+  it('zeigt offenes Material je Empfänger über alle Listen und Leihen', async () => {
+    const t = await setup();
+    const { fsp, a, b, lamp } = await radios(t);
+    await call<Issue>('POST', '/issues', { dueAt: '2020-01-01', lines: [{ materialId: a.id, recipient: 'OFw Krüger', accessories: [{ typeId: fsp.id, qty: 1 }] }, { materialId: b.id, recipient: 'Gefr Wagner' }] }, t);
+    const loan = await call<Issue>('POST', '/issues', { kind: 'loan', dueAt: '2099-01-01', lines: [{ materialId: lamp.id, recipient: ' ofw krüger ' }] }, t);
+    expect(await call('GET', '/recipients/open', undefined, t)).toEqual([
+      { recipient: 'Gefr Wagner', lines: 1, issues: 1, overdue: 1 },
+      { recipient: expect.stringMatching(/krüger/i), lines: 2, issues: 2, overdue: 1 },
+    ]);
+    const open = await call<OpenLine[]>('GET', `/open-lines?recipient=${encodeURIComponent('OFW KRÜGER')}`, undefined, t);
+    expect(open.map((l) => [l.sheetNumber, l.issueKind])).toEqual([
+      ['FNR-1', 'issue'],
+      ['6230-1', 'loan'],
+    ]);
+    await call('POST', '/returns', { items: [{ lineId: loan.lines[0]!.id }] }, t);
+    expect((await call<OpenLine[]>('GET', '/open-lines?recipient=OFw%20Kr%C3%BCger', undefined, t)).length).toBe(1);
+  });
+
+  it('kennt Sätze (SE) neben Einzelstücken (EA) und druckt die Einheit auf die Liste', async () => {
+    const t = await setup();
+    const [set] = await call<Material[]>('POST', '/materials', { name: 'Werkzeugsatz Kfz', kind: 'single', unit: 'Satz', supplyNumber: '5180-12-345-6789' }, t);
+    expect(set).toMatchObject({ kind: 'single', unit: 'SE', quantity: 1 });
+    // Einzelstücke haben nur EA oder SE
+    const [single] = await call<Material[]>('POST', '/materials', { name: 'Funkgerät', unit: 'Paar', serialNumber: 'FNR-9' }, t);
+    expect(single!.unit).toBe('EA');
+    const issue = await call<Issue>('POST', '/issues', { lines: [{ materialId: set!.id, recipient: 'Uffz Test' }] }, t);
+    expect(issue.lines[0]).toMatchObject({ unit: 'SE', quantity: 1 });
   });
 });

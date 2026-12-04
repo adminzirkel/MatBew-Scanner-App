@@ -30,6 +30,7 @@ import {
   type Movement,
   type MovementType,
   type OpenLine,
+  type OpenRecipient,
 } from '../shared/types';
 import { addMovement, audit, getSettings, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
@@ -126,6 +127,7 @@ function toIssue(r: IssueRow, lines: IssueLine[]): Issue {
     closedAt: r.closed_at,
     renewedFrom: r.renewed_from ?? null,
     renewedFromNumber: r.renewed_from_number ?? '',
+    renewedFromAll: [],
     lines,
   };
 }
@@ -138,7 +140,12 @@ export function getIssue(db: DB, id: number): Issue {
   const row = db.prepare(`${ISSUE_SELECT} WHERE i.id = ?`).get(id) as IssueRow | undefined;
   if (!row) throw notFound('Ausgabe nicht gefunden.');
   const lines = (db.prepare(`SELECT ${LINE_COLS} FROM issue_lines l WHERE l.issue_id = ? ORDER BY l.id`).all(id) as unknown as LineRow[]).map(toLine);
-  return toIssue(row, lines);
+  const issue = toIssue(row, lines);
+  // Zusammengefasst: alle Listen, deren Zeilen hierher übernommen wurden
+  issue.renewedFromAll = db
+    .prepare('SELECT DISTINCT i.id, i.number FROM issue_lines l JOIN issues i ON i.id = l.issue_id WHERE l.transferred_to = ? ORDER BY i.id')
+    .all(id) as { id: number; number: string }[];
+  return issue;
 }
 
 export interface IssueFilter {
@@ -193,13 +200,16 @@ export function listIssues(db: DB, filter: IssueFilter = {}): Issue[] {
   return rows.map((r) => toIssue(r, byIssue.get(r.id) ?? []));
 }
 
-export function openLinesFor(db: DB, filter: { materialId?: number; search?: string; limit?: number } = {}): OpenLine[] {
+export function openLinesFor(db: DB, filter: { materialId?: number; search?: string; recipient?: string; limit?: number } = {}): OpenLine[] {
   const where = ['l.consumed = 0', 'l.returned_qty < l.quantity'];
   const params: (string | number)[] = [];
   if (filter.materialId) {
     where.push('l.material_id = ?');
     params.push(filter.materialId);
   }
+  // genau dieser Empfänger (Groß-/Kleinschreibung egal, auch bei Umlauten), über alle Listen und Leihen
+  const recipient = recipientKey(filter.recipient ?? '');
+  if (recipient) where.push(`l.recipient != ''`);
   for (const term of (filter.search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5)) {
     const p = likePattern(term);
     where.push(`(l.recipient LIKE ? ESCAPE '\\' OR i.number LIKE ? ESCAPE '\\' OR l.material_number LIKE ? ESCAPE '\\'
@@ -214,7 +224,34 @@ export function openLinesFor(db: DB, filter: { materialId?: number; search?: str
        ORDER BY (i.due_at IS NULL), i.due_at, i.issued_at, l.id LIMIT ?`,
     )
     .all(...params) as unknown as (LineRow & { issue_number: string; issue_kind: IssueKind; issued_at: string; due_at: string | null })[];
-  return rows.map((r) => ({ ...toLine(r), issueNumber: r.issue_number, issueKind: r.issue_kind, issuedAt: r.issued_at, dueAt: r.due_at }));
+  return rows
+    .filter((r) => !recipient || recipientKey(r.recipient) === recipient)
+    .map((r) => ({ ...toLine(r), issueNumber: r.issue_number, issueKind: r.issue_kind, issuedAt: r.issued_at, dueAt: r.due_at }));
+}
+
+/** Empfänger vergleichen: ohne Leerzeichen am Rand, Groß-/Kleinschreibung egal. */
+const recipientKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de');
+
+/** Empfänger mit offenem Material (für „Offen je Empfänger“), alphabetisch. */
+export function openRecipients(db: DB, today = todayIso()): OpenRecipient[] {
+  const rows = db
+    .prepare(
+      `SELECT l.recipient, l.issue_id, i.due_at FROM issue_lines l JOIN issues i ON i.id = l.issue_id
+       WHERE l.consumed = 0 AND l.returned_qty < l.quantity AND TRIM(l.recipient) != '' ORDER BY l.id`,
+    )
+    .all() as { recipient: string; issue_id: number; due_at: string | null }[];
+  const groups = new Map<string, { recipient: string; lines: number; issues: Set<number>; overdue: number }>();
+  for (const r of rows) {
+    const key = recipientKey(r.recipient);
+    const g = groups.get(key) ?? { recipient: r.recipient.trim().replace(/\s+/g, ' '), lines: 0, issues: new Set<number>(), overdue: 0 };
+    g.lines++;
+    g.issues.add(r.issue_id);
+    if (r.due_at && r.due_at < today) g.overdue++;
+    groups.set(key, g);
+  }
+  return [...groups.values()]
+    .map((g) => ({ recipient: g.recipient, lines: g.lines, issues: g.issues.size, overdue: g.overdue }))
+    .sort((a, b) => a.recipient.localeCompare(b.recipient, 'de'));
 }
 
 /** Frühere Empfänger als Vorschläge (neueste zuerst). */
@@ -674,8 +711,10 @@ export function removeLine(ctx: Ctx, issueId: number, lineId: number): Issue {
 // ---------------------------------------------------------------------------
 
 export interface RenewInput {
-  /** Offene Zeilen, die in die neue Liste übernommen werden. */
+  /** Offene Zeilen, die in die neue Liste übernommen werden (auch aus mehreren Listen). */
   lineIds: number[];
+  /** Listen, aus denen die Zeilen stammen dürfen; die erste liefert Einheit und Zweck. */
+  issueIds?: number[];
   /** Neue Frist; fehlt: Standardfrist ab heute. */
   dueAt?: string | null;
   unitName?: string;
@@ -684,22 +723,38 @@ export interface RenewInput {
 }
 
 /**
- * Materialausgabeliste neu unterschreiben: Die gewählten offenen Zeilen werden mit Empfänger, Menge und
+ * Neu unterschreiben (z. B. nach Ablauf der Frist): Die gewählten offenen Zeilen werden mit Menge und
  * Zubehör in eine neue Liste (neue Nummer, Datum heute) übernommen. Auf der alten Liste gelten sie als
  * übertragen. Nicht gewählte Zeilen bleiben auf der alten Liste offen.
  */
 export function renewIssue(ctx: Ctx, id: number, input: RenewInput): Issue {
+  return renewLines(ctx, { ...input, issueIds: [id] });
+}
+
+/**
+ * Wie renewIssue, aber die Zeilen dürfen aus mehreren Materialausgabelisten stammen: Die Listen werden
+ * so zu einer neuen Liste zusammengefasst.
+ */
+export function renewLines(ctx: Ctx, input: RenewInput): Issue {
   return transaction(ctx.db, () => {
-    const old = getIssue(ctx.db, id);
-    if (old.kind !== 'issue') throw badRequest('Nur Materialausgabelisten werden neu unterschrieben.');
     const ids = [...new Set(input.lineIds)];
     if (!ids.length) throw badRequest('Bitte mindestens eine Zeile auswählen.');
+    const sources = new Map<number, Issue>();
     const lines = ids.map((lineId) => {
-      const l = old.lines.find((x) => x.id === lineId);
-      if (!l) throw notFound('Zeile nicht gefunden.');
+      const row = ctx.db.prepare('SELECT issue_id FROM issue_lines WHERE id = ?').get(lineId) as { issue_id: number } | undefined;
+      if (!row) throw notFound('Zeile nicht gefunden.');
+      if (input.issueIds && !input.issueIds.includes(row.issue_id)) throw notFound('Zeile nicht gefunden.');
+      let issue = sources.get(row.issue_id);
+      if (!issue) {
+        issue = getIssue(ctx.db, row.issue_id);
+        if (issue.kind !== 'issue') throw badRequest('Nur Materialausgabelisten werden neu unterschrieben.');
+        sources.set(issue.id, issue);
+      }
+      const l = issue.lines.find((x) => x.id === lineId)!;
       if (lineOpenQty(l) <= 0) throw conflict(`${l.sheetNumber || l.materialName} ist nicht mehr offen.`);
-      return l;
+      return { l, issue };
     });
+    const base = (input.issueIds?.length ? sources.get(input.issueIds[0]!) : undefined) ?? lines[0]!.issue;
     const settings = getSettings(ctx.db);
     const at = nowIso();
     const today = todayIso(new Date(at));
@@ -715,13 +770,13 @@ export function renewIssue(ctx: Ctx, id: number, input: RenewInput): Issue {
         )
         .run(
           number,
-          input.unitName ?? old.unitName,
+          input.unitName ?? base.unitName,
           at,
           ctx.userName,
           input.dueAt === undefined || input.dueAt === null ? defaultIssueDue(ctx.db, today) : input.dueAt,
-          input.purpose ?? old.purpose,
+          input.purpose ?? base.purpose,
           input.note ?? '',
-          old.id,
+          base.id,
         ).lastInsertRowid,
     );
     const insert = ctx.db.prepare(
@@ -729,23 +784,22 @@ export function renewIssue(ctx: Ctx, id: number, input: RenewInput): Issue {
          recipient, sheet_name, sheet_number, sheet_date, accessories)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     );
-    for (const l of lines) {
+    const transfer = ctx.db.prepare(
+      `UPDATE issue_lines SET returned_qty = quantity, returned_at = ?, transferred_to = ?, return_note = ?, accessories = ? WHERE id = ?`,
+    );
+    for (const { l, issue } of lines) {
       const open = lineOpenQty(l);
       const accessories = l.accessories
         .map((a) => ({ ...a, qty: a.qty - a.returned, returned: 0 }))
         .filter((a) => a.qty > 0);
       insert.run(newId, l.materialId, l.materialNumber, l.materialName, l.serialNumber, l.unit, open, l.recipient, l.sheetName, l.sheetNumber, today, JSON.stringify(accessories));
-      ctx.db
-        .prepare(
-          `UPDATE issue_lines SET returned_qty = quantity, returned_at = ?, transferred_to = ?, return_note = ?, accessories = ? WHERE id = ?`,
-        )
-        .run(
-          at,
-          newId,
-          [l.returnNote, `Neu unterschrieben: ${number}`].filter(Boolean).join(' | ').slice(0, 2000),
-          JSON.stringify(l.accessories.map((a) => ({ ...a, returned: a.qty }))),
-          l.id,
-        );
+      transfer.run(
+        at,
+        newId,
+        [l.returnNote, `Neu unterschrieben: ${number}`].filter(Boolean).join(' | ').slice(0, 2000),
+        JSON.stringify(l.accessories.map((a) => ({ ...a, returned: a.qty }))),
+        l.id,
+      );
       addMovement(ctx, {
         type: 'renew',
         materialId: l.materialId,
@@ -755,13 +809,20 @@ export function renewIssue(ctx: Ctx, id: number, input: RenewInput): Issue {
         recipient: l.recipient,
         issueId: newId,
         issueNumber: number,
-        note: [`aus ${old.number}`, accessories.length ? `mit ${accessoryText(accessories)}` : ''].filter(Boolean).join(' '),
+        note: [`aus ${issue.number}`, accessories.length ? `mit ${accessoryText(accessories)}` : ''].filter(Boolean).join(' '),
         at,
       });
     }
-    refreshIssue(ctx.db, old.id, at);
+    for (const sourceId of sources.keys()) refreshIssue(ctx.db, sourceId, at);
     refreshIssue(ctx.db, newId, at);
-    audit(ctx, 'renew', 'issue', newId, `${old.number} neu unterschrieben als ${number} (${countLabel(lines.length, 'Zeile', 'Zeilen')})`);
+    const from = [...sources.values()].map((i) => i.number).join(', ');
+    audit(
+      ctx,
+      'renew',
+      'issue',
+      newId,
+      `${from} ${sources.size > 1 ? 'zusammengefasst und ' : ''}neu unterschrieben als ${number} (${countLabel(lines.length, 'Zeile', 'Zeilen')})`,
+    );
     return getIssue(ctx.db, newId);
   });
 }

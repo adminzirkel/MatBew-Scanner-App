@@ -131,6 +131,61 @@ export interface MaterialInspection {
   nextDue: string | null;
 }
 
+export type InspectionResult = 'passed' | 'failed';
+
+export const INSPECTION_RESULT_LABELS: Record<InspectionResult, string> = {
+  passed: 'Bestanden',
+  failed: 'Nicht bestanden',
+};
+
+/** Eintrag im Prüfprotokoll. */
+export interface InspectionRecord {
+  id: number;
+  materialId: number | null;
+  materialNumber: string;
+  materialIdent: string;
+  materialName: string;
+  typeId: number | null;
+  typeName: string;
+  doneOn: string;
+  result: InspectionResult;
+  /** Nächste Prüfung nach dieser (bei „nicht bestanden“ unverändert). */
+  nextDue: string | null;
+  note: string;
+  userName: string;
+  at: string;
+  /** Letzte Prüfung dieser Art am Gerät – nur sie kann zurückgenommen werden. */
+  canUndo: boolean;
+}
+
+/** Fällige (oder noch nie durchgeführte) Prüfung an einem Material. */
+export interface DueInspection {
+  materialId: number;
+  materialNumber: string;
+  materialIdent: string;
+  materialName: string;
+  categoryId: number | null;
+  vehicleId: number | null;
+  locationId: number | null;
+  status: MaterialStatus;
+  issued: boolean;
+  typeId: number;
+  typeName: string;
+  intervalValue: number;
+  intervalUnit: IntervalUnit;
+  lastDone: string | null;
+  nextDue: string | null;
+}
+
+export interface InspectionScanResult {
+  record: InspectionRecord;
+  /** Am selben Tag schon geprüft: nichts geändert. */
+  duplicate: boolean;
+  /** Die Prüfart war am Gerät noch nicht eingetragen. */
+  added: boolean;
+  material: Material;
+}
+
 export interface MaterialInspectionInput {
   typeId: number;
   lastDone: string | null;
@@ -254,6 +309,8 @@ export interface Issue {
   /** Neu unterschrieben: Vorgängerliste. */
   renewedFrom: number | null;
   renewedFromNumber: string;
+  /** Alle Vorgängerlisten (mehrere, wenn Listen zusammengefasst wurden); nur in der Einzelansicht. */
+  renewedFromAll: { id: number; number: string }[];
   lines: IssueLine[];
 }
 
@@ -277,7 +334,18 @@ export interface OpenLine extends IssueLine {
   dueAt: string | null;
 }
 
-export type MovementType = 'create' | 'issue' | 'loan' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code' | 'inspection' | 'renew';
+/** Empfänger mit offenem Material (frei eingetragener Text, keine Personenverwaltung). */
+export interface OpenRecipient {
+  recipient: string;
+  /** Offene Zeilen. */
+  lines: number;
+  /** Listen und Leihen, auf denen er steht. */
+  issues: number;
+  /** Davon mit abgelaufener Frist. */
+  overdue: number;
+}
+
+export type MovementType = 'create' | 'issue' | 'loan' | 'return' | 'consume' | 'receive' | 'adjust' | 'status' | 'code' | 'inspection' | 'renew' | 'workshop';
 
 export const MOVEMENT_LABELS: Record<MovementType, string> = {
   create: 'Angelegt',
@@ -291,6 +359,7 @@ export const MOVEMENT_LABELS: Record<MovementType, string> = {
   code: 'Neuer QR-Code',
   inspection: 'Prüfung',
   renew: 'Neu unterschrieben',
+  workshop: 'Werkstatt',
 };
 
 export interface Movement {
@@ -645,4 +714,75 @@ export interface StocktakeScanResult {
   result: 'found' | 'again' | 'count' | 'issued' | 'wrong-location' | 'retired';
   message: string;
   item: StocktakeItem;
+}
+
+// ---------------------------------------------------------------------------
+// Werkstatt
+// ---------------------------------------------------------------------------
+
+/** Ergebnis bei der Rückkehr aus der Werkstatt. */
+export type WorkshopOutcome = 'repaired' | 'retired' | 'other';
+
+export const WORKSHOP_OUTCOME_LABELS: Record<WorkshopOutcome, string> = {
+  repaired: 'Instand gesetzt',
+  retired: 'Nicht instandsetzbar (ausgemustert)',
+  other: 'Zustand anders geändert',
+};
+
+export interface WorkshopItem {
+  id: number;
+  orderId: number;
+  orderNumber: string;
+  materialId: number | null;
+  materialNumber: string;
+  materialIdent: string;
+  materialName: string;
+  /** Mangel bei der Abgabe. */
+  defect: string;
+  returnedAt: string | null;
+  returnedBy: string;
+  outcome: WorkshopOutcome | null;
+  returnNote: string;
+}
+
+export type WorkshopDocumentKind = 'handover' | 'return';
+
+export const WORKSHOP_DOCUMENT_LABELS: Record<WorkshopDocumentKind, string> = {
+  handover: 'Übergabebeleg',
+  return: 'Rückgabe / Bericht',
+};
+
+/** Beleg zu einem Werkstattauftrag (ohne Inhalt; der kommt über /workshop/documents/:id). */
+export interface WorkshopDocument {
+  id: number;
+  orderId: number;
+  kind: WorkshopDocumentKind;
+  fileName: string;
+  mime: string;
+  size: number;
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface WorkshopOrder {
+  id: number;
+  /** z. B. W-2026-0001 */
+  number: string;
+  /** Werkstatt (frei eingetragen, frühere als Vorschlag). */
+  workshop: string;
+  /** Auftragsnummer der Werkstatt. */
+  orderNumber: string;
+  note: string;
+  sentAt: string;
+  sentBy: string;
+  closedAt: string | null;
+  items: WorkshopItem[];
+  documents: WorkshopDocument[];
+}
+
+export interface WorkshopDocumentInput {
+  fileName: string;
+  /** data:-URL (PDF, JPEG, PNG oder WebP). */
+  data: string;
+  kind?: WorkshopDocumentKind;
 }

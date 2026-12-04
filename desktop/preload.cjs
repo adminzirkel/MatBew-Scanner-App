@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('matbew', {
   chooseFolder: (title, defaultPath) => invoke('mb:choose-folder', title, defaultPath),
   saveFile: (opts) => invoke('mb:save-file', opts),
   openBackupFile: () => invoke('mb:open-backup-file'),
+  openDocument: (opts) => invoke('mb:open-document', opts),
   printers: () => invoke('mb:printers'),
   print: (opts) => invoke('mb:print', opts),
   printToPdf: (opts) => invoke('mb:print-pdf', opts),

@@ -180,4 +180,21 @@ describe('CSV-Import', () => {
     );
     expect(await call<Material[]>('GET', '/materials', undefined, t)).toHaveLength(1);
   });
+
+  it('erkennt Sätze an der Art oder an der Einheit', async () => {
+    const t = await setup();
+    const r = await call<ImportResult>(
+      'POST',
+      '/import/materials',
+      { rows: [{ name: 'Werkzeugsatz', kind: 'Satz' }, { name: 'Sanitätstasche', unit: 'SE' }, { name: 'Funkgerät', kind: 'EA', serialNumber: 'FNR-3' }, { name: 'Unbekannt', kind: 'Kiste' }] },
+      t,
+    );
+    expect([r.createdIds.length, r.errors]).toEqual([3, 1]);
+    const list = await call<Material[]>('GET', '/materials', undefined, t);
+    expect(list.map((m) => [m.name, m.kind, m.unit]).sort()).toEqual([
+      ['Funkgerät', 'single', 'EA'],
+      ['Sanitätstasche', 'single', 'SE'],
+      ['Werkzeugsatz', 'single', 'SE'],
+    ]);
+  });
 });

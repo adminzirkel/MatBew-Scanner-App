@@ -9,15 +9,20 @@ MatBew installiert ist**, und werden automatisch gesichert.
 
 - **Material**: Bezeichnung, Kategorie, Lagerort, **Fahrzeug**, Hersteller, Modell, Seriennummer,
   Versorgungsnummer, Zubehör, Prüfungen, Foto, Kommentar und frei definierbare Zusatzfelder.
-  Einzelstücke oder Mengenartikel mit Mindestbestand, auch Verbrauchsmaterial. Angezeigt und auf
+  **Einzelstück (EA)**, **Satz (SE)** – mehrere Teile, die zusammen ausgegeben werden und auf der
+  Liste als „1 SE“ stehen – oder Mengenartikel mit Mindestbestand, auch Verbrauchsmaterial. Angezeigt und auf
   das Etikett gedruckt wird die **Kennung**: Seriennummer, sonst Versorgungsnummer (die interne
   Materialnummer bleibt im Hintergrund).
 - **Stammdaten** (Einstellungen → Stammdaten): Kategorien (vorgegeben ist nur **Funkgerät**, weitere
   lassen sich anlegen), **Zubehör je Kategorie** (z. B. 3 Frequenzspeicher „FSP“ je Funkgerät),
   **Prüfarten** mit Frist in Wochen oder Monaten und **Fahrzeuge**.
-- **Prüfungen**: Ein Gerät kann mehrere Prüfungen mit unterschiedlichen Fristen haben. „Prüfung
-  durchgeführt“ trägt das Datum ein und berechnet den nächsten Termin; fällige Prüfungen stehen auf
-  der Startseite.
+- **Prüfungen**: Ein Gerät kann mehrere Prüfungen mit unterschiedlichen Fristen haben. Die Seite
+  **Prüfungen** zeigt, was fällig ist (filterbar nach Prüfart, Fahrzeug und Kategorie). Geräte
+  werden **per Scan** nacheinander als geprüft eingetragen, der nächste Termin wird berechnet. Das
+  **Prüfprotokoll** wird auf A4 gedruckt (siehe [Prüfungen](#prüfungen)).
+- **Werkstatt**: Geräte per Scan an die Werkstatt abgeben, den **Übergabebeleg** mit der Webcam
+  fotografieren oder als Datei (PDF, Bild) hinterlegen und die Rückkehr per Scan buchen. Die Belege
+  lassen sich am Auftrag und auf der Materialseite ansehen und drucken (siehe [Werkstatt](#werkstatt)).
 - **Zustände**: Verfügbar, Ausgegeben (MAL), Leihe, Instandsetzung und Ausgemustert (siehe
   [Zustände und Kommentar](#zustände-und-kommentar)). Der **Kommentar** beschreibt Mängel oder
   Besonderheiten und erscheint in der Materialliste.
@@ -35,7 +40,8 @@ MatBew installiert ist**, und werden automatisch gesichert.
   gezählt. Teilrückgaben sind möglich.
 - **Frist 6 Wochen und neu unterschreiben**: Eine Materialausgabeliste gilt standardmäßig 6 Wochen.
   Eine Woche vorher erinnert MatBew auf der Startseite, oben in der Kopfleiste und am Menüpunkt
-  „Ausgabelisten“. **Neu unterschreiben** übernimmt das gewählte Material in eine neue Liste (siehe
+  „Ausgabelisten“. **Neu unterschreiben** übernimmt das gewählte Material in eine neue Liste. Mehrere
+  Listen lassen sich dabei zu **einer** neuen Liste zusammenfassen (siehe
   [Neu unterschreiben](#neu-unterschreiben)).
 - **Materialausgabeliste**: Nach Vordruck Bw-2522/V-02.04 (A4 quer), wird beim Ausgeben erzeugt und
   zum Unterschreiben gedruckt oder als PDF gespeichert. Alle Zeilen bleiben änderbar, Empfänger
@@ -52,6 +58,11 @@ MatBew installiert ist**, und werden automatisch gesichert.
   laufend, was noch fehlt, was am falschen Lagerort liegt und wo Mengen abweichen. Beim Abschluss
   lassen sich gezählte Mengen und Lagerorte übernehmen; das Inventurprotokoll wird auf A4 zum
   Unterschreiben gedruckt (siehe [Inventur](#inventur)).
+- **Offen je Empfänger**: Alles, was ein Empfänger noch hat, über alle Ausgabelisten und Leihen
+  hinweg, als Liste zum Abhaken bei der Rückgabe (siehe
+  [Offen je Empfänger und Bestandsnachweis](#offen-je-empfänger-und-bestandsnachweis)).
+- **Bestandsnachweis**: Bestand gegliedert nach Kategorie, Fahrzeug oder Lagerort mit Zustand bzw.
+  Verbleib, auf A4 mit Unterschriftsfeldern oder als PDF.
 - **Übersichten**: Startseite mit Kennzahlen und ablaufenden Fristen; **Ausgabelisten** mit den
   Ansichten offen, läuft ab, überfällig, ohne Unterschrift und abgeschlossen, jede Liste mit
   Knopf zum erneuten Drucken; außerdem eine Bewegungsliste (alle Aus-, Leih- und Rückgaben mit
@@ -290,7 +301,65 @@ Nach Ablauf der Frist (Standard 6 Wochen) muss die Materialausgabeliste neu unte
    Zubehör an und druckt sie. In der alten Liste stehen die übernommenen Zeilen als „neu
    unterschrieben: A-…“. Nicht gewähltes Material bleibt dort offen.
 
+**Mehrere Listen zusammenfassen:** Unter **Ausgabelisten** die Listen links anhaken und
+**Zusammenfassen und neu unterschreiben** wählen. Das gewählte Material aller markierten Listen
+kommt in **eine** neue Ausgabeliste, die alten Listen verweisen darauf. Die neue Liste nennt alle
+bisherigen Listen („zusammengefasst aus A-…, A-…“).
+
 Frist (in Wochen) und Vorlauf der Erinnerung (in Tagen) stehen unter **Einstellungen → Allgemein**.
+
+## Offen je Empfänger und Bestandsnachweis
+
+**Offen je Empfänger** (Menü Ausgabe) listet alle Empfänger, die noch Material haben, mit Anzahl
+und abgelaufenen Fristen. Ein Klick zeigt alles Offene dieses Empfängers aus allen Ausgabelisten
+und Leihen. **Zum Abhaken drucken** erzeugt eine A4-Liste mit Kästchen und Unterschriftsfeldern
+für die Rückgabe. Personen werden dafür nicht gespeichert: Grundlage ist der Empfänger, der in den
+Zeilen steht (Groß-/Kleinschreibung egal).
+
+Der **Bestandsnachweis** steht in der Materialliste. Gedruckt wird das Material, das die Filter der
+Liste zeigen (ohne Ausgemustertes, außer es ist ausdrücklich gefiltert). Gegliedert wird nach
+Kategorie, Fahrzeug oder Lagerort, wahlweise mit einer Spalte „Vorhanden“ zum Abhaken. Je Position
+stehen Menge, Zustand bzw. Verbleib (z. B. „Ausgegeben (MAL): OFw Krüger (A-2026-0006)“) und Lagerort
+darauf, unten zwei Unterschriftsfelder.
+
+## Prüfungen
+
+Prüfarten (z. B. „Sichtprüfung alle 6 Monate“) legen Administratoren unter **Einstellungen →
+Stammdaten** an. Am Gerät stehen die Prüfungen mit letztem und nächstem Termin.
+
+- **Fällig**: alle Prüfungen, die überfällig sind oder in 30 bzw. 90 Tagen fällig werden, filterbar
+  nach Prüfart, Fahrzeug und Kategorie. **Prüfliste drucken** gibt die Liste zum Abarbeiten aus.
+- **Prüfen (Scan)**: Prüfart wählen, dann die Geräte nacheinander scannen. Jedes Gerät wird mit dem
+  gewählten Datum als **bestanden** eingetragen, der nächste Termin aus der Frist berechnet. Bei
+  **nicht bestanden** kommt das Gerät in die Instandsetzung und der Mangel in den Kommentar. Ein
+  zweiter Scan desselben Geräts am selben Tag wird nicht doppelt gezählt. Versehen lassen sich
+  zurücknehmen.
+- **Prüfprotokoll**: alle durchgeführten Prüfungen eines Zeitraums mit Ergebnis, Prüfer und nächstem
+  Termin, als A4-Ausdruck mit Unterschriftsfeldern oder als PDF.
+
+„Prüfung durchgeführt“ auf der Materialseite trägt ebenfalls ins Prüfprotokoll ein.
+
+## Werkstatt
+
+Bei der Abgabe in der Werkstatt gibt es einen Übergabebeleg. MatBew hält Abgabe, Beleg und Rückkehr
+fest:
+
+1. **Werkstatt → An Werkstatt abgeben** (oder auf der Materialseite **An Werkstatt abgeben**):
+   Geräte scannen und je Gerät den Mangel eintragen. Steht das Gerät schon auf Instandsetzung,
+   wird der letzte Kommentar vorgeschlagen.
+2. Werkstatt und Auftragsnummer der Werkstatt eintragen (beides optional) und den **Übergabebeleg**
+   hinterlegen: mit der Webcam fotografieren (auch mehrere Seiten) oder als Datei wählen (PDF,
+   JPEG, PNG, z. B. vom Dokumentenscanner). Höchstens 8 MB je Datei, 30 Belege je Auftrag.
+3. **An Werkstatt übergeben**: MatBew legt den Auftrag `W-2026-0001` an, die Geräte stehen auf
+   Instandsetzung.
+4. Kommen die Geräte zurück: **Rückkehr erfassen**, Geräte scannen und je Gerät **instand gesetzt**
+   (wieder verfügbar) oder **nicht instandsetzbar** (ausgemustert) wählen. Sind alle Geräte zurück,
+   ist der Auftrag abgeschlossen.
+
+Am Auftrag lassen sich jederzeit weitere Geräte und Belege (auch Rückgabebelege oder Berichte der
+Werkstatt) hinzufügen. Die Materialseite zeigt den Werkstattverlauf mit den Belegen. Bilder werden
+in MatBew angezeigt und gedruckt, PDF-Belege öffnet MatBew im PDF-Programm des Rechners. Die Belege
+liegen in der Datenbank und sind damit in jeder Sicherung enthalten.
 
 ## Leihe
 

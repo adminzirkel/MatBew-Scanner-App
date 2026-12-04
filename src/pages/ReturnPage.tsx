@@ -40,7 +40,8 @@ export function ReturnPage() {
   const [params] = useSearchParams();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [choice, setChoice] = useState<OpenLine[] | null>(null);
-  const [search, setSearch] = useState('');
+  // „Zur Rücknahme“ von „Offen je Empfänger“: Suche vorbelegt
+  const [search, setSearch] = useState(() => params.get('suche') ?? '');
   const [found, setFound] = useState<OpenLine[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Issue[] | null>(null);

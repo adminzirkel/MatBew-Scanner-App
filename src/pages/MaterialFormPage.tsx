@@ -31,7 +31,7 @@ const EMPTY: MaterialInput = {
   custom: {},
 };
 
-const UNITS = ['EA', 'Paar', 'Packung', 'Karton', 'Meter', 'Rolle', 'Liter', 'kg', 'Satz'];
+const UNITS = ['EA', 'SE', 'Paar', 'Packung', 'Karton', 'Meter', 'Rolle', 'Liter', 'kg'];
 
 function toInput(d: MaterialDetail): MaterialInput {
   const {
@@ -179,16 +179,35 @@ export function MaterialFormPage() {
             <Field label="Bezeichnung *" wide>
               <input value={form.name} onChange={(e) => set('name', e.target.value)} required maxLength={200} autoFocus placeholder="z. B. Funkgerät HRT 7000" />
             </Field>
-            <Field label="Art">
+            {/* kein <label>: es würde den ersten Knopf beschriften und bei Klick auslösen */}
+            <div className="field" role="group" aria-labelledby="material-kind-label">
+              <span id="material-kind-label">Art</span>
               <div className="segmented">
-                <button type="button" className={form.kind === 'single' ? 'active' : ''} onClick={() => setForm((f) => ({ ...f, kind: 'single', quantity: 1, consumable: false }))}>
-                  Einzelstück
+                <button
+                  type="button"
+                  className={form.kind === 'single' && form.unit !== 'SE' ? 'active' : ''}
+                  onClick={() => setForm((f) => ({ ...f, kind: 'single', unit: 'EA', quantity: 1, consumable: false }))}
+                  title="Ein einzelnes Gerät, auf der Liste „1 EA“"
+                >
+                  Einzelstück (EA)
                 </button>
-                <button type="button" className={form.kind === 'bulk' ? 'active' : ''} onClick={() => setForm((f) => ({ ...f, kind: 'bulk', serialNumber: '' }))}>
+                <button
+                  type="button"
+                  className={form.kind === 'single' && form.unit === 'SE' ? 'active' : ''}
+                  onClick={() => setForm((f) => ({ ...f, kind: 'single', unit: 'SE', quantity: 1, consumable: false }))}
+                  title="Mehrere Teile, die zusammen ausgegeben werden, auf der Liste „1 SE“"
+                >
+                  Satz (SE)
+                </button>
+                <button
+                  type="button"
+                  className={form.kind === 'bulk' ? 'active' : ''}
+                  onClick={() => setForm((f) => ({ ...f, kind: 'bulk', unit: f.unit === 'SE' ? 'EA' : f.unit, serialNumber: '' }))}
+                >
                   Mengenartikel
                 </button>
               </div>
-            </Field>
+            </div>
             <Field label="Kategorie">
               <select value={form.categoryId ?? ''} onChange={(e) => changeCategory(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">–</option>

@@ -29,6 +29,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/leihe', label: 'Material verleihen', icon: 'loan', staff: true },
       { to: '/ruecknahme', label: 'Rücknahme', icon: 'return', staff: true },
       { to: '/ausgaben', label: 'Ausgabelisten', icon: 'list' },
+      { to: '/empfaenger', label: 'Offen je Empfänger', icon: 'user' },
       { to: '/bewegungen', label: 'Bewegungen', icon: 'history' },
     ],
   },
@@ -36,6 +37,8 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     title: 'Bestand',
     items: [
       { to: '/material', label: 'Material', icon: 'box' },
+      { to: '/pruefungen', label: 'Prüfungen', icon: 'inspect' },
+      { to: '/werkstatt', label: 'Werkstatt', icon: 'wrench' },
       { to: '/etiketten', label: 'Etiketten', icon: 'tag' },
       { to: '/inventur', label: 'Inventur', icon: 'clipboard' },
     ],

@@ -12,6 +12,7 @@ import { IssueDetailPage } from './pages/IssueDetailPage';
 import { IssuePage } from './pages/IssuePage';
 import { IssuesPage } from './pages/IssuesPage';
 import { ImportPage } from './pages/ImportPage';
+import { InspectionsPage } from './pages/InspectionsPage';
 import { LabelEditorPage } from './pages/LabelEditorPage';
 import { LabelPrintPage } from './pages/LabelPrintPage';
 import { LabelsPage } from './pages/LabelsPage';
@@ -20,11 +21,14 @@ import { MaterialDetailPage } from './pages/MaterialDetailPage';
 import { MaterialFormPage } from './pages/MaterialFormPage';
 import { MaterialsPage } from './pages/MaterialsPage';
 import { MovementsPage } from './pages/MovementsPage';
+import { RecipientsPage } from './pages/RecipientsPage';
 import { ReturnPage } from './pages/ReturnPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { SetupPage } from './pages/SetupPage';
 import { StocktakePage } from './pages/StocktakePage';
 import { StocktakesPage } from './pages/StocktakesPage';
+import { WorkshopOrderPage, WorkshopPage } from './pages/WorkshopPage';
+import { WorkshopReturnPage, WorkshopSendPage } from './pages/WorkshopScanPages';
 
 interface Hello {
   app: string;
@@ -163,12 +167,18 @@ export function App() {
               <Route path="/ruecknahme" element={<ReturnPage />} />
               <Route path="/ausgaben" element={<IssuesPage />} />
               <Route path="/ausgaben/:id" element={<IssueDetailPage />} />
+              <Route path="/empfaenger" element={<RecipientsPage />} />
               <Route path="/bewegungen" element={<MovementsPage />} />
               <Route path="/material" element={<MaterialsPage />} />
               <Route path="/material/neu" element={<MaterialFormPage />} />
               <Route path="/material/import" element={<ImportPage kind="materials" />} />
               <Route path="/material/:id" element={<MaterialDetailPage />} />
               <Route path="/material/:id/bearbeiten" element={<MaterialFormPage />} />
+              <Route path="/pruefungen" element={<InspectionsPage />} />
+              <Route path="/werkstatt" element={<WorkshopPage />} />
+              <Route path="/werkstatt/abgabe" element={<WorkshopSendPage />} />
+              <Route path="/werkstatt/rueckkehr" element={<WorkshopReturnPage />} />
+              <Route path="/werkstatt/:id" element={<WorkshopOrderPage />} />
               <Route path="/inventur" element={<StocktakesPage />} />
               <Route path="/inventur/:id" element={<StocktakePage />} />
               <Route path="/etiketten" element={<LabelsPage />} />

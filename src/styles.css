@@ -1389,6 +1389,12 @@ h1 .badge {
   color: var(--muted);
 }
 
+.badge-inline {
+  margin-left: 8px;
+  padding: 0 7px;
+  font-size: 0.7rem;
+}
+
 .cat-badge {
   display: inline-flex;
   align-items: center;
@@ -1459,6 +1465,11 @@ h1 .badge {
 .mv-inspection {
   background: var(--teal-bg);
   color: var(--teal-text);
+}
+
+.mv-workshop {
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 
 .empty {
@@ -3954,4 +3965,339 @@ h1 .badge {
 
 body.camera-open .toasts {
   right: 376px;
+}
+
+/* Offen je Empfänger */
+.recipients-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.recipients-list .search-box {
+  margin: 12px;
+}
+
+.pick-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 6px;
+  max-height: calc(100vh - 260px);
+  overflow: auto;
+}
+
+.pick-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 14px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pick-list button:hover {
+  background: var(--surface-2);
+}
+
+.pick-list button.active {
+  background: var(--primary-soft);
+  box-shadow: inset 3px 0 0 var(--primary);
+  font-weight: 600;
+}
+
+.pick-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-meta {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .recipients-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Abhaken auf Ausdrucken */
+.sheet-lines .sheet-tick {
+  width: 13mm;
+  text-align: center;
+}
+
+.sheet-box {
+  display: inline-block;
+  width: 4mm;
+  height: 4mm;
+  border: 0.3mm solid #111827;
+  border-radius: 0.5mm;
+}
+
+.sheet-sub {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 7.5pt;
+  color: #6b7280;
+}
+
+/* Prüfungen */
+.text-warn {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.inspect-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.inspect-grid .form-grid {
+  margin-bottom: 12px;
+}
+
+.inspect-grid .material-add {
+  margin-top: 10px;
+}
+
+.section-title {
+  font-size: 0.95rem;
+  margin: 18px 0 8px;
+}
+
+.due-remaining {
+  max-height: calc(100vh - 300px);
+  overflow: auto;
+}
+
+@media (max-width: 1180px) {
+  .inspect-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Werkstatt und Belege */
+.workshop-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.workshop-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.workshop-history li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 4px;
+}
+
+.workshop-history li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.doc-picker {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+  min-width: 0;
+}
+
+.doc-picker .row {
+  flex-wrap: wrap;
+}
+
+.doc-thumbs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.doc-thumbs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  max-width: min(280px, 100%);
+  min-width: 0;
+}
+
+.doc-thumbs img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.doc-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.doc-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-weight: 700;
+  font-size: 0.75rem;
+}
+
+.doc-icon.large {
+  width: 72px;
+  height: 88px;
+  font-size: 1rem;
+}
+
+.doc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.doc-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.doc-item:hover {
+  background: var(--surface-2);
+}
+
+.doc-item .doc-icon {
+  width: 34px;
+  height: 34px;
+  background: var(--info-bg);
+  color: var(--info-text);
+}
+
+.doc-item .doc-name {
+  display: grid;
+}
+
+.doc-add {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.doc-view {
+  max-height: 70vh;
+  overflow: auto;
+  background: var(--surface-3);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  text-align: center;
+}
+
+.doc-view img {
+  max-width: 100%;
+  height: auto;
+  box-shadow: var(--shadow-lg);
+}
+
+.doc-pdf {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+}
+
+.doc-camera {
+  position: relative;
+  background: #000;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+}
+
+.doc-camera video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.doc-camera video.mirror {
+  transform: scaleX(-1);
+}
+
+.doc-camera.flash::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+/* Beleg drucken: Bild auf eine A4-Seite einpassen */
+.doc-print {
+  width: 186mm;
+  height: 272mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.doc-print img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 1180px) {
+  .workshop-grid {
+    grid-template-columns: 1fr;
+  }
 }

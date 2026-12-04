@@ -137,6 +137,32 @@ try {
   check(true, 'Inventur begonnen, Material erfasst');
   const printers = await page.evaluate(() => window.matbew.printers());
   check(Array.isArray(printers), `Druckerliste abrufbar (${printers.length} Drucker)`);
+  // Werkstatt: Übergabebeleg (PDF) über die Programmbrücke speichern und unverändert wieder lesen
+  const pdfData = `data:application/pdf;base64,${Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64')}`;
+  const shop = await page.evaluate(
+    ({ materialId, data }) =>
+      window.matbew.api(
+        'POST',
+        '/workshop/orders',
+        { workshop: 'Instandsetzung Test', orderNumber: '', note: '', items: [{ materialId, defect: 'Display dunkel' }], documents: [{ fileName: 'Übergabe.pdf', data }] },
+        sessionStorage.getItem('matbew-sitzung'),
+      ),
+    { materialId: camera.body[0].id, data: pdfData },
+  );
+  check(shop.status < 300 && shop.body.documents?.length === 1, 'Werkstatt: Abgabe mit Übergabebeleg');
+  const shopDoc = await page.evaluate((docId) => window.matbew.api('GET', `/workshop/documents/${docId}`, undefined, sessionStorage.getItem('matbew-sitzung')), shop.body.documents[0].id);
+  check(shopDoc.body?.data === pdfData && shopDoc.body.fileName === 'Übergabe.pdf', 'Werkstatt: Beleg unverändert gespeichert');
+  const docRejected = await page.evaluate(() =>
+    Promise.all(
+      ['Beleg.exe', '../Beleg.pdf', '..\\Beleg.pdf'].map((name) =>
+        window.matbew.openDocument({ name, content: new Uint8Array([37, 80, 68, 70]) }).then(
+          () => 'geöffnet',
+          () => 'abgewiesen',
+        ),
+      ),
+    ),
+  );
+  check(docRejected.every((r) => r === 'abgewiesen'), 'Beleg öffnen: nur PDF und Bilder mit sicherem Dateinamen');
   check(existsSync(join(dataDir, 'matbew.sqlite')), 'Datenbank liegt im Datenordner');
 
   console.log('3) Datensicherung');

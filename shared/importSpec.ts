@@ -63,11 +63,11 @@ export const MATERIAL_IMPORT_FIELDS: ImportField[] = [
     key: 'kind',
     label: 'Art',
     aliases: ['art', 'materialart'],
-    hint: 'Einzelstück oder Mengenartikel – leer: Mengenartikel, wenn ein Bestand ≠ 1 angegeben ist',
+    hint: 'Einzelstück (EA), Satz (SE) oder Mengenartikel – leer: Mengenartikel, wenn ein Bestand ≠ 1 angegeben ist',
     example: 'Einzelstück',
   },
   { key: 'quantity', label: 'Bestand', aliases: ['bestand', 'menge', 'anzahl', 'stückzahl', 'stueckzahl', 'stk'], example: '1' },
-  { key: 'unit', label: 'Einheit', aliases: ['einheit', 'me', 'mengeneinheit'], hint: 'leer: EA', example: 'EA' },
+  { key: 'unit', label: 'Einheit', aliases: ['einheit', 'me', 'mengeneinheit'], hint: 'leer: EA; SE oder Satz = Satz', example: 'EA' },
   { key: 'minQuantity', label: 'Mindestbestand', aliases: ['mindestbestand', 'mindestmenge', 'meldebestand'] },
   { key: 'consumable', label: 'Verbrauchsmaterial', aliases: ['verbrauchsmaterial', 'verbrauch', 'verbrauchsartikel'], hint: 'ja/nein' },
   {

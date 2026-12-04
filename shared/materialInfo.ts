@@ -12,6 +12,17 @@ export function materialIdent(m: Pick<Material, 'serialNumber' | 'supplyNumber' 
   return m.serialNumber || m.supplyNumber || m.number;
 }
 
+/** Einheit eines Einzelstücks: Einzelstück (EA) oder Satz (SE). */
+export function singleUnit(unit: string): 'EA' | 'SE' {
+  return /^(se|satz|sätze|saetze)$/i.test(unit.trim()) ? 'SE' : 'EA';
+}
+
+/** Art für die Anzeige: „Einzelstück (EA)“, „Satz (SE)“ oder „Mengenartikel“. */
+export function kindLabel(m: Pick<Material, 'kind' | 'unit'>): string {
+  if (m.kind === 'bulk') return 'Mengenartikel';
+  return m.unit === 'SE' ? 'Satz (SE)' : 'Einzelstück (EA)';
+}
+
 /** Art der Kennung für Beschriftungen, z. B. „SN“ oder „VersNr“. */
 export function identLabel(m: Pick<Material, 'serialNumber' | 'supplyNumber'>): string {
   return m.serialNumber ? 'SN' : m.supplyNumber ? 'VersNr' : 'Nr.';

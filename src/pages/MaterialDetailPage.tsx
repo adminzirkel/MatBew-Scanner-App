@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { labelValues } from '../../shared/labelLayout';
-import { accessoryCount, accessoryTypesFor, addInterval, identLabel, intervalLabel, materialIdent } from '../../shared/materialInfo';
+import { accessoryCount, accessoryTypesFor, addInterval, identLabel, intervalLabel, kindLabel, materialIdent } from '../../shared/materialInfo';
 import { formatCode } from '../../shared/qrCode';
 import {
-  MATERIAL_KIND_LABELS,
   MATERIAL_STATUS_LABELS,
   MOVEMENT_LABELS,
   type Material,
@@ -15,6 +14,7 @@ import {
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
+import { MaterialWorkshopCard } from './WorkshopPage';
 import { ScaledLabel } from '../components/LabelView';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
@@ -79,7 +79,7 @@ export function MaterialDetailPage() {
   };
 
   const details: [string, React.ReactNode][] = [
-    ['Art', `${MATERIAL_KIND_LABELS[m.kind]}${m.consumable ? ' (Verbrauchsmaterial)' : ''}`],
+    ['Art', `${kindLabel(m)}${m.consumable ? ' (Verbrauchsmaterial)' : ''}`],
     ...(m.kind === 'bulk'
       ? ([
           ['Bestand', `${formatQuantity(m.quantity)} ${m.unit}`],
@@ -192,8 +192,13 @@ export function MaterialDetailPage() {
               <h2>Aktionen</h2>
               <div className="action-list">
                 <button type="button" className="btn btn-block" onClick={() => setDialog('status')}>
-                  <Icon name="wrench" /> Zustand ändern
+                  <Icon name="edit" /> Zustand ändern
                 </button>
+                {m.kind === 'single' && m.status !== 'retired' && m.issuedQty === 0 && (
+                  <Link to={`/werkstatt/abgabe?material=${m.id}`} className="btn btn-block">
+                    <Icon name="wrench" /> An Werkstatt abgeben
+                  </Link>
+                )}
                 {m.kind === 'bulk' && (
                   <button type="button" className="btn btn-block" onClick={() => setDialog('stock')}>
                     <Icon name="plus" /> Zugang / Inventur
@@ -364,6 +369,8 @@ export function MaterialDetailPage() {
               )}
             </section>
           )}
+
+          <MaterialWorkshopCard materialId={m.id} />
 
           <section className="card">
             <h2>Verlauf</h2>
