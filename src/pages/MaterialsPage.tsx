@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { materialIdent } from '../../shared/materialInfo';
 import type { Material } from '../../shared/types';
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
@@ -26,6 +27,7 @@ export function MaterialsPage() {
   const status = params.get('status') ?? '';
   const category = params.get('kategorie') ?? '';
   const location = params.get('lagerort') ?? '';
+  const vehicle = params.get('fahrzeug') ?? '';
   const [input, setInput] = useState(search);
   const { meta } = useSession();
   const staff = useCan('staff');
@@ -38,10 +40,12 @@ export function MaterialsPage() {
   if (status) query.set('status', status);
   if (category) query.set('category', category);
   if (location) query.set('location', location);
+  if (vehicle) query.set('vehicle', vehicle);
   const { data, loading, error } = useApi<Material[]>(`/materials?${query.toString()}`);
   const materials = useMemo(() => data ?? [], [data]);
   const categories = useMemo(() => new Map(meta.categories.map((c) => [c.id, c])), [meta.categories]);
   const locations = useMemo(() => new Map(meta.locations.map((l) => [l.id, l.name])), [meta.locations]);
+  const vehicles = useMemo(() => new Map(meta.vehicles.map((v) => [v.id, v.name])), [meta.vehicles]);
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -104,7 +108,7 @@ export function MaterialsPage() {
           <input
             type="search"
             value={input}
-            placeholder="Nummer, Bezeichnung, Seriennr., Kommentar …"
+            placeholder="Seriennr., Versorgungsnr., Bezeichnung, Kommentar …"
             onChange={(e) => {
               setInput(e.target.value);
               if (!e.target.value) setParam('suche', '');
@@ -134,6 +138,16 @@ export function MaterialsPage() {
             </option>
           ))}
         </select>
+        {meta.vehicles.length > 0 && (
+          <select value={vehicle} onChange={(e) => setParam('fahrzeug', e.target.value)} aria-label="Fahrzeug">
+            <option value="">Alle Fahrzeuge</option>
+            {meta.vehicles.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {selected.size > 0 && (
@@ -151,7 +165,7 @@ export function MaterialsPage() {
       {error && <p className="error-box">{error}</p>}
       <div className="card flush">
         {!loading && materials.length === 0 ? (
-          <Empty title="Kein Material gefunden" text={search || status || category || location ? 'Filter anpassen oder zurücksetzen.' : 'Legen Sie das erste Material an.'}>
+          <Empty title="Kein Material gefunden" text={search || status || category || location || vehicle ? 'Filter anpassen oder zurücksetzen.' : 'Legen Sie das erste Material an.'}>
             {staff && !search && (
               <Link to="/material/neu" className="btn btn-primary">
                 <Icon name="plus" /> Material anlegen
@@ -170,10 +184,10 @@ export function MaterialsPage() {
                     onChange={() => setSelected(allSelected ? new Set() : new Set(materials.map((m) => m.id)))}
                   />
                 </th>
-                <th>Nummer</th>
+                <th>SN / VersNr</th>
                 <th>Bezeichnung</th>
                 <th>Kategorie</th>
-                <th>Lagerort</th>
+                <th>Lagerort / Fahrzeug</th>
                 <th>Status</th>
                 <th>Etikett</th>
               </tr>
@@ -182,13 +196,13 @@ export function MaterialsPage() {
               {materials.map((m) => (
                 <tr key={m.id} onClick={() => navigate(`/material/${m.id}`)} className={selected.has(m.id) ? 'selected' : ''}>
                   <td className="check-col" onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" checked={selected.has(m.id)} onChange={() => toggle(m.id)} aria-label={`${m.number} auswählen`} />
+                    <input type="checkbox" checked={selected.has(m.id)} onChange={() => toggle(m.id)} aria-label={`${materialIdent(m)} auswählen`} />
                   </td>
-                  <td className="mono nowrap">{m.number}</td>
+                  <td className="mono nowrap">{materialIdent(m)}</td>
                   <td>
                     <div className="cell-main">{m.name}</div>
                     <div className="cell-sub">
-                      {[m.manufacturer, m.model, m.serialNumber && `SN ${m.serialNumber}`, !m.serialNumber && m.supplyNumber && `VersNr ${m.supplyNumber}`]
+                      {[m.manufacturer, m.model, m.serialNumber && m.supplyNumber && `VersNr ${m.supplyNumber}`]
                         .filter(Boolean)
                         .join(' · ')}
                     </div>
@@ -199,7 +213,14 @@ export function MaterialsPage() {
                     )}
                   </td>
                   <td>{m.categoryId ? <CategoryBadge category={categories.get(m.categoryId)} /> : <span className="muted">–</span>}</td>
-                  <td>{m.locationId ? locations.get(m.locationId) : <span className="muted">–</span>}</td>
+                  <td>
+                    {m.locationId ? locations.get(m.locationId) : <span className="muted">–</span>}
+                    {m.vehicleId && (
+                      <div className="cell-sub">
+                        <Icon name="truck" size={12} /> {vehicles.get(m.vehicleId)}
+                      </div>
+                    )}
+                  </td>
                   <td>
                     <AvailabilityBadge material={m} />
                   </td>

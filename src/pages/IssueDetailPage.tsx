@@ -4,8 +4,9 @@
  * Eine Leihe (kind = 'loan') sieht genauso aus, hat aber einen Entleiher und druckt den Leihschein.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
-import type { Issue, IssueLine, ScanLookup } from '../../shared/types';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import type { Issue, IssueLine, Material, ScanLookup } from '../../shared/types';
+import { AccessoryPicker, accessoryLabel, type AccessoryOption } from '../components/AccessoryPicker';
 import { Icon } from '../components/Icons';
 import { IssueSheet, ISSUE_SHEET_PAGE, SheetPreview } from '../components/IssueSheet';
 import { LoanSheet, LOAN_SHEET_PAGE } from '../components/LoanSheet';
@@ -20,18 +21,56 @@ import { apiDelete, apiGet, apiPost, apiPut, errorText, useApi } from '../lib/ap
 import { formatDate, formatDateTime, formatQuantity, todayIso } from '../lib/format';
 import { printPages, savePdf } from '../lib/print';
 import { useCan, useSession } from '../lib/session';
-import { parseQuantity } from './IssuePage';
+import { accessoryOptions, parseQuantity } from './IssuePage';
 
 const openQty = (l: IssueLine) => Math.round((l.quantity - l.returnedQty) * 1000) / 1000;
 
-export function issueState(issue: Pick<Issue, 'closedAt' | 'dueAt'>): { label: string; tone: string } {
+/**
+ * Zustand einer Ausgabe. Bei einer Ausgabeliste (MAL) heißt das Ende der Frist: neu unterschreiben,
+ * bei einer Leihe: Rückgabe überfällig. `reminderDays` vorher gilt die Frist als „läuft ab“.
+ */
+export function issueState(issue: Pick<Issue, 'closedAt' | 'dueAt' | 'kind'>, reminderDays?: number): { label: string; tone: string } {
   if (issue.closedAt) return { label: 'Abgeschlossen', tone: 'muted' };
-  if (issue.dueAt && issue.dueAt < todayIso()) return { label: 'Überfällig', tone: 'danger' };
+  if (issue.dueAt && issue.dueAt < todayIso()) return issue.kind === 'loan' ? { label: 'Überfällig', tone: 'danger' } : { label: 'Frist abgelaufen', tone: 'danger' };
+  if (issue.dueAt && reminderDays !== undefined && issue.dueAt <= todayIso(reminderDays)) return { label: 'Läuft ab', tone: 'warn' };
   return { label: 'Offen', tone: 'partial' };
+}
+
+/** Zeile offen und nicht in eine neue Liste übertragen. */
+const lineOpen = (l: IssueLine) => !l.consumed && !l.transferredTo && openQty(l) > 0;
+
+/** Zubehör einer Zeile als Text, z. B. „2 FSP (1 zurück)“. */
+export function lineAccessoryText(l: IssueLine): string {
+  return l.accessories
+    .filter((a) => a.qty > 0)
+    .map((a) => `${a.qty} ${a.short}${a.returned > 0 && a.returned < a.qty ? ` (${a.returned} zurück)` : ''}`)
+    .join(', ');
+}
+
+/**
+ * Wählbares Zubehör einer gebuchten Zeile: Zubehörarten der Kategorie (Anzahl am Gerät) und bereits
+ * eingetragenes Zubehör; zurückgegebenes darf nicht unterschritten werden.
+ */
+function lineAccessoryOptions(l: IssueLine, material: Material | undefined, types: Parameters<typeof accessoryOptions>[0]): AccessoryOption[] {
+  const options = material ? accessoryOptions(types, material, l.quantity) : [];
+  for (const a of l.accessories) {
+    const o = options.find((x) => x.typeId === a.typeId);
+    if (o) {
+      o.max = Math.max(o.max, a.qty);
+      o.min = a.returned;
+    } else if (a.qty > 0) options.push({ typeId: a.typeId, short: a.short, name: a.name, max: a.qty, min: a.returned });
+  }
+  return options;
 }
 
 export function LineStatus({ line }: { line: IssueLine }) {
   if (line.consumed) return <span className="badge badge-muted">Verbraucht</span>;
+  if (line.transferredTo)
+    return (
+      <Link to={`/ausgaben/${line.transferredTo}`} className="badge badge-muted" title="In eine neue Ausgabeliste übernommen (neu unterschrieben)">
+        neu unterschrieben: {line.transferredNumber}
+      </Link>
+    );
   if (openQty(line) <= 0) return <span className="badge badge-ok">Zurück {line.returnedAt ? formatDate(line.returnedAt.slice(0, 10)) : ''}</span>;
   if (line.returnedQty > 0)
     return (
@@ -42,8 +81,13 @@ export function LineStatus({ line }: { line: IssueLine }) {
   return <span className="badge badge-warn">Offen</span>;
 }
 
+/** Neu laden beim Wechsel zu einer anderen Liste (z. B. nach „Neu unterschreiben“). */
 export function IssueDetailPage() {
   const { id } = useParams();
+  return <IssueDetail key={id} id={id ?? ''} />;
+}
+
+function IssueDetail({ id }: { id: string }) {
   const [params, setParams] = useSearchParams();
   const { meta } = useSession();
   const staff = useCan('staff');
@@ -51,7 +95,15 @@ export function IssueDetailPage() {
   const { settings: scanSettings } = useScanner();
   const { data: issue, error, reload } = useApi<Issue>(`/issues/${id}`);
   const { data: recipients } = useApi<string[]>('/recipients');
+  const navigate = useNavigate();
+  // Materialdaten für die Zubehörauswahl (Anzahl am Gerät)
+  const accIds = issue?.lines
+    .filter((l) => lineOpen(l))
+    .map((l) => l.materialId)
+    .join(',');
+  const { data: materials } = useApi<Material[]>(accIds ? `/materials?ids=${accIds}` : null);
   const [returning, setReturning] = useState(false);
+  const [renewing, setRenewing] = useState(false);
   const [editInfo, setEditInfo] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
   const [gridVersion, setGridVersion] = useState(0);
@@ -124,6 +176,21 @@ export function IssueDetailPage() {
     }
   };
 
+  const saveAccessory = async (line: IssueLine, options: AccessoryOption[], typeId: number, qty: number) => {
+    if (!issue) return;
+    // immer die ganze Auswahl der Zeile senden, sonst fiele anderes Zubehör weg
+    const accessories = options.map((o) => ({
+      typeId: o.typeId,
+      qty: o.typeId === typeId ? qty : (line.accessories.find((a) => a.typeId === o.typeId)?.qty ?? 0),
+    }));
+    try {
+      await apiPut<Issue>(`/issues/${issue.id}/lines`, { lines: [{ id: line.id, accessories }] });
+    } catch (err) {
+      toast(errorText(err), 'error');
+      reload();
+    }
+  };
+
   const removeLine = async (line: IssueLine) => {
     const what = issue?.kind === 'loan' ? 'Leihe' : 'Ausgabe';
     if (!issue || !confirmDialog(`Zeile „${line.sheetName || line.materialName}“ entfernen? Die ${what} dieser Zeile wird storniert.`)) return;
@@ -148,24 +215,33 @@ export function IssueDetailPage() {
 
   if (error) return <div className="page"><p className="error-box">{error}</p></div>;
   if (!issue) return <div className="page"><p className="muted">Lädt …</p></div>;
-  const state = issueState(issue);
-  const open = issue.lines.filter((l) => !l.consumed && openQty(l) > 0);
+  const state = issueState(issue, meta.settings.dueReminderDays ?? 7);
+  const open = issue.lines.filter(lineOpen);
   const loan = issue.kind === 'loan';
   const sheetName = loan ? 'Leihschein' : 'Ausgabeliste';
   const sheet = loan ? <LoanSheet issue={issue} settings={meta.settings} /> : <IssueSheet issue={issue} settings={meta.settings} />;
 
-  const rows: GridRow[] = issue.lines.map((l) => ({
+  const material = (mid: number) => materials?.find((m) => m.id === mid);
+  const rows: GridRow[] = issue.lines.map((l, index) => {
+    const options = lineAccessoryOptions(l, material(l.materialId), meta.accessoryTypes);
+    const value = Object.fromEntries(l.accessories.map((a) => [a.typeId, a.qty]));
+    return {
     key: l.id,
     quantity: l.quantity,
     unit: l.unit,
-    quantityEditable: l.bulk,
+    quantityEditable: l.bulk && !l.transferredTo,
     sheetName: l.sheetName,
     sheetNumber: l.sheetNumber,
     recipient: l.recipient,
     sheetDate: l.sheetDate,
+    accessories: !options.length ? undefined : editable && lineOpen(l) ? (
+      <AccessoryPicker options={options} value={value} label={`Zeile ${index + 1}`} onChange={(typeId, qty) => void saveAccessory(l, options, typeId, qty)} />
+    ) : (
+      <span className="small">{lineAccessoryText(l) || <span className="muted">–</span>}</span>
+    ),
     sub: (
       <>
-        <Link to={`/material/${l.materialId}`}>{l.materialNumber}</Link>
+        <Link to={`/material/${l.materialId}`}>{l.sheetNumber || l.materialNumber}</Link>
         {l.sheetName !== l.materialName && <span>· {l.materialName}</span>}
       </>
     ),
@@ -181,14 +257,15 @@ export function IssueDetailPage() {
           <Icon name="trash" />
         </button>
       ) : null,
-  }));
+    };
+  });
 
   return (
     <div className="page">
       <PageHeader
         back={
           <Link to="/ausgaben" className="back-link">
-            <Icon name="chevronLeft" size={16} /> Ausgaben & Leihen
+            <Icon name="chevronLeft" size={16} /> Ausgabelisten
           </Link>
         }
         title={
@@ -201,6 +278,12 @@ export function IssueDetailPage() {
             {issue.unitName && <>{issue.unitName} · </>}
             {issue.recipients ? <>an {issue.recipients} · </> : null}
             {formatDateTime(issue.issuedAt)} durch {issue.issuedBy}
+            {issue.renewedFrom && (
+              <>
+                {' '}
+                · neu unterschrieben aus <Link to={`/ausgaben/${issue.renewedFrom}`}>{issue.renewedFromNumber}</Link>
+              </>
+            )}
           </>
         }
         actions={
@@ -223,6 +306,16 @@ export function IssueDetailPage() {
         <div className="card-head">
           <h2>{loan ? 'Geliehenes Material' : 'Ausgabeliste'}</h2>
           <div className="row">
+            {staff && !loan && open.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setRenewing(true)}
+                title="Offene Zeilen in eine neue Ausgabeliste übernehmen, die neu unterschrieben wird"
+              >
+                <Icon name="refresh" /> Neu unterschreiben
+              </button>
+            )}
             {staff && open.length > 0 && (
               <button type="button" className="btn btn-sm btn-primary" onClick={() => setReturning(true)}>
                 <Icon name="return" /> Rücknahme
@@ -288,7 +381,7 @@ export function IssueDetailPage() {
               )}
               <dt>{loan ? 'Verleihende Einheit' : 'Einheit/Teileinheit'}</dt>
               <dd>{issue.unitName || '–'}</dd>
-              <dt>Rückgabe bis</dt>
+              <dt>{loan ? 'Rückgabe bis' : 'Neu unterschreiben bis'}</dt>
               <dd>{issue.dueAt ? formatDate(issue.dueAt) : 'ohne Frist'}</dd>
               {issue.purpose && (
                 <>
@@ -340,6 +433,16 @@ export function IssueDetailPage() {
         />
       )}
       {editInfo && <InfoDialog issue={issue} onClose={() => setEditInfo(false)} />}
+      {renewing && (
+        <RenewDialog
+          issue={issue}
+          onClose={() => setRenewing(false)}
+          onDone={(next) => {
+            setRenewing(false);
+            navigate(`/ausgaben/${next.id}?drucken=1`);
+          }}
+        />
+      )}
 
       <PrintPortal>{sheet}</PrintPortal>
     </div>
@@ -406,7 +509,7 @@ function InfoDialog({ issue, onClose }: { issue: Issue; onClose: () => void }) {
           <input value={purpose} onChange={(e) => setPurpose(e.target.value)} />
         </label>
         <label className="field">
-          <span>{loan ? 'Rückgabe bis' : 'Rückgabe bis (leer = ohne Frist)'}</span>
+          <span>{loan ? 'Rückgabe bis' : 'Neu unterschreiben bis (leer = ohne Frist)'}</span>
           <input type="date" value={due} onChange={(e) => setDue(e.target.value)} required={loan} />
         </label>
         <label className="field">
@@ -418,18 +521,147 @@ function InfoDialog({ issue, onClose }: { issue: Issue; onClose: () => void }) {
   );
 }
 
+/**
+ * Neu unterschreiben: Nach Ablauf der Frist werden die gewählten offenen Zeilen in eine neue
+ * Ausgabeliste übernommen (gleiches Material, gleiche Empfänger, gleiches Zubehör). Die alte Liste
+ * vermerkt bei diesen Zeilen, wohin sie übertragen wurden.
+ */
+function RenewDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => void; onDone: (next: Issue) => void }) {
+  const toast = useToast();
+  const { meta } = useSession();
+  const open = issue.lines.filter(lineOpen);
+  const [selected, setSelected] = useState(() => new Set(open.map((l) => l.id)));
+  const [dueAt, setDueAt] = useState(todayIso((meta.settings.issueDueWeeks ?? 6) * 7));
+  const [unitName, setUnitName] = useState(issue.unitName);
+  const [busy, setBusy] = useState(false);
+  const toggle = (lineId: number, on: boolean) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (on) next.add(lineId);
+      else next.delete(lineId);
+      return next;
+    });
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const next = await apiPost<Issue>(`/issues/${issue.id}/renew`, { lineIds: open.filter((l) => selected.has(l.id)).map((l) => l.id), dueAt: dueAt || null, unitName });
+      toast(`Neue Ausgabeliste ${next.number} angelegt.`);
+      onDone(next);
+    } catch (err) {
+      toast(errorText(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title={`Neu unterschreiben – ${issue.number}`}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy || selected.size === 0} onClick={() => void submit()}>
+            <Icon name="printer" /> Neue Liste mit {selected.size} {selected.size === 1 ? 'Zeile' : 'Zeilen'} anlegen und drucken
+          </button>
+        </>
+      }
+    >
+      <p className="small muted">
+        Das gewählte Material wird in eine neue Ausgabeliste übernommen, die die Empfänger neu unterschreiben. In dieser Liste ({issue.number}) werden die
+        Zeilen als „neu unterschrieben“ abgeschlossen. Nicht gewähltes Material bleibt hier offen.
+      </p>
+      <div className="form-grid">
+        <label className="field">
+          <span>Neu unterschreiben bis</span>
+          <input type="date" value={dueAt} min={todayIso()} onChange={(e) => setDueAt(e.target.value)} />
+        </label>
+        <label className="field">
+          <span>Einheit/Teileinheit</span>
+          <input value={unitName} onChange={(e) => setUnitName(e.target.value)} />
+        </label>
+      </div>
+      <table className="table compact renew-table">
+        <thead>
+          <tr>
+            <th className="check-col">
+              <input
+                type="checkbox"
+                checked={selected.size === open.length}
+                onChange={(e) => setSelected(new Set(e.target.checked ? open.map((l) => l.id) : []))}
+                aria-label="Alle Zeilen"
+              />
+            </th>
+            <th>Material</th>
+            <th>Empfänger</th>
+            <th className="num">Menge</th>
+            <th>Zubehör</th>
+          </tr>
+        </thead>
+        <tbody>
+          {open.map((l) => (
+            <tr key={l.id} className={selected.has(l.id) ? 'selected' : ''}>
+              <td className="check-col">
+                <input type="checkbox" checked={selected.has(l.id)} onChange={(e) => toggle(l.id, e.target.checked)} aria-label={`${l.sheetNumber || l.materialName} übernehmen`} />
+              </td>
+              <td>
+                <div className="cell-main">{l.sheetName || l.materialName}</div>
+                <div className="cell-sub">{l.sheetNumber || l.materialNumber}</div>
+              </td>
+              <td>{l.recipient || <span className="muted">–</span>}</td>
+              <td className="num">
+                {formatQuantity(openQty(l))} {l.unit || 'EA'}
+              </td>
+              <td>{accessoryLabel(l.accessories.map((a) => ({ short: a.short, qty: a.qty - a.returned }))) || <span className="muted">–</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Modal>
+  );
+}
+
+/** Offenes Zubehör einer Zeile (ausgegeben, noch nicht zurück). */
+const openAccessories = (l: IssueLine) => l.accessories.filter((a) => a.qty - a.returned > 0);
+
 function ReturnDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
-  const open = issue.lines.filter((l) => !l.consumed && openQty(l) > 0);
-  const [rows, setRows] = useState(() => open.map((l) => ({ line: l, selected: true, quantity: openQty(l), defect: false, note: '' })));
+  const open = issue.lines.filter(lineOpen);
+  const [rows, setRows] = useState(() =>
+    open.map((l) => ({
+      line: l,
+      selected: true,
+      quantity: openQty(l),
+      defect: false,
+      note: '',
+      // Vorgabe: alles offene Zubehör kommt zurück
+      accessories: Object.fromEntries(openAccessories(l).map((a) => [a.typeId, a.qty - a.returned])) as Record<number, number>,
+    })),
+  );
   const [busy, setBusy] = useState(false);
   const update = (lineId: number, patch: Partial<(typeof rows)[number]>) => setRows((r) => r.map((x) => (x.line.id === lineId ? { ...x, ...patch } : x)));
   const chosen = rows.filter((r) => r.selected && r.quantity > 0);
+  const withAcc = rows.some((r) => openAccessories(r.line).length > 0);
+  const missingAcc = chosen.flatMap((r) =>
+    r.quantity >= openQty(r.line)
+      ? openAccessories(r.line)
+          .map((a) => ({ short: a.short, qty: a.qty - a.returned - (r.accessories[a.typeId] ?? 0) }))
+          .filter((a) => a.qty > 0)
+      : [],
+  );
   const submit = async () => {
     setBusy(true);
     try {
       await apiPost<{ issues: Issue[]; returned: number }>('/returns', {
-        items: chosen.map((r) => ({ lineId: r.line.id, quantity: r.quantity, defect: r.defect, note: r.note })),
+        items: chosen.map((r) => ({
+          lineId: r.line.id,
+          quantity: r.quantity,
+          defect: r.defect,
+          note: r.note,
+          accessories: openAccessories(r.line).map((a) => ({ typeId: a.typeId, qty: r.accessories[a.typeId] ?? 0 })),
+        })),
       });
       toast(`${chosen.length} Position(en) zurückgenommen.`);
       onDone();
@@ -464,21 +696,19 @@ function ReturnDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () =>
             <th>Material</th>
             <th>{issue.kind === 'loan' ? 'Entleiher' : 'Empfänger'}</th>
             <th className="num">Menge</th>
+            {withAcc && <th>Zubehör zurück</th>}
             <th>Mangel</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {rows.map((r, index) => (
             <tr key={r.line.id} className={r.selected ? 'selected' : ''}>
               <td className="check-col">
                 <input type="checkbox" checked={r.selected} onChange={(e) => update(r.line.id, { selected: e.target.checked })} aria-label="Auswählen" />
               </td>
               <td>
                 <div className="cell-main">{r.line.sheetName || r.line.materialName}</div>
-                <div className="cell-sub">
-                  {r.line.materialNumber}
-                  {r.line.sheetNumber && <span>· {r.line.sheetNumber}</span>}
-                </div>
+                <div className="cell-sub">{r.line.sheetNumber || r.line.materialNumber}</div>
               </td>
               <td>{r.line.recipient || <span className="muted">–</span>}</td>
               <td className="num">
@@ -500,6 +730,16 @@ function ReturnDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () =>
                   </span>
                 )}
               </td>
+              {withAcc && (
+                <td>
+                  <AccessoryPicker
+                    options={openAccessories(r.line).map((a) => ({ typeId: a.typeId, short: a.short, name: a.name, max: a.qty - a.returned }))}
+                    value={r.accessories}
+                    label={`zurück Zeile ${index + 1}`}
+                    onChange={(typeId, qty) => update(r.line.id, { accessories: { ...r.accessories, [typeId]: qty } })}
+                  />
+                </td>
+              )}
               <td>
                 <label className="check small">
                   <input type="checkbox" checked={r.defect} onChange={(e) => update(r.line.id, { defect: e.target.checked })} />
@@ -513,6 +753,11 @@ function ReturnDialog({ issue, onClose, onDone }: { issue: Issue; onClose: () =>
           ))}
         </tbody>
       </table>
+      {missingAcc.length > 0 && (
+        <p className="warn-box small">
+          Fehlt: {accessoryLabel(missingAcc)}. Das fehlende Zubehör wird am Gerät abgezogen und im Kommentar des Materials vermerkt.
+        </p>
+      )}
     </Modal>
   );
 }

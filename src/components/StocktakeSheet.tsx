@@ -26,7 +26,7 @@ function Section({
       <table className="sheet-lines">
         <thead>
           <tr>
-            <th className="sheet-nr">Nummer</th>
+            <th className="sheet-nr">SN / VersNr</th>
             <th>Bezeichnung</th>
             {columns.map((c) => (
               <th key={c.label} className={c.className}>
@@ -38,7 +38,7 @@ function Section({
         <tbody>
           {items.map((i) => (
             <tr key={i.id}>
-              <td className="sheet-nr">{i.number}</td>
+              <td className="sheet-nr">{i.ident}</td>
               <td>{i.name}</td>
               {columns.map((c) => (
                 <td key={c.label} className={c.className}>

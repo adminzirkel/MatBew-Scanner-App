@@ -8,14 +8,33 @@
  *
  * Eine Leihe (kind = 'loan') funktioniert genauso, bekommt aber eigene Nummern (Präfix „L-“), einen
  * Leihschein statt der Ausgabeliste und braucht Entleiher und Rückgabedatum.
+ *
+ * Eine Materialausgabeliste gilt sechs Wochen (Einstellung `issueDueWeeks`). Danach wird sie neu
+ * unterschrieben: Die gewählten offenen Zeilen wandern in eine neue Liste (`renewIssue`).
+ * Zubehör (z. B. Frequenzspeicher am Funkgerät) steht je Zeile in `issue_lines.accessories`.
  */
 import { sheetNumberFor } from '../shared/issueSheet';
 import { formatDate as formatDateDe } from '../shared/labelLayout';
-import { MATERIAL_STATUS_LABELS, type DashboardData, type Issue, type IssueKind, type IssueLine, type Material, type Movement, type MovementType, type OpenLine } from '../shared/types';
+import { accessoryCount, materialIdent } from '../shared/materialInfo';
+import {
+  MATERIAL_STATUS_LABELS,
+  type AccessoryQty,
+  type AccessoryType,
+  type DashboardData,
+  type DueIssue,
+  type Issue,
+  type IssueKind,
+  type IssueLine,
+  type LineAccessory,
+  type Material,
+  type Movement,
+  type MovementType,
+  type OpenLine,
+} from '../shared/types';
 import { addMovement, audit, getSettings, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { appendMaterialComment, availableQty, getMaterial, likePattern, listMaterials } from './materials';
-import { badRequest, conflict, notFound } from './validate';
+import { badRequest, conflict, notFound, parseJson } from './validate';
 
 interface LineRow {
   id: number;
@@ -34,11 +53,17 @@ interface LineRow {
   sheet_name: string;
   sheet_number: string;
   sheet_date: string;
+  accessories: string;
+  transferred_to: number | null;
   material_kind: string | null;
+  transferred_number: string | null;
 }
 
-/** Zeilen mit der Materialart (Menge nur bei Mengenartikeln änderbar). */
-const LINE_COLS = `l.*, (SELECT m.kind FROM materials m WHERE m.id = l.material_id) AS material_kind`;
+/** Zeilen mit der Materialart (Menge nur bei Mengenartikeln änderbar) und der Nummer der Folgeliste. */
+const LINE_COLS = `l.*, (SELECT m.kind FROM materials m WHERE m.id = l.material_id) AS material_kind,
+  (SELECT t.number FROM issues t WHERE t.id = l.transferred_to) AS transferred_number`;
+
+const ISSUE_SELECT = `SELECT i.*, (SELECT p.number FROM issues p WHERE p.id = i.renewed_from) AS renewed_from_number FROM issues i`;
 
 interface IssueRow {
   id: number;
@@ -54,6 +79,8 @@ interface IssueRow {
   note: string;
   signed_at: string | null;
   closed_at: string | null;
+  renewed_from: number | null;
+  renewed_from_number: string | null;
 }
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -77,6 +104,9 @@ function toLine(r: LineRow): IssueLine {
     sheetNumber: r.sheet_number,
     sheetDate: r.sheet_date,
     bulk: r.material_kind === 'bulk',
+    accessories: parseJson<LineAccessory[]>(r.accessories, []),
+    transferredTo: r.transferred_to ?? null,
+    transferredNumber: r.transferred_number ?? '',
   };
 }
 
@@ -94,6 +124,8 @@ function toIssue(r: IssueRow, lines: IssueLine[]): Issue {
     note: r.note,
     signedAt: r.signed_at,
     closedAt: r.closed_at,
+    renewedFrom: r.renewed_from ?? null,
+    renewedFromNumber: r.renewed_from_number ?? '',
     lines,
   };
 }
@@ -103,7 +135,7 @@ export function lineOpenQty(l: Pick<IssueLine, 'quantity' | 'returnedQty' | 'con
 }
 
 export function getIssue(db: DB, id: number): Issue {
-  const row = db.prepare('SELECT * FROM issues WHERE id = ?').get(id) as IssueRow | undefined;
+  const row = db.prepare(`${ISSUE_SELECT} WHERE i.id = ?`).get(id) as IssueRow | undefined;
   if (!row) throw notFound('Ausgabe nicht gefunden.');
   const lines = (db.prepare(`SELECT ${LINE_COLS} FROM issue_lines l WHERE l.issue_id = ? ORDER BY l.id`).all(id) as unknown as LineRow[]).map(toLine);
   return toIssue(row, lines);
@@ -114,13 +146,15 @@ export interface IssueFilter {
   kind?: IssueKind;
   search?: string;
   overdue?: boolean;
+  /** Frist läuft in den nächsten Tagen ab (Erinnerung) oder ist abgelaufen. */
+  due?: boolean;
   limit?: number;
 }
 
 export function listIssues(db: DB, filter: IssueFilter = {}): Issue[] {
   const where: string[] = [];
   const params: (string | number)[] = [];
-  if (filter.status === 'open' || filter.overdue) where.push('i.closed_at IS NULL');
+  if (filter.status === 'open' || filter.overdue || filter.due) where.push('i.closed_at IS NULL');
   if (filter.status === 'closed') where.push('i.closed_at IS NOT NULL');
   if (filter.kind) {
     where.push('i.kind = ?');
@@ -129,6 +163,10 @@ export function listIssues(db: DB, filter: IssueFilter = {}): Issue[] {
   if (filter.overdue) {
     where.push('i.due_at IS NOT NULL AND i.due_at < ?');
     params.push(todayIso());
+  }
+  if (filter.due) {
+    where.push('i.due_at IS NOT NULL AND i.due_at <= ?');
+    params.push(reminderLimit(db));
   }
   for (const term of (filter.search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5)) {
     const p = likePattern(term);
@@ -140,7 +178,7 @@ export function listIssues(db: DB, filter: IssueFilter = {}): Issue[] {
   }
   params.push(Math.min(filter.limit ?? 500, 5000));
   const rows = db
-    .prepare(`SELECT i.* FROM issues i ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY i.issued_at DESC LIMIT ?`)
+    .prepare(`${ISSUE_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${filter.due ? 'i.due_at, ' : ''}i.issued_at DESC LIMIT ?`)
     .all(...params) as unknown as IssueRow[];
   if (!rows.length) return [];
   const lines = db
@@ -195,6 +233,50 @@ export function todayIso(now = new Date()): string {
   return local.toISOString().slice(0, 10);
 }
 
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** Bis zu diesem Tag fällige Listen gelten als „läuft ab“ (Erinnerung). */
+export function reminderLimit(db: DB, today = todayIso()): string {
+  return addDays(today, getSettings(db).dueReminderDays);
+}
+
+/** Standardfrist einer neuen Materialausgabeliste. */
+export function defaultIssueDue(db: DB, today = todayIso()): string {
+  return addDays(today, getSettings(db).issueDueWeeks * 7);
+}
+
+/** Listen und Leihen, deren Frist bald abläuft oder abgelaufen ist. */
+export function dueIssues(db: DB, today = todayIso()): DueIssue[] {
+  return (
+    db
+      .prepare(
+        `SELECT i.id, i.number, i.kind, i.person_name, i.unit_name, i.due_at,
+           (SELECT COUNT(*) FROM issue_lines l WHERE l.issue_id = i.id AND l.consumed = 0 AND l.returned_qty < l.quantity) AS open_lines
+         FROM issues i WHERE i.closed_at IS NULL AND i.due_at IS NOT NULL AND i.due_at <= ? ORDER BY i.due_at, i.id`,
+      )
+      .all(reminderLimit(db, today)) as {
+      id: number;
+      number: string;
+      kind: IssueKind;
+      person_name: string;
+      unit_name: string;
+      due_at: string;
+      open_lines: number;
+    }[]
+  )
+    .filter((r) => r.open_lines > 0)
+    .map((r) => ({
+      id: r.id,
+      number: r.number,
+      kind: r.kind,
+      recipients: r.person_name,
+      unitName: r.unit_name,
+      dueAt: r.due_at,
+      openLines: r.open_lines,
+      overdue: r.due_at < today,
+    }));
+}
+
 // ---------------------------------------------------------------------------
 // Ausgabe
 // ---------------------------------------------------------------------------
@@ -207,6 +289,8 @@ export interface LineInput {
   sheetName?: string;
   sheetNumber?: string;
   sheetDate?: string;
+  /** Mit ausgegebenes Zubehör (fehlt: keins). */
+  accessories?: AccessoryQty[];
 }
 
 export interface IssueInput {
@@ -226,35 +310,88 @@ function checkIssuable(ctx: Ctx, lines: LineInput[], kind: IssueKind): Map<numbe
   const materials = new Map<number, Material>();
   for (const [materialId, qty] of wanted) {
     const m = getMaterial(ctx.db, materialId);
-    if (m.status !== 'active') throw conflict(`${m.number} „${m.name}“ ist nicht verfügbar (${MATERIAL_STATUS_LABELS[m.status]}) und kann nicht ausgegeben werden.`);
-    if (kind === 'loan' && m.consumable) throw badRequest(`${m.number} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`);
+    if (m.status !== 'active') throw conflict(`${materialIdent(m)} „${m.name}“ ist nicht verfügbar (${MATERIAL_STATUS_LABELS[m.status]}) und kann nicht ausgegeben werden.`);
+    if (kind === 'loan' && m.consumable) throw badRequest(`${materialIdent(m)} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`);
     if (lines.some((l) => l.materialId === materialId && !(l.quantity > 0))) throw badRequest(`${m.number}: Menge muss größer als 0 sein.`);
     if (m.kind === 'single') {
       if (qty !== 1) throw badRequest(`${m.number} ist ein Einzelstück und kann nur einmal ausgegeben werden.`);
       if (m.issuedQty > 0) {
         const holder = openLinesFor(ctx.db, { materialId })[0];
         throw conflict(
-          `${m.number} „${m.name}“ ist bereits ${m.loanedQty > 0 ? 'verliehen' : 'ausgegeben'}${holder ? ` (${holder.issueNumber}${holder.recipient ? `, ${holder.recipient}` : ''})` : ''}.`,
+          `${materialIdent(m)} „${m.name}“ ist bereits ${m.loanedQty > 0 ? 'verliehen' : 'ausgegeben'}${holder ? ` (${holder.issueNumber}${holder.recipient ? `, ${holder.recipient}` : ''})` : ''}.`,
         );
       }
     } else if (qty > availableQty(m)) {
-      throw conflict(`${m.number} „${m.name}“: nur ${availableQty(m)} ${m.unit} verfügbar.`);
+      throw conflict(`${materialIdent(m)} „${m.name}“: nur ${availableQty(m)} ${m.unit} verfügbar.`);
     }
     materials.set(materialId, m);
   }
   return materials;
 }
 
+/** Kennung einer Zeile für Meldungen: Seriennummer, sonst Nummer auf der Liste, sonst Materialnummer. */
+function lineIdent(line: Pick<IssueLine, 'serialNumber' | 'sheetNumber' | 'materialNumber'>): string {
+  return line.serialNumber || line.sheetNumber || line.materialNumber;
+}
+
+function accessoryTypesOf(db: DB, categoryId: number | null): AccessoryType[] {
+  if (!categoryId) return [];
+  return (
+    db.prepare('SELECT * FROM accessory_types WHERE category_id = ? ORDER BY name COLLATE NOCASE').all(categoryId) as {
+      id: number;
+      category_id: number;
+      name: string;
+      short: string;
+      default_qty: number;
+    }[]
+  ).map((r) => ({ id: r.id, categoryId: r.category_id, name: r.name, short: r.short, defaultQty: r.default_qty }));
+}
+
+/**
+ * Zubehör einer Zeile prüfen: nur Zubehörarten der Kategorie, höchstens so viel, wie am Gerät ist.
+ * Bereits zurückgegebenes Zubehör (`previous`) bleibt erhalten.
+ */
+function buildAccessories(db: DB, m: Material, quantity: number, wanted: AccessoryQty[] | undefined, previous: LineAccessory[] = []): LineAccessory[] {
+  const out: LineAccessory[] = [];
+  const types = accessoryTypesOf(db, m.categoryId);
+  for (const w of wanted ?? []) {
+    const t = types.find((x) => x.id === w.typeId);
+    const prev = previous.find((p) => p.typeId === w.typeId);
+    if (!(w.qty > 0)) {
+      if (prev && prev.returned > 0) throw badRequest(`${m.name}: ${prev.returned} ${prev.short} sind schon zurückgegeben.`);
+      continue;
+    }
+    if (!t && !prev) throw badRequest(`${m.name}: Zubehör gehört nicht zur Kategorie des Materials.`);
+    const qty = Math.round(w.qty);
+    const max = t ? accessoryCount(m, t) * Math.max(1, Math.ceil(quantity)) : (prev?.qty ?? 0);
+    if (qty > max) throw badRequest(`${m.name}: höchstens ${max} ${t?.short ?? prev?.short} (am Gerät).`);
+    if (prev && qty < prev.returned) throw badRequest(`${m.name}: ${prev.returned} ${prev.short} sind schon zurückgegeben.`);
+    out.push({ typeId: w.typeId, short: t?.short ?? prev!.short, name: t?.name ?? prev!.name, qty, returned: prev?.returned ?? 0 });
+  }
+  // nicht genanntes, aber schon (teilweise) zurückgegebenes Zubehör bleibt stehen
+  for (const p of previous) if (p.returned > 0 && !out.some((o) => o.typeId === p.typeId)) out.push(p);
+  return out;
+}
+
+/** „2 FSP, 1 Akku“ */
+export function accessoryText(list: Pick<LineAccessory, 'qty' | 'short'>[]): string {
+  return list
+    .filter((a) => a.qty > 0)
+    .map((a) => `${a.qty} ${a.short}`)
+    .join(', ');
+}
+
 /** Zeilen anlegen und buchen (Bestand, Bewegungen). */
 function insertLines(ctx: Ctx, issue: { id: number; number: string; kind: IssueKind }, lines: LineInput[], materials: Map<number, Material>, at: string): void {
   const insert = ctx.db.prepare(
     `INSERT INTO issue_lines (issue_id, material_id, material_number, material_name, serial_number, unit, quantity, consumed, returned_at,
-       recipient, sheet_name, sheet_number, sheet_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       recipient, sheet_name, sheet_number, sheet_date, accessories)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const today = todayIso(new Date(at));
   for (const l of lines) {
     const m = materials.get(l.materialId)!;
+    const accessories = m.consumable ? [] : buildAccessories(ctx.db, m, l.quantity, l.accessories);
     insert.run(
       issue.id,
       m.id,
@@ -269,6 +406,7 @@ function insertLines(ctx: Ctx, issue: { id: number; number: string; kind: IssueK
       l.sheetName ?? m.name,
       l.sheetNumber ?? sheetNumberFor(m),
       l.sheetDate ?? today,
+      JSON.stringify(accessories),
     );
     if (m.consumable) ctx.db.prepare('UPDATE materials SET quantity = quantity - ?, updated_at = ? WHERE id = ?').run(l.quantity, at, m.id);
     addMovement(ctx, {
@@ -280,6 +418,7 @@ function insertLines(ctx: Ctx, issue: { id: number; number: string; kind: IssueK
       recipient: l.recipient,
       issueId: issue.id,
       issueNumber: issue.number,
+      note: accessories.length ? `mit ${accessoryText(accessories)}` : '',
       at,
     });
   }
@@ -378,6 +517,7 @@ export interface LinePatch {
   sheetNumber?: string;
   sheetDate?: string;
   quantity?: number;
+  accessories?: AccessoryQty[];
 }
 
 const FIELD_LABELS: Record<string, string> = {
@@ -386,6 +526,7 @@ const FIELD_LABELS: Record<string, string> = {
   sheetNumber: 'Versorgungsnummer',
   sheetDate: 'Datum',
   quantity: 'Menge',
+  accessories: 'Zubehör',
 };
 
 /**
@@ -420,6 +561,28 @@ export function updateLines(ctx: Ctx, issueId: number, patches: LinePatch[]): Is
         fields.add(FIELD_LABELS.quantity!);
         lineChanged = true;
       }
+      if (p.accessories !== undefined) {
+        if (line.transferredTo || lineOpenQty(line) <= 0) throw conflict(`${line.sheetNumber || line.materialName}: Zubehör nur bei offenen Zeilen änderbar.`);
+        const m = getMaterial(ctx.db, line.materialId);
+        const next = buildAccessories(ctx.db, m, p.quantity ?? line.quantity, p.accessories, line.accessories);
+        if (accessoryText(next) !== accessoryText(line.accessories)) {
+          ctx.db.prepare('UPDATE issue_lines SET accessories = ? WHERE id = ?').run(JSON.stringify(next), line.id);
+          addMovement(ctx, {
+            type: issue.kind === 'loan' ? 'loan' : 'issue',
+            materialId: m.id,
+            materialNumber: m.number,
+            materialName: m.name,
+            quantity: 0,
+            recipient: line.recipient,
+            issueId: issue.id,
+            issueNumber: issue.number,
+            note: `Zubehör ${accessoryText(line.accessories) || 'keins'} → ${accessoryText(next) || 'keins'}`,
+            at,
+          });
+          fields.add(FIELD_LABELS.accessories!);
+          lineChanged = true;
+        }
+      }
       if (!lineChanged) continue;
       ctx.db
         .prepare('UPDATE issue_lines SET recipient = ?, sheet_name = ?, sheet_number = ?, sheet_date = ? WHERE id = ?')
@@ -436,13 +599,13 @@ export function updateLines(ctx: Ctx, issueId: number, patches: LinePatch[]): Is
 
 function changeQuantity(ctx: Ctx, issue: Issue, line: IssueLine, qty: number, at: string): void {
   const m = getMaterial(ctx.db, line.materialId);
-  if (!(qty > 0)) throw badRequest(`${line.materialNumber}: Menge muss größer als 0 sein. Zum Entfernen die Zeile stornieren.`);
-  if (m.kind === 'single') throw badRequest(`${line.materialNumber} ist ein Einzelstück (Menge 1).`);
-  if (!line.consumed && qty < line.returnedQty) throw badRequest(`${line.materialNumber}: Es wurden bereits ${line.returnedQty} ${line.unit} zurückgegeben.`);
+  if (!(qty > 0)) throw badRequest(`${lineIdent(line)}: Menge muss größer als 0 sein. Zum Entfernen die Zeile stornieren.`);
+  if (m.kind === 'single') throw badRequest(`${lineIdent(line)} ist ein Einzelstück (Menge 1).`);
+  if (!line.consumed && qty < line.returnedQty) throw badRequest(`${lineIdent(line)}: Es wurden bereits ${line.returnedQty} ${line.unit} zurückgegeben.`);
   const delta = r3(qty - line.quantity);
   if (delta > 0) {
-    if (m.status !== 'active') throw conflict(`${m.number} „${m.name}“ ist nicht einsatzbereit.`);
-    if (delta > availableQty(m)) throw conflict(`${m.number} „${m.name}“: nur ${availableQty(m)} ${m.unit} verfügbar.`);
+    if (m.status !== 'active') throw conflict(`${materialIdent(m)} „${m.name}“ ist nicht einsatzbereit.`);
+    if (delta > availableQty(m)) throw conflict(`${materialIdent(m)} „${m.name}“: nur ${availableQty(m)} ${m.unit} verfügbar.`);
   }
   ctx.db.prepare('UPDATE issue_lines SET quantity = ? WHERE id = ?').run(qty, line.id);
   if (line.consumed) ctx.db.prepare('UPDATE materials SET quantity = quantity - ?, updated_at = ? WHERE id = ?').run(delta, at, m.id);
@@ -482,7 +645,7 @@ export function removeLine(ctx: Ctx, issueId: number, lineId: number): Issue {
     const issue = getIssue(ctx.db, issueId);
     const line = issue.lines.find((l) => l.id === lineId);
     if (!line) throw notFound('Zeile nicht gefunden.');
-    if (line.returnedQty > 0) throw conflict(`${line.materialNumber} wurde schon (teilweise) zurückgegeben und kann nicht storniert werden.`);
+    if (line.returnedQty > 0) throw conflict(`${lineIdent(line)} wurde schon (teilweise) zurückgegeben und kann nicht storniert werden.`);
     if (issue.lines.length === 1) throw conflict('Die Liste braucht mindestens eine Zeile.');
     const at = nowIso();
     const m = getMaterial(ctx.db, line.materialId);
@@ -501,8 +664,105 @@ export function removeLine(ctx: Ctx, issueId: number, lineId: number): Issue {
       at,
     });
     refreshIssue(ctx.db, issueId, at);
-    audit(ctx, 'update', 'issue', issueId, `${issue.number}: Zeile storniert (${line.materialNumber} ${line.materialName})`);
+    audit(ctx, 'update', 'issue', issueId, `${issue.number}: Zeile storniert (${lineIdent(line)} ${line.materialName})`);
     return getIssue(ctx.db, issueId);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Neu unterschreiben
+// ---------------------------------------------------------------------------
+
+export interface RenewInput {
+  /** Offene Zeilen, die in die neue Liste übernommen werden. */
+  lineIds: number[];
+  /** Neue Frist; fehlt: Standardfrist ab heute. */
+  dueAt?: string | null;
+  unitName?: string;
+  purpose?: string;
+  note?: string;
+}
+
+/**
+ * Materialausgabeliste neu unterschreiben: Die gewählten offenen Zeilen werden mit Empfänger, Menge und
+ * Zubehör in eine neue Liste (neue Nummer, Datum heute) übernommen. Auf der alten Liste gelten sie als
+ * übertragen. Nicht gewählte Zeilen bleiben auf der alten Liste offen.
+ */
+export function renewIssue(ctx: Ctx, id: number, input: RenewInput): Issue {
+  return transaction(ctx.db, () => {
+    const old = getIssue(ctx.db, id);
+    if (old.kind !== 'issue') throw badRequest('Nur Materialausgabelisten werden neu unterschrieben.');
+    const ids = [...new Set(input.lineIds)];
+    if (!ids.length) throw badRequest('Bitte mindestens eine Zeile auswählen.');
+    const lines = ids.map((lineId) => {
+      const l = old.lines.find((x) => x.id === lineId);
+      if (!l) throw notFound('Zeile nicht gefunden.');
+      if (lineOpenQty(l) <= 0) throw conflict(`${l.sheetNumber || l.materialName} ist nicht mehr offen.`);
+      return l;
+    });
+    const settings = getSettings(ctx.db);
+    const at = nowIso();
+    const today = todayIso(new Date(at));
+    const year = at.slice(0, 4);
+    const seq = nextCounter(ctx, `issue-${year}`);
+    const number = `${settings.issuePrefix}${year}-${String(seq).padStart(4, '0')}`;
+    if (ctx.db.prepare('SELECT 1 FROM issues WHERE number = ?').get(number)) throw conflict(`Die Nummer ${number} ist schon vergeben – bitte die Präfixe unter Einstellungen prüfen.`);
+    const newId = Number(
+      ctx.db
+        .prepare(
+          `INSERT INTO issues (number, kind, person_name, person_unit, unit_name, issued_at, issued_by, due_at, purpose, note, renewed_from)
+           VALUES (?, 'issue', '', '', ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          number,
+          input.unitName ?? old.unitName,
+          at,
+          ctx.userName,
+          input.dueAt === undefined || input.dueAt === null ? defaultIssueDue(ctx.db, today) : input.dueAt,
+          input.purpose ?? old.purpose,
+          input.note ?? '',
+          old.id,
+        ).lastInsertRowid,
+    );
+    const insert = ctx.db.prepare(
+      `INSERT INTO issue_lines (issue_id, material_id, material_number, material_name, serial_number, unit, quantity, consumed,
+         recipient, sheet_name, sheet_number, sheet_date, accessories)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+    );
+    for (const l of lines) {
+      const open = lineOpenQty(l);
+      const accessories = l.accessories
+        .map((a) => ({ ...a, qty: a.qty - a.returned, returned: 0 }))
+        .filter((a) => a.qty > 0);
+      insert.run(newId, l.materialId, l.materialNumber, l.materialName, l.serialNumber, l.unit, open, l.recipient, l.sheetName, l.sheetNumber, today, JSON.stringify(accessories));
+      ctx.db
+        .prepare(
+          `UPDATE issue_lines SET returned_qty = quantity, returned_at = ?, transferred_to = ?, return_note = ?, accessories = ? WHERE id = ?`,
+        )
+        .run(
+          at,
+          newId,
+          [l.returnNote, `Neu unterschrieben: ${number}`].filter(Boolean).join(' | ').slice(0, 2000),
+          JSON.stringify(l.accessories.map((a) => ({ ...a, returned: a.qty }))),
+          l.id,
+        );
+      addMovement(ctx, {
+        type: 'renew',
+        materialId: l.materialId,
+        materialNumber: l.materialNumber,
+        materialName: l.materialName,
+        quantity: open,
+        recipient: l.recipient,
+        issueId: newId,
+        issueNumber: number,
+        note: [`aus ${old.number}`, accessories.length ? `mit ${accessoryText(accessories)}` : ''].filter(Boolean).join(' '),
+        at,
+      });
+    }
+    refreshIssue(ctx.db, old.id, at);
+    refreshIssue(ctx.db, newId, at);
+    audit(ctx, 'renew', 'issue', newId, `${old.number} neu unterschrieben als ${number} (${countLabel(lines.length, 'Zeile', 'Zeilen')})`);
+    return getIssue(ctx.db, newId);
   });
 }
 
@@ -517,6 +777,8 @@ export interface ReturnInput {
   note?: string;
   /** Material nach der Rückgabe als defekt markieren. */
   defect?: boolean;
+  /** Zurückgegebenes Zubehör; fehlt die Angabe, gilt das offene Zubehör bei vollständiger Rückgabe als zurück. */
+  accessories?: AccessoryQty[];
 }
 
 export function returnLines(ctx: Ctx, items: ReturnInput[]): { issues: Issue[]; returned: number } {
@@ -530,14 +792,37 @@ export function returnLines(ctx: Ctx, items: ReturnInput[]): { issues: Issue[]; 
       if (!row) throw notFound('Ausgabeposition nicht gefunden.');
       const line = toLine(row);
       const open = lineOpenQty(line);
-      if (open <= 0) throw conflict(`${line.materialNumber} wurde bereits vollständig zurückgegeben.`);
+      if (open <= 0) throw conflict(`${lineIdent(line)} wurde bereits vollständig zurückgegeben.`);
       const qty = item.quantity === undefined || item.quantity === null ? open : r3(item.quantity);
-      if (!(qty > 0) || qty > open) throw badRequest(`${line.materialNumber}: Rückgabemenge 0 < Menge ≤ ${open}.`);
+      if (!(qty > 0) || qty > open) throw badRequest(`${lineIdent(line)}: Rückgabemenge 0 < Menge ≤ ${open}.`);
       const note = (item.note ?? '').trim().slice(0, 1000);
-      ctx.db
-        .prepare('UPDATE issue_lines SET returned_qty = returned_qty + ?, returned_at = ?, return_note = ? WHERE id = ?')
-        .run(qty, at, [line.returnNote, note].filter(Boolean).join(' | ').slice(0, 2000), line.id);
       const issue = ctx.db.prepare('SELECT number FROM issues WHERE id = ?').get(line.issueId) as { number: string };
+      // Zubehör: zurückgegeben wie angegeben; was bei vollständiger Rückgabe fehlt, wird am Gerät abgezogen
+      const complete = r3(qty) >= open;
+      const missing: LineAccessory[] = [];
+      const accessories = line.accessories.map((a) => {
+        const openAcc = a.qty - a.returned;
+        if (openAcc <= 0) return a;
+        const given = item.accessories?.find((x) => x.typeId === a.typeId)?.qty;
+        const back = Math.max(0, Math.min(openAcc, given === undefined ? (complete ? openAcc : 0) : Math.round(given)));
+        if (complete && back < openAcc) missing.push({ ...a, qty: openAcc - back });
+        return { ...a, returned: a.returned + back };
+      });
+      const missingText = missing.length ? `${accessoryText(missing)} fehlt` : '';
+      ctx.db
+        .prepare('UPDATE issue_lines SET returned_qty = returned_qty + ?, returned_at = ?, return_note = ?, accessories = ? WHERE id = ?')
+        .run(qty, at, [line.returnNote, note, missingText].filter(Boolean).join(' | ').slice(0, 2000), JSON.stringify(accessories), line.id);
+      if (missing.length) {
+        const m = getMaterial(ctx.db, line.materialId);
+        const counts = { ...m.accessories };
+        for (const a of missing) {
+          const t = accessoryTypesOf(ctx.db, m.categoryId).find((x) => x.id === a.typeId);
+          const current = t ? accessoryCount(m, t) : (counts[String(a.typeId)] ?? 0);
+          counts[String(a.typeId)] = Math.max(0, current - a.qty);
+        }
+        ctx.db.prepare('UPDATE materials SET accessories = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(counts), at, m.id);
+        appendMaterialComment(ctx, m.id, `${formatDateDe(todayIso(new Date(at)))} Rücknahme ${issue.number}${line.recipient ? ` (${line.recipient})` : ''}: ${missingText}`, at);
+      }
       addMovement(ctx, {
         type: 'return',
         materialId: line.materialId,
@@ -547,7 +832,7 @@ export function returnLines(ctx: Ctx, items: ReturnInput[]): { issues: Issue[]; 
         recipient: line.recipient,
         issueId: line.issueId,
         issueNumber: issue.number,
-        note: [item.defect ? 'Mangel gemeldet' : '', note].filter(Boolean).join(' – '),
+        note: [item.defect ? 'Mangel gemeldet' : '', missingText, note].filter(Boolean).join(' – '),
         at,
       });
       if (item.defect) {
@@ -587,6 +872,7 @@ interface MovementRow {
   type: MovementType;
   material_id: number | null;
   material_number: string;
+  material_ident: string | null;
   material_name: string;
   quantity: number;
   person_name: string;
@@ -603,6 +889,7 @@ function toMovement(r: MovementRow): Movement {
     type: r.type,
     materialId: r.material_id,
     materialNumber: r.material_number,
+    materialIdent: r.material_ident || r.material_number,
     materialName: r.material_name,
     quantity: r.quantity,
     recipient: r.person_name,
@@ -626,31 +913,37 @@ export function listMovements(db: DB, filter: MovementFilter = {}): Movement[] {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (filter.from) {
-    where.push('at >= ?');
+    where.push('mv.at >= ?');
     params.push(filter.from);
   }
   if (filter.to) {
-    where.push('at < ?');
+    where.push('mv.at < ?');
     params.push(filter.to);
   }
   if (filter.types?.length) {
-    where.push(`type IN (${filter.types.map(() => '?').join(',')})`);
+    where.push(`mv.type IN (${filter.types.map(() => '?').join(',')})`);
     params.push(...filter.types);
   }
   if (filter.materialId) {
-    where.push('material_id = ?');
+    where.push('mv.material_id = ?');
     params.push(filter.materialId);
   }
   for (const term of (filter.search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5)) {
     const p = likePattern(term);
-    where.push(`(material_number LIKE ? ESCAPE '\\' OR material_name LIKE ? ESCAPE '\\' OR person_name LIKE ? ESCAPE '\\'
-      OR issue_number LIKE ? ESCAPE '\\' OR user_name LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\')`);
-    params.push(p, p, p, p, p, p);
+    where.push(`(mv.material_number LIKE ? ESCAPE '\\' OR mv.material_name LIKE ? ESCAPE '\\' OR mv.person_name LIKE ? ESCAPE '\\'
+      OR mv.issue_number LIKE ? ESCAPE '\\' OR mv.user_name LIKE ? ESCAPE '\\' OR mv.note LIKE ? ESCAPE '\\'
+      OR m.serial_number LIKE ? ESCAPE '\\' OR m.supply_number LIKE ? ESCAPE '\\')`);
+    params.push(p, p, p, p, p, p, p, p);
   }
   params.push(Math.min(filter.limit ?? 1000, 50000));
+  // Kennung wie auf dem Etikett: Seriennummer, sonst Versorgungsnummer, sonst Materialnummer
   return (
     db
-      .prepare(`SELECT * FROM movements ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY at DESC, id DESC LIMIT ?`)
+      .prepare(
+        `SELECT mv.*, COALESCE(NULLIF(m.serial_number, ''), NULLIF(m.supply_number, '')) AS material_ident
+         FROM movements mv LEFT JOIN materials m ON m.id = mv.material_id
+         ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY mv.at DESC, mv.id DESC LIMIT ?`,
+      )
       .all(...params) as unknown as MovementRow[]
   ).map(toMovement);
 }
@@ -666,6 +959,7 @@ export function dashboard(db: DB, today = todayIso()): DashboardData {
       (m.minQuantity !== null && m.kind === 'bulk' && m.quantity <= m.minQuantity),
   );
   const overdueIssues = new Set(openLines.filter((l) => l.dueAt && l.dueAt < today).map((l) => l.issueId));
+  const due = dueIssues(db, today);
   return {
     totals: {
       materials: materials.length,
@@ -673,12 +967,14 @@ export function dashboard(db: DB, today = todayIso()): DashboardData {
       issued: materials.filter((m) => m.issuedQty - m.loanedQty > 0).length,
       loaned: materials.filter((m) => m.loanedQty > 0).length,
       overdue: overdueIssues.size,
+      dueSoon: due.filter((d) => !d.overdue).length,
       unavailable: materials.filter((m) => m.status === 'repair').length,
       inspectionDue: materials.filter((m) => m.inspectionDue && m.inspectionDue <= inspectionLimit).length,
       lowStock: materials.filter((m) => m.minQuantity !== null && m.kind === 'bulk' && m.quantity <= m.minQuantity).length,
       openIssues: (db.prepare('SELECT COUNT(*) AS n FROM issues WHERE closed_at IS NULL').get() as { n: number }).n,
     },
     openLines: openLines.slice(0, 200),
+    due: due.slice(0, 50),
     recent: listMovements(db, { limit: 15 }),
     attention: attention.slice(0, 50),
   };

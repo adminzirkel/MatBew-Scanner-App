@@ -12,18 +12,18 @@ export function sampleMaterial(meta: Meta): Material {
     name: 'Funkgerät HRT 7000',
     kind: 'single',
     quantity: 1,
-    unit: 'Stück',
+    unit: 'EA',
     consumable: false,
     minQuantity: null,
-    categoryId: meta.categories[0]?.id ?? null,
+    categoryId: (meta.categories.find((c) => c.name === 'Funkgerät') ?? meta.categories[0])?.id ?? null,
     locationId: meta.locations[0]?.id ?? null,
+    vehicleId: meta.vehicles[0]?.id ?? null,
     manufacturer: 'Muster GmbH',
     model: 'HRT 7000',
     serialNumber: 'SN-2025-0815',
     supplyNumber: '5820-12-345-6789',
-    purchaseDate: '2025-03-01',
-    price: null,
     inspectionDue: '2027-03-01',
+    accessories: {},
     description: 'Handfunkgerät mit Akku und Ladeschale',
     notes: '',
     status: 'active',
@@ -40,7 +40,14 @@ export function sampleMaterial(meta: Meta): Material {
 
 export function labelDataFor(material: Material, meta: Meta, photo?: string | null): LabelData {
   return {
-    values: labelValues(material, { categories: meta.categories, locations: meta.locations, fields: meta.fields, settings: meta.settings }),
+    values: labelValues(material, {
+      categories: meta.categories,
+      locations: meta.locations,
+      vehicles: meta.vehicles,
+      accessoryTypes: meta.accessoryTypes,
+      fields: meta.fields,
+      settings: meta.settings,
+    }),
     code: material.code,
     photo: photo ?? null,
   };

@@ -112,6 +112,28 @@ export function GeneralSettings({ desktop }: { desktop: DesktopState | null }) {
         <h2>Ausgabe & Sicherheit</h2>
         <div className="form-grid">
           <label className="field">
+            <span>Frist der Ausgabeliste (Wochen)</span>
+            <input
+              type="number"
+              min={1}
+              max={104}
+              value={form.issueDueWeeks}
+              onChange={(e) => set('issueDueWeeks', Math.min(104, Math.max(1, Number(e.target.value) || 6)))}
+            />
+            <small className="hint">Danach wird die Materialausgabeliste neu unterschrieben. Vorgabe: 6 Wochen.</small>
+          </label>
+          <label className="field">
+            <span>Erinnerung (Tage vor Ablauf)</span>
+            <input
+              type="number"
+              min={0}
+              max={90}
+              value={form.dueReminderDays}
+              onChange={(e) => set('dueReminderDays', Math.min(90, Math.max(0, Number(e.target.value) || 0)))}
+            />
+            <small className="hint">Ab dann erscheinen Ausgabelisten und Leihen auf der Startseite und oben in der Kopfleiste.</small>
+          </label>
+          <label className="field">
             <span>Standard-Leihdauer (Tage)</span>
             <input
               type="number"
@@ -121,7 +143,7 @@ export function GeneralSettings({ desktop }: { desktop: DesktopState | null }) {
               placeholder="ohne Frist"
               onChange={(e) => set('defaultLoanDays', e.target.value ? Math.max(1, Number(e.target.value)) : null)}
             />
-            <small className="hint">Schlägt bei der Ausgabe ein Rückgabedatum vor.</small>
+            <small className="hint">Schlägt beim Verleihen ein Rückgabedatum vor (leer: 14 Tage).</small>
           </label>
           <label className="field">
             <span>Automatisch abmelden nach (Minuten)</span>

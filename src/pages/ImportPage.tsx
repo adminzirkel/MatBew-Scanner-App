@@ -181,6 +181,7 @@ export function ImportPage({ kind }: { kind: ImportKind }) {
             {[
               done.createdCategories.length > 0 && `Neue Kategorien: ${done.createdCategories.join(', ')}.`,
               done.createdLocations.length > 0 && `Neue Lagerorte: ${done.createdLocations.join(', ')}.`,
+              done.createdVehicles.length > 0 && `Neue Fahrzeuge: ${done.createdVehicles.join(', ')}.`,
               done.duplicates + done.errors > 0 && `${done.duplicates + done.errors} Zeilen wurden übersprungen.`,
               done.backedUp && 'Vor dem Import wurde automatisch gesichert.',
             ]
@@ -206,7 +207,13 @@ export function ImportPage({ kind }: { kind: ImportKind }) {
   }
 
   const shown = check ? check.rows.filter((r) => !onlyProblems || r.status !== 'ok').slice(0, PREVIEW_ROWS) : [];
-  const missing = check ? [...check.missingCategories.map((n) => `Kategorie „${n}“`), ...check.missingLocations.map((n) => `Lagerort „${n}“`)] : [];
+  const missing = check
+    ? [
+        ...check.missingCategories.map((n) => `Kategorie „${n}“`),
+        ...check.missingLocations.map((n) => `Lagerort „${n}“`),
+        ...check.missingVehicles.map((n) => `Fahrzeug „${n}“`),
+      ]
+    : [];
 
   return (
     <div className="page">
@@ -314,10 +321,10 @@ export function ImportPage({ kind }: { kind: ImportKind }) {
                       setCheck(null);
                     }}
                   />
-                  <span>Fehlende Kategorien und Lagerorte anlegen</span>
+                  <span>Fehlende Kategorien, Lagerorte und Fahrzeuge anlegen</span>
                 </label>
               ) : (
-                <p className="hint">Kategorien und Lagerorte müssen schon angelegt sein (neue anlegen dürfen nur Administratoren).</p>
+                <p className="hint">Kategorien, Lagerorte und Fahrzeuge müssen schon angelegt sein (neue anlegen dürfen nur Administratoren).</p>
               ))}
             <div className="row wrap mt">
               <button type="button" className="btn" disabled={!canCheck || busy} onClick={() => void runCheck()}>

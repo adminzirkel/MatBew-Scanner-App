@@ -413,6 +413,23 @@ svg {
   color: #93c5fd;
 }
 
+.nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #d97706;
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 18px;
+}
+
+.nav-badge.danger {
+  background: #dc2626;
+}
+
 .sidebar-foot {
   border-top: 1px solid rgba(148, 163, 184, 0.15);
   padding-top: 12px;
@@ -1439,6 +1456,11 @@ h1 .badge {
   color: var(--badge-text);
 }
 
+.mv-inspection {
+  background: var(--teal-bg);
+  color: var(--teal-text);
+}
+
 .empty {
   text-align: center;
   padding: 34px 20px;
@@ -1607,6 +1629,73 @@ h1 .badge {
   border-bottom: 0;
 }
 
+.chips.inline {
+  margin: 0;
+  justify-content: flex-end;
+}
+
+.inline-fields {
+  display: flex;
+  gap: 8px;
+}
+
+.inline-fields > input {
+  width: 110px;
+}
+
+.inline-fields > select {
+  flex: 1;
+}
+
+.select-sm {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 0.86rem;
+}
+
+.inspections-edit input[type='date'] {
+  min-width: 150px;
+}
+
+.inspection-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.inspection-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.inspection-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.inspection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.inspection-list li:last-child {
+  border-bottom: 0;
+}
+
+.check-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
 .timeline {
   list-style: none;
   margin: 0;
@@ -1727,7 +1816,7 @@ h1 .badge {
 
 .kpis {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -3599,7 +3688,7 @@ h1 .badge {
 
 @media (max-width: 1380px) {
   .kpis {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -3694,4 +3783,175 @@ h1 .badge {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Zubehör (z. B. FSP) je Zeile */
+.acc-picker {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.acc-picker .select-sm {
+  min-width: 74px;
+}
+
+.sheet-grid th.col-acc,
+.sheet-grid td.grid-acc {
+  width: 1%;
+  white-space: nowrap;
+  padding: 2px 6px;
+}
+
+.renew-table {
+  margin-top: 12px;
+}
+
+.due-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.due-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+
+.due-list li:first-child {
+  border-top: 0;
+}
+
+.due-list .grow {
+  min-width: 0;
+}
+
+.due-card {
+  margin-bottom: 18px;
+}
+
+.due-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Kamera-Scanner (Webcam): schwebendes Fenster unten rechts, die Seite bleibt bedienbar */
+.camera-btn.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.camera-panel {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 90;
+  width: 340px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.camera-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.camera-head strong {
+  flex: 1;
+}
+
+.camera-view {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: #0b1220;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  outline: 3px solid transparent;
+  transition: outline-color 0.15s;
+}
+
+.camera-view.hit {
+  outline-color: #22c55e;
+}
+
+.camera-view video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.camera-view video.mirror {
+  transform: scaleX(-1);
+}
+
+.camera-frame {
+  position: absolute;
+  inset: 18% 22%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 10px;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.camera-view.hit .camera-frame {
+  border-color: #22c55e;
+}
+
+.camera-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  color: #e2e8f0;
+  font-size: 0.86rem;
+}
+
+.camera-overlay.error {
+  color: #fecaca;
+}
+
+.camera-status {
+  min-height: 1.3em;
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.camera-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.camera-foot .select-sm {
+  flex: 1;
+  min-width: 0;
+}
+
+@media print {
+  .camera-panel {
+    display: none !important;
+  }
+}
+
+body.camera-open .toasts {
+  right: 376px;
 }

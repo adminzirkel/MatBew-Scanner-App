@@ -2,6 +2,7 @@
  * Etiketten-Editor: Elemente (Text mit Platzhaltern, QR-Code, Logo, Foto, Bild, Rahmen)
  * millimetergenau platzieren – per Maus (ziehen, Größe ändern) oder über die Eigenschaften.
  */
+import { materialIdent } from '../../shared/materialInfo';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
@@ -402,7 +403,7 @@ export function LabelEditorPage() {
       const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(q)}`);
       if (r.kind !== 'material') return toast('Kein Material mit dieser Nummer gefunden.', 'error');
       const photo = r.material.hasPhoto ? (await apiGet<{ data: string | null }>(`/materials/${r.material.id}/photo`)).data : null;
-      setPreview({ label: `${r.material.number} ${r.material.name}`, data: labelDataFor(r.material, meta, photo) });
+      setPreview({ label: `${materialIdent(r.material)} ${r.material.name}`, data: labelDataFor(r.material, meta, photo) });
     } catch (err) {
       toast(errorText(err), 'error');
     }

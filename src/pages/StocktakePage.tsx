@@ -105,7 +105,7 @@ export function StocktakePage() {
     }
     try {
       const item = await apiPut<StocktakeItem>(`/stocktakes/${id}/items/${c.item.id}`, { countedQty: n });
-      setLast({ tone: item.state === 'difference' ? 'warn' : 'ok', text: `${item.number} ${item.name}: ${qty(item, n)} gezählt${item.state === 'difference' ? ` (erwartet ${qty(item, item.expectedQty)})` : ''}.` });
+      setLast({ tone: item.state === 'difference' ? 'warn' : 'ok', text: `${item.ident} ${item.name}: ${qty(item, n)} gezählt${item.state === 'difference' ? ` (erwartet ${qty(item, item.expectedQty)})` : ''}.` });
       setCounting(null);
       return true;
     } catch (err) {
@@ -145,7 +145,7 @@ export function StocktakePage() {
   const reset = async (item: StocktakeItem) => {
     try {
       await apiPut(`/stocktakes/${id}/items/${item.id}`, { countedQty: null });
-      setLast({ tone: 'ok', text: `${item.number} ${item.name}: Erfassung zurückgesetzt.` });
+      setLast({ tone: 'ok', text: `${item.ident} ${item.name}: Erfassung zurückgesetzt.` });
     } catch (err) {
       toast(errorText(err), 'error');
     }
@@ -178,7 +178,7 @@ export function StocktakePage() {
   const active = FILTERS.find((f) => f.key === filter)!;
   const needle = search.trim().toLowerCase();
   const shown = items.filter(
-    (i) => (!active.states || active.states.includes(i.state)) && (!needle || `${i.number} ${i.name} ${i.issuedTo} ${i.locationName}`.toLowerCase().includes(needle)),
+    (i) => (!active.states || active.states.includes(i.state)) && (!needle || `${i.number} ${i.ident} ${i.name} ${i.issuedTo} ${i.locationName}`.toLowerCase().includes(needle)),
   );
   const pdfName = `Inventur_${st.number}.pdf`;
 
@@ -319,7 +319,7 @@ export function StocktakePage() {
                       <span className="cell-main">{i.name}</span>
                     )}
                     <div className="cell-sub">
-                      {i.number}
+                      {i.ident}
                       {i.locationName && (!st.locationName || i.state === 'wrong-location') ? ` · ${i.locationName}` : ''}
                       {i.issuedTo ? ` · ausgegeben an ${i.issuedTo}` : ''}
                     </div>
@@ -423,7 +423,7 @@ function CountDialog({ counting, onChange, onSave, onClose }: { counting: Counti
           />
         </label>
         <p className="muted small">
-          {item.number} · laut MatBew {formatQuantity(item.expectedQty)} {item.unit} im Lager
+          {item.ident} · laut MatBew {formatQuantity(item.expectedQty)} {item.unit} im Lager
           {item.issuedQty > 0 ? `, ${formatQuantity(item.issuedQty)} ${item.unit} ausgegeben (nicht mitzählen)` : ''}.
         </p>
       </form>

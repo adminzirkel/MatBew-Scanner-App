@@ -1,8 +1,9 @@
 /**
- * Stammdaten: Kategorien, Lagerorte, Zusatzfelder, Etikettenlayouts, Einstellungen.
+ * Stammdaten: Kategorien (mit Zubehör), Lagerorte, Fahrzeuge, Prüfarten, Zusatzfelder,
+ * Etikettenlayouts, Einstellungen.
  */
 import { LABEL_PRESETS, MAX_LABEL_MM, RESERVED_KEYS, sanitizeElements, slugKey } from '../shared/labelLayout';
-import type { AppSettings, Category, FieldDef, FieldType, LabelLayout, Location, Meta } from '../shared/types';
+import type { AccessoryType, AppSettings, Category, FieldDef, FieldType, InspectionType, IntervalUnit, LabelLayout, Location, Meta, Vehicle } from '../shared/types';
 import { audit, DEFAULT_SETTINGS, getSettings, saveSettings, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { badRequest, bool, color, conflict, int, notFound, num, obj, oneOf, optImage, optNum, parseJson, str } from './validate';
@@ -19,7 +20,11 @@ export function listLocations(db: DB): Location[] {
   return db.prepare('SELECT id, name, note FROM locations ORDER BY name COLLATE NOCASE').all() as unknown as Location[];
 }
 
-function uniqueName(db: DB, table: 'categories' | 'locations', name: string, exceptId: number): void {
+export function listVehicles(db: DB): Vehicle[] {
+  return db.prepare('SELECT id, name, note FROM vehicles ORDER BY name COLLATE NOCASE').all() as unknown as Vehicle[];
+}
+
+function uniqueName(db: DB, table: 'categories' | 'locations' | 'vehicles' | 'inspection_types', name: string, exceptId: number): void {
   if (db.prepare(`SELECT 1 FROM ${table} WHERE name = ? AND id != ?`).get(name, exceptId)) throw conflict(`„${name}“ gibt es bereits.`);
 }
 
@@ -49,6 +54,125 @@ export function saveLocation(ctx: Ctx, id: number | null, body: unknown): Locati
   }
   audit(ctx, 'save', 'location', id, `Lagerort „${name}“ gespeichert`);
   return { id, name, note };
+}
+
+export function saveVehicle(ctx: Ctx, id: number | null, body: unknown): Vehicle {
+  const b = obj(body);
+  const name = str(b.name, { required: 'Name', max: 100 });
+  const note = str(b.note, { max: 500 });
+  uniqueName(ctx.db, 'vehicles', name, id ?? 0);
+  if (id) {
+    if (!ctx.db.prepare('UPDATE vehicles SET name = ?, note = ? WHERE id = ?').run(name, note, id).changes) throw notFound();
+  } else {
+    id = Number(ctx.db.prepare('INSERT INTO vehicles (name, note) VALUES (?, ?)').run(name, note).lastInsertRowid);
+  }
+  audit(ctx, 'save', 'vehicle', id, `Fahrzeug „${name}“ gespeichert`);
+  return { id, name, note };
+}
+
+export function deleteVehicle(ctx: Ctx, id: number): void {
+  const row = ctx.db.prepare('SELECT name FROM vehicles WHERE id = ?').get(id) as { name: string } | undefined;
+  if (!row) throw notFound();
+  ctx.db.prepare('DELETE FROM vehicles WHERE id = ?').run(id);
+  audit(ctx, 'delete', 'vehicle', id, `Fahrzeug „${row.name}“ gelöscht`);
+}
+
+// ---------------------------------------------------------------------------
+// Prüfarten (mit Frist) und Zubehör je Kategorie
+// ---------------------------------------------------------------------------
+
+export function listInspectionTypes(db: DB): InspectionType[] {
+  return (
+    db.prepare('SELECT * FROM inspection_types ORDER BY name COLLATE NOCASE').all() as {
+      id: number;
+      name: string;
+      interval_value: number;
+      interval_unit: IntervalUnit;
+      category_ids: string;
+    }[]
+  ).map((r) => ({
+    id: r.id,
+    name: r.name,
+    intervalValue: r.interval_value,
+    intervalUnit: r.interval_unit,
+    categoryIds: parseJson<number[]>(r.category_ids, []),
+  }));
+}
+
+export function saveInspectionType(ctx: Ctx, id: number | null, body: unknown): InspectionType {
+  const b = obj(body);
+  const name = str(b.name, { required: 'Name', max: 100 });
+  const intervalUnit = oneOf(b.intervalUnit, ['weeks', 'months'] as const, 'Einheit der Frist', 'months');
+  const intervalValue = int(b.intervalValue, 'Frist', { min: 1, max: intervalUnit === 'weeks' ? 520 : 120 });
+  const known = new Set((ctx.db.prepare('SELECT id FROM categories').all() as { id: number }[]).map((c) => c.id));
+  const categoryIds = Array.isArray(b.categoryIds) ? [...new Set(b.categoryIds.map(Number))].filter((c) => known.has(c)) : [];
+  uniqueName(ctx.db, 'inspection_types', name, id ?? 0);
+  if (id) {
+    const changed = ctx.db
+      .prepare('UPDATE inspection_types SET name = ?, interval_value = ?, interval_unit = ?, category_ids = ? WHERE id = ?')
+      .run(name, intervalValue, intervalUnit, JSON.stringify(categoryIds), id).changes;
+    if (!changed) throw notFound();
+  } else {
+    id = Number(
+      ctx.db
+        .prepare('INSERT INTO inspection_types (name, interval_value, interval_unit, category_ids) VALUES (?, ?, ?, ?)')
+        .run(name, intervalValue, intervalUnit, JSON.stringify(categoryIds)).lastInsertRowid,
+    );
+  }
+  audit(ctx, 'save', 'inspection-type', id, `Prüfart „${name}“ gespeichert`);
+  return listInspectionTypes(ctx.db).find((t) => t.id === id)!;
+}
+
+export function deleteInspectionType(ctx: Ctx, id: number): void {
+  const row = ctx.db.prepare('SELECT name FROM inspection_types WHERE id = ?').get(id) as { name: string } | undefined;
+  if (!row) throw notFound();
+  const used = (ctx.db.prepare('SELECT COUNT(*) AS n FROM material_inspections WHERE type_id = ?').get(id) as { n: number }).n;
+  ctx.db.prepare('DELETE FROM inspection_types WHERE id = ?').run(id);
+  audit(ctx, 'delete', 'inspection-type', id, `Prüfart „${row.name}“ gelöscht${used ? ` (bei ${used} Material entfernt)` : ''}`);
+}
+
+export function listAccessoryTypes(db: DB): AccessoryType[] {
+  return (
+    db.prepare('SELECT * FROM accessory_types ORDER BY category_id, name COLLATE NOCASE').all() as {
+      id: number;
+      category_id: number;
+      name: string;
+      short: string;
+      default_qty: number;
+    }[]
+  ).map((r) => ({ id: r.id, categoryId: r.category_id, name: r.name, short: r.short, defaultQty: r.default_qty }));
+}
+
+export function saveAccessoryType(ctx: Ctx, id: number | null, body: unknown): AccessoryType {
+  const b = obj(body);
+  const categoryId = int(b.categoryId, 'Kategorie', { min: 1 });
+  if (!ctx.db.prepare('SELECT 1 FROM categories WHERE id = ?').get(categoryId)) throw badRequest('Kategorie unbekannt.');
+  const name = str(b.name, { required: 'Bezeichnung', max: 100 });
+  const short = str(b.short, { max: 12 }) || name.slice(0, 12);
+  const defaultQty = int(b.defaultQty, 'Anzahl je Gerät', { min: 0, max: 99 });
+  if (ctx.db.prepare('SELECT 1 FROM accessory_types WHERE category_id = ? AND short = ? AND id != ?').get(categoryId, short, id ?? 0)) {
+    throw conflict(`Das Kürzel „${short}“ gibt es in dieser Kategorie bereits.`);
+  }
+  if (id) {
+    const changed = ctx.db
+      .prepare('UPDATE accessory_types SET category_id = ?, name = ?, short = ?, default_qty = ? WHERE id = ?')
+      .run(categoryId, name, short, defaultQty, id).changes;
+    if (!changed) throw notFound();
+  } else {
+    id = Number(
+      ctx.db.prepare('INSERT INTO accessory_types (category_id, name, short, default_qty) VALUES (?, ?, ?, ?)').run(categoryId, name, short, defaultQty)
+        .lastInsertRowid,
+    );
+  }
+  audit(ctx, 'save', 'accessory-type', id, `Zubehör „${name}“ (${short}) gespeichert`);
+  return listAccessoryTypes(ctx.db).find((t) => t.id === id)!;
+}
+
+export function deleteAccessoryType(ctx: Ctx, id: number): void {
+  const row = ctx.db.prepare('SELECT name FROM accessory_types WHERE id = ?').get(id) as { name: string } | undefined;
+  if (!row) throw notFound();
+  ctx.db.prepare('DELETE FROM accessory_types WHERE id = ?').run(id);
+  audit(ctx, 'delete', 'accessory-type', id, `Zubehör „${row.name}“ gelöscht`);
 }
 
 export function deleteCategory(ctx: Ctx, id: number): void {
@@ -207,16 +331,7 @@ export function seedDefaults(db: DB): void {
       );
     });
   }
-  if (!db.prepare('SELECT 1 FROM categories LIMIT 1').get()) {
-    const cats: [string, string][] = [
-      ['Werkzeug', '#ea580c'],
-      ['Elektronik', '#2563eb'],
-      ['Funk & Kommunikation', '#7c3aed'],
-      ['Schutzausrüstung', '#16a34a'],
-      ['Verbrauchsmaterial', '#64748b'],
-    ];
-    for (const [name, c] of cats) db.prepare('INSERT INTO categories (name, color) VALUES (?, ?)').run(name, c);
-  }
+  // Kategorie „Funkgerät“ mit drei Frequenzspeichern legt Migration 6 an; weitere Kategorien legt der Nutzer selbst an.
   if (!db.prepare('SELECT 1 FROM locations LIMIT 1').get()) {
     for (const name of ['Hauptlager', 'Werkstatt']) db.prepare('INSERT INTO locations (name) VALUES (?)').run(name);
   }
@@ -246,6 +361,8 @@ export function parseSettings(body: unknown, current: AppSettings): AppSettings 
     issuePrefix,
     loanPrefix,
     defaultLoanDays: b.defaultLoanDays === undefined ? current.defaultLoanDays : optNum(b.defaultLoanDays, 'Leihdauer', { min: 1, max: 3650 }),
+    issueDueWeeks: b.issueDueWeeks === undefined ? current.issueDueWeeks : int(b.issueDueWeeks, 'Frist der Ausgabeliste', { min: 1, max: 104 }),
+    dueReminderDays: b.dueReminderDays === undefined ? current.dueReminderDays : int(b.dueReminderDays, 'Erinnerung', { min: 0, max: 90 }),
     autoLogoutMinutes:
       b.autoLogoutMinutes === undefined ? current.autoLogoutMinutes : int(b.autoLogoutMinutes, 'Automatisch abmelden', { min: 0, max: 1440 }),
     issueSheet: {
@@ -267,6 +384,9 @@ export function getMeta(db: DB): Meta {
   return {
     categories: listCategories(db),
     locations: listLocations(db),
+    vehicles: listVehicles(db),
+    inspectionTypes: listInspectionTypes(db),
+    accessoryTypes: listAccessoryTypes(db),
     fields: listFields(db),
     settings: getSettings(db),
     labelLayouts: listLayouts(db),

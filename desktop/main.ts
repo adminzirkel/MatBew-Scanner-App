@@ -454,11 +454,17 @@ app.whenReady().then(() => {
   });
 
   const allowed = new Set(['serial', 'clipboard-sanitized-write', 'fullscreen']);
+  // Kamera zum Scannen (nur Bild, kein Mikrofon); die Bilder bleiben im Programm
+  const videoOnly = (types: string[] | undefined) => Array.isArray(types) && types.length > 0 && types.every((t) => t === 'video');
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    callback(allowed.has(permission) && (details.requestingUrl ?? wc.getURL()).startsWith(`${ORIGIN}/`));
+    const fromApp = (details.requestingUrl ?? wc.getURL()).startsWith(`${ORIGIN}/`);
+    if (permission === 'media') return callback(fromApp && videoOnly((details as { mediaTypes?: string[] }).mediaTypes));
+    callback(allowed.has(permission) && fromApp);
   });
-  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
-    return allowed.has(permission) && requestingOrigin.startsWith(ORIGIN);
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {
+    if (!requestingOrigin.startsWith(ORIGIN)) return false;
+    if (permission === 'media') return (details as { mediaType?: string }).mediaType !== 'audio';
+    return allowed.has(permission);
   });
   // Die Oberfläche darf keine Verbindungen ins Netz aufbauen (Daten laufen über die Programm-Brücke)
   const distUrl = `${pathToFileURL(DIST).toString()}/`;

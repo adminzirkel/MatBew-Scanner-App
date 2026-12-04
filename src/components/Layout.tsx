@@ -1,12 +1,14 @@
+import { materialIdent } from '../../shared/materialInfo';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router';
 import { ROLE_LABELS, type ScanLookup } from '../../shared/types';
 import { apiGet, errorText } from '../lib/api';
 import { useCan, useSession } from '../lib/session';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
+import { CameraPanel } from './CameraPanel';
 import { Icon, type IconName } from './Icons';
 import { Modal } from './Modal';
-import { StatusPill } from './StatusIssues';
+import { DuePill, StatusPill, useStatusIssues } from './StatusIssues';
 import { useToast } from './Toast';
 import { toggleTheme, useTheme } from '../lib/theme';
 
@@ -26,7 +28,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/ausgabe', label: 'Material ausgeben', icon: 'issue', staff: true },
       { to: '/leihe', label: 'Material verleihen', icon: 'loan', staff: true },
       { to: '/ruecknahme', label: 'Rücknahme', icon: 'return', staff: true },
-      { to: '/ausgaben', label: 'Ausgaben & Leihen', icon: 'list' },
+      { to: '/ausgaben', label: 'Ausgabelisten', icon: 'list' },
       { to: '/bewegungen', label: 'Bewegungen', icon: 'history' },
     ],
   },
@@ -51,7 +53,7 @@ export function useScanLookup() {
       const result = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(raw)}`);
       if (result.kind === 'material') {
         if (settings.beep) beep('ok');
-        if (result.via === 'old-code') toast(`Alter QR-Code – das Etikett von ${result.material.number} wurde ersetzt.`, 'warn');
+        if (result.via === 'old-code') toast(`Alter QR-Code – das Etikett von ${materialIdent(result.material)} wurde ersetzt.`, 'warn');
         navigate(`/material/${result.material.id}`);
       } else if (opts.fallbackSearch) {
         navigate(`/material?suche=${encodeURIComponent(raw)}`);
@@ -90,8 +92,10 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
   const staff = useCan('staff');
   const lookup = useScanLookup();
   const [search, setSearch] = useState('');
-  const { portChoice, choosePort } = useScanner();
+  const { portChoice, choosePort, cameraOpen, setCameraOpen } = useScanner();
   const theme = useTheme();
+  const { due } = useStatusIssues();
+  const dueTotal = due.soon + due.overdue;
 
   useScanHandler((scan) => void lookup(scan.raw));
 
@@ -126,6 +130,11 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
                   <NavLink key={it.to} to={it.to} end={it.end} className="nav-link">
                     <Icon name={it.icon} />
                     <span>{it.label}</span>
+                    {it.to === '/ausgaben' && dueTotal > 0 && (
+                      <span className={`nav-badge ${due.overdue ? 'danger' : ''}`} title="Fristen laufen ab">
+                        {dueTotal}
+                      </span>
+                    )}
                   </NavLink>
                 ))}
               </div>
@@ -164,13 +173,25 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
             />
           </form>
           <div className="topbar-right">
+            <DuePill due={due} />
             <StatusPill />
             <ScannerIndicator />
+            <button
+              type="button"
+              className={`icon-btn camera-btn ${cameraOpen ? 'active' : ''}`}
+              onClick={() => setCameraOpen(!cameraOpen)}
+              title={cameraOpen ? 'Kamera schließen' : 'Mit der Webcam scannen'}
+              aria-label={cameraOpen ? 'Kamera schließen' : 'Mit Kamera scannen'}
+              aria-pressed={cameraOpen}
+            >
+              <Icon name="camera" />
+            </button>
           </div>
         </header>
         {offline && <div className="offline-banner">{offline}</div>}
         <main className="content">{children}</main>
       </div>
+      {cameraOpen && <CameraPanel />}
       {portChoice && (
         <Modal title="Seriellen Scanner auswählen" onClose={() => choosePort(null)}>
           {portChoice.length === 0 ? (

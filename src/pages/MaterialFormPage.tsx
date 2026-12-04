@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { FieldDef, Material, MaterialDetail, MaterialInput } from '../../shared/types';
+import { accessoryCount, accessoryTypesFor, addInterval, intervalLabel, materialIdent } from '../../shared/materialInfo';
+import type { FieldDef, InspectionType, Material, MaterialDetail, MaterialInput, MaterialInspectionInput } from '../../shared/types';
 import { MATERIAL_STATUS_LABELS } from '../../shared/types';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
@@ -12,27 +13,51 @@ const EMPTY: MaterialInput = {
   name: '',
   kind: 'single',
   quantity: 1,
-  unit: 'Stück',
+  unit: 'EA',
   consumable: false,
   minQuantity: null,
   categoryId: null,
   locationId: null,
+  vehicleId: null,
   manufacturer: '',
   model: '',
   serialNumber: '',
   supplyNumber: '',
-  purchaseDate: null,
-  price: null,
-  inspectionDue: null,
+  accessories: {},
+  inspections: [],
   description: '',
   notes: '',
   status: 'active',
   custom: {},
 };
 
-function toInput(m: Material): MaterialInput {
-  const { id: _i, number: _n, code: _c, hasPhoto: _h, issuedQty: _q, loanedQty: _lq, labelPrintedAt: _l, lastSeenAt: _ls, createdAt: _ca, updatedAt: _u, ...rest } = m;
-  return rest;
+const UNITS = ['EA', 'Paar', 'Packung', 'Karton', 'Meter', 'Rolle', 'Liter', 'kg', 'Satz'];
+
+function toInput(d: MaterialDetail): MaterialInput {
+  const {
+    id: _i,
+    number: _n,
+    code: _c,
+    hasPhoto: _h,
+    issuedQty: _q,
+    loanedQty: _lq,
+    labelPrintedAt: _l,
+    lastSeenAt: _ls,
+    createdAt: _ca,
+    updatedAt: _u,
+    inspectionDue: _id,
+    ...rest
+  } = d.material;
+  return { ...rest, inspections: d.inspections.map((i) => ({ typeId: i.typeId, lastDone: i.lastDone, nextDue: i.nextDue })) };
+}
+
+/** Prüfungen, die neues Material einer Kategorie automatisch bekommt (bereits eingetragene bleiben). */
+function withCategoryDefaults(current: MaterialInspectionInput[], types: InspectionType[], categoryId: number | null): MaterialInspectionInput[] {
+  const kept = current.filter((i) => i.lastDone || i.nextDue);
+  const add = types
+    .filter((t) => categoryId && t.categoryIds.includes(categoryId) && !kept.some((i) => i.typeId === t.id))
+    .map((t) => ({ typeId: t.id, lastDone: null, nextDue: null }));
+  return [...kept, ...add];
 }
 
 function Field({ label, children, wide, hint }: { label: string; children: ReactNode; wide?: boolean; hint?: string }) {
@@ -91,13 +116,28 @@ export function MaterialFormPage() {
     apiGet<MaterialDetail>(`/materials/${id}`)
       .then((d) => {
         setOriginal(d.material);
-        setForm(toInput(d.material));
+        setForm(toInput(d));
       })
       .catch((err) => setError(errorText(err)));
   }, [id]);
 
   const set = <K extends keyof MaterialInput>(key: K, value: MaterialInput[K]) => setForm((f) => ({ ...f, [key]: value }));
   const num = (v: string): number | null => (v === '' ? null : Number(v.replace(',', '.')));
+  const inspections = form.inspections ?? [];
+  const setInspection = (typeId: number, patch: Partial<MaterialInspectionInput>) =>
+    set(
+      'inspections',
+      inspections.map((i) => (i.typeId === typeId ? { ...i, ...patch } : i)),
+    );
+  const accessoryTypes = accessoryTypesFor(meta.accessoryTypes, form.categoryId);
+  const freeTypes = meta.inspectionTypes.filter((t) => !inspections.some((i) => i.typeId === t.id));
+  const changeCategory = (categoryId: number | null) =>
+    setForm((f) => ({
+      ...f,
+      categoryId,
+      accessories: {},
+      inspections: editing ? f.inspections : withCategoryDefaults(f.inspections ?? [], meta.inspectionTypes, categoryId),
+    }));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -106,11 +146,11 @@ export function MaterialFormPage() {
     try {
       if (editing) {
         const m = await apiPut<Material>(`/materials/${id}`, form);
-        toast(`${m.number} gespeichert.`);
+        toast(`${materialIdent(m)} gespeichert.`);
         navigate(`/material/${m.id}`);
       } else {
         const created = await apiPost<Material[]>('/materials', { material: form, count });
-        toast(created.length > 1 ? `${created.length} Materialien angelegt (${created[0]!.number} – ${created.at(-1)!.number}).` : `${created[0]!.number} angelegt.`);
+        toast(created.length > 1 ? `${created.length} Materialien angelegt.` : `${materialIdent(created[0]!)} angelegt.`);
         if (printAfter) navigate(`/etiketten/drucken?ids=${created.map((m) => m.id).join(',')}`);
         else navigate(created.length === 1 ? `/material/${created[0]!.id}` : '/material');
       }
@@ -129,8 +169,8 @@ export function MaterialFormPage() {
             <Icon name="chevronLeft" size={16} /> {editing ? 'Zurück zum Material' : 'Material'}
           </Link>
         }
-        title={editing ? `${original?.number ?? ''} bearbeiten` : 'Material anlegen'}
-        subtitle={editing ? original?.name : 'Nummer und QR-Code werden automatisch vergeben – einmalig und nie wiederholt.'}
+        title={editing ? `${original ? materialIdent(original) : ''} bearbeiten` : 'Material anlegen'}
+        subtitle={editing ? original?.name : 'Der QR-Code wird automatisch vergeben – einmalig und nie wiederholt.'}
       />
       <form onSubmit={submit} className="form-stack">
         <section className="card">
@@ -150,7 +190,7 @@ export function MaterialFormPage() {
               </div>
             </Field>
             <Field label="Kategorie">
-              <select value={form.categoryId ?? ''} onChange={(e) => set('categoryId', e.target.value ? Number(e.target.value) : null)}>
+              <select value={form.categoryId ?? ''} onChange={(e) => changeCategory(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">–</option>
                 {meta.categories.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -165,6 +205,16 @@ export function MaterialFormPage() {
                 {meta.locations.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Fahrzeug">
+              <select value={form.vehicleId ?? ''} onChange={(e) => set('vehicleId', e.target.value ? Number(e.target.value) : null)}>
+                <option value="">–</option>
+                {meta.vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
                   </option>
                 ))}
               </select>
@@ -196,7 +246,7 @@ export function MaterialFormPage() {
               <Field label="Einheit">
                 <input value={form.unit} onChange={(e) => set('unit', e.target.value)} list="units" />
                 <datalist id="units">
-                  {['Stück', 'Paar', 'Packung', 'Karton', 'Meter', 'Rolle', 'Liter', 'kg', 'Satz'].map((u) => (
+                  {UNITS.map((u) => (
                     <option key={u} value={u} />
                   ))}
                 </datalist>
@@ -231,16 +281,103 @@ export function MaterialFormPage() {
             <Field label="Versorgungsnummer" hint="Steht auf der Ausgabeliste, wenn keine Seriennummer hinterlegt ist.">
               <input value={form.supplyNumber} onChange={(e) => set('supplyNumber', e.target.value)} />
             </Field>
-            <Field label="Kaufdatum">
-              <input type="date" value={form.purchaseDate ?? ''} onChange={(e) => set('purchaseDate', e.target.value || null)} />
-            </Field>
-            <Field label="Preis (€)">
-              <input type="number" step="0.01" min={0} value={form.price ?? ''} onChange={(e) => set('price', num(e.target.value))} />
-            </Field>
-            <Field label="Nächste Prüfung" hint="z. B. DGUV V3 / Sichtprüfung">
-              <input type="date" value={form.inspectionDue ?? ''} onChange={(e) => set('inspectionDue', e.target.value || null)} />
-            </Field>
           </div>
+        </section>
+
+        {accessoryTypes.length > 0 && (
+          <section className="card">
+            <h2>Zubehör</h2>
+            <p className="muted small">Wird am Gerät mitgezählt. Bei der Ausgabe wird gewählt, wie viel davon mit ausgegeben wird.</p>
+            <div className="form-grid">
+              {accessoryTypes.map((t) => (
+                <Field key={t.id} label={`${t.name} (${t.short})`} hint={`Standard: ${t.defaultQty} je Gerät`}>
+                  <input
+                    type="number"
+                    min={0}
+                    max={99}
+                    value={accessoryCount(form, t)}
+                    onChange={(e) => set('accessories', { ...form.accessories, [t.id]: Math.max(0, Math.min(99, Number(e.target.value) || 0)) })}
+                    data-accessory={t.short}
+                  />
+                </Field>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="card">
+          <div className="card-head">
+            <h2>Prüfungen</h2>
+            {freeTypes.length > 0 && (
+              <select
+                className="select-sm"
+                value=""
+                aria-label="Prüfung hinzufügen"
+                onChange={(e) => e.target.value && set('inspections', [...inspections, { typeId: Number(e.target.value), lastDone: null, nextDue: null }])}
+              >
+                <option value="">+ Prüfung hinzufügen</option>
+                {freeTypes.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} (alle {intervalLabel(t.intervalValue, t.intervalUnit)})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          {meta.inspectionTypes.length === 0 ? (
+            <p className="muted small">Noch keine Prüfarten. Administratoren legen sie unter Einstellungen → Stammdaten mit ihrer Frist an.</p>
+          ) : inspections.length === 0 ? (
+            <p className="muted small">Keine Prüfungen für dieses Material.</p>
+          ) : (
+            <table className="table inspections-edit">
+              <thead>
+                <tr>
+                  <th>Prüfart</th>
+                  <th>Zuletzt geprüft</th>
+                  <th>Nächste Prüfung</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {inspections.map((i) => {
+                  const t = meta.inspectionTypes.find((x) => x.id === i.typeId);
+                  if (!t) return null;
+                  return (
+                    <tr key={i.typeId} data-inspection={t.name}>
+                      <td>
+                        {t.name}
+                        <div className="muted small">alle {intervalLabel(t.intervalValue, t.intervalUnit)}</div>
+                      </td>
+                      <td>
+                        <input
+                          type="date"
+                          value={i.lastDone ?? ''}
+                          aria-label={`${t.name}: zuletzt geprüft`}
+                          onChange={(e) => {
+                            const lastDone = e.target.value || null;
+                            setInspection(i.typeId, { lastDone, nextDue: lastDone ? addInterval(lastDone, t.intervalValue, t.intervalUnit) : i.nextDue });
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input type="date" value={i.nextDue ?? ''} aria-label={`${t.name}: nächste Prüfung`} onChange={(e) => setInspection(i.typeId, { nextDue: e.target.value || null })} />
+                      </td>
+                      <td className="right">
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          aria-label={`${t.name} entfernen`}
+                          onClick={() => set('inspections', inspections.filter((x) => x.typeId !== i.typeId))}
+                        >
+                          <Icon name="x" size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </section>
 
         {meta.fields.length > 0 && (

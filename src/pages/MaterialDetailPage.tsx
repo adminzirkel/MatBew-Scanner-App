@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { labelValues } from '../../shared/labelLayout';
+import { accessoryCount, accessoryTypesFor, addInterval, identLabel, intervalLabel, materialIdent } from '../../shared/materialInfo';
 import { formatCode } from '../../shared/qrCode';
-import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type Material, type MaterialDetail, type MaterialStatus } from '../../shared/types';
+import {
+  MATERIAL_KIND_LABELS,
+  MATERIAL_STATUS_LABELS,
+  MOVEMENT_LABELS,
+  type Material,
+  type MaterialDetail,
+  type MaterialInspection,
+  type MaterialStatus,
+} from '../../shared/types';
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
@@ -12,7 +21,7 @@ import { useToast } from '../components/Toast';
 import { availability } from '../domain/availability';
 import { apiDelete, apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
 import { readImage } from '../lib/files';
-import { formatDate, formatDateTime, formatQuantity, relativeDays } from '../lib/format';
+import { formatDate, formatDateTime, formatQuantity, relativeDays, todayIso } from '../lib/format';
 import { useCan, useSession } from '../lib/session';
 
 export function MaterialDetailPage() {
@@ -25,6 +34,7 @@ export function MaterialDetailPage() {
   const toast = useToast();
   const [photo, setPhoto] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'status' | 'stock' | null>(null);
+  const [inspecting, setInspecting] = useState<MaterialInspection | null>(null);
   const [comment, setComment] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -42,6 +52,8 @@ export function MaterialDetailPage() {
   const layout = meta.labelLayouts.find((l) => l.isDefault) ?? meta.labelLayouts[0];
   const category = meta.categories.find((c) => c.id === m.categoryId);
   const location = meta.locations.find((l) => l.id === m.locationId);
+  const vehicle = meta.vehicles.find((v) => v.id === m.vehicleId);
+  const accessories = accessoryTypesFor(meta.accessoryTypes, m.categoryId);
   const avail = availability(m);
 
   const action = async (fn: () => Promise<unknown>, ok: string) => {
@@ -78,13 +90,14 @@ export function MaterialDetailPage() {
       : []),
     ['Kategorie', category ? <CategoryBadge category={category} /> : '–'],
     ['Lagerort', location?.name ?? '–'],
+    ['Fahrzeug', vehicle?.name ?? '–'],
+    ...(accessories.length
+      ? ([['Zubehör', accessories.map((t) => `${accessoryCount(m, t)} ${t.short}`).join(', ')]] as [string, React.ReactNode][])
+      : []),
     ['Hersteller', m.manufacturer || '–'],
     ['Modell / Typ', m.model || '–'],
     ...(m.kind === 'single' ? ([['Seriennummer', m.serialNumber || '–']] as [string, React.ReactNode][]) : []),
     ['Versorgungsnummer', m.supplyNumber || '–'],
-    ['Kaufdatum', formatDate(m.purchaseDate) || '–'],
-    ['Preis', m.price !== null ? m.price.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }) : '–'],
-    ['Nächste Prüfung', formatDate(m.inspectionDue) || '–'],
     ...meta.fields.map((f) => {
       const v = m.custom[f.key] ?? '';
       return [f.label, (f.type === 'date' ? formatDate(v) : f.type === 'checkbox' ? (v === '1' ? 'Ja' : v ? 'Nein' : '') : v) || '–'] as [string, React.ReactNode];
@@ -105,7 +118,10 @@ export function MaterialDetailPage() {
         }
         title={
           <>
-            <span className="mono title-number">{m.number}</span> {m.name}
+            <span className="mono title-number" title={identLabel(m)}>
+              {materialIdent(m)}
+            </span>{' '}
+            {m.name}
           </>
         }
         subtitle={<AvailabilityBadge material={m} />}
@@ -199,7 +215,7 @@ export function MaterialDetailPage() {
                     type="button"
                     className="btn btn-block btn-danger-ghost"
                     onClick={() => {
-                      if (window.confirm(`${m.number} „${m.name}“ endgültig löschen? (Nur möglich, wenn es nie ausgegeben wurde – sonst bitte ausmustern.)`)) {
+                      if (window.confirm(`${materialIdent(m)} „${m.name}“ endgültig löschen? (Nur möglich, wenn es nie ausgegeben wurde – sonst bitte ausmustern.)`)) {
                         apiDelete(`/materials/${m.id}`)
                           .then(() => {
                             toast('Material gelöscht.');
@@ -312,6 +328,43 @@ export function MaterialDetailPage() {
             )}
           </section>
 
+          {(data.inspections.length > 0 || meta.inspectionTypes.length > 0) && (
+            <section className="card" data-section="inspections">
+              <div className="card-head">
+                <h2>Prüfungen</h2>
+                {staff && (
+                  <Link to={`/material/${m.id}/bearbeiten`} className="btn btn-sm btn-ghost">
+                    <Icon name="edit" /> Prüfungen ändern
+                  </Link>
+                )}
+              </div>
+              {data.inspections.length === 0 ? (
+                <p className="muted small">Keine Prüfungen eingetragen.</p>
+              ) : (
+                <ul className="inspection-list">
+                  {data.inspections.map((i) => (
+                    <li key={i.id} data-inspection={i.name}>
+                      <div className="inspection-info">
+                        <strong>{i.name}</strong>
+                        <div className="muted small">
+                          alle {intervalLabel(i.intervalValue, i.intervalUnit)} · {i.lastDone ? `zuletzt am ${formatDate(i.lastDone)}` : 'noch nicht geprüft'}
+                        </div>
+                      </div>
+                      <div className="inspection-actions">
+                        <DueBadge due={i.nextDue} />
+                        {staff && (
+                          <button type="button" className="btn btn-sm" onClick={() => setInspecting(i)}>
+                            <Icon name="check" /> Prüfung durchgeführt
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
           <section className="card">
             <h2>Verlauf</h2>
             {data.movements.length === 0 ? (
@@ -365,7 +418,96 @@ export function MaterialDetailPage() {
 
       {dialog === 'status' && <StatusDialog material={m} onClose={() => setDialog(null)} onDone={(text) => void action(async () => undefined, text)} />}
       {dialog === 'stock' && <StockDialog material={m} onClose={() => setDialog(null)} onDone={(text) => void action(async () => undefined, text)} />}
+      {inspecting && (
+        <InspectionDialog
+          material={m}
+          inspection={inspecting}
+          onClose={() => setInspecting(null)}
+          onDone={(text) => void action(async () => undefined, text)}
+        />
+      )}
     </div>
+  );
+}
+
+/** Fälligkeit: überfällig (rot), in den nächsten 30 Tagen (gelb), sonst neutral. */
+export function DueBadge({ due }: { due: string | null }) {
+  if (!due) return <span className="badge badge-muted">ohne Termin</span>;
+  const today = todayIso();
+  const tone = due < today ? 'badge-danger' : due <= todayIso(30) ? 'badge-warn' : 'badge-muted';
+  return (
+    <span className={`badge ${tone}`} title={relativeDays(due)}>
+      {due < today ? 'überfällig seit' : 'fällig'} {formatDate(due)}
+    </span>
+  );
+}
+
+function InspectionDialog({
+  material,
+  inspection,
+  onClose,
+  onDone,
+}: {
+  material: Material;
+  inspection: MaterialInspection;
+  onClose: () => void;
+  onDone: (text: string) => void;
+}) {
+  const [date, setDate] = useState(todayIso());
+  const [nextDue, setNextDue] = useState(addInterval(todayIso(), inspection.intervalValue, inspection.intervalUnit));
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    try {
+      await apiPost(`/materials/${material.id}/inspections/${inspection.typeId}/done`, { date, nextDue, note });
+      onClose();
+      onDone(`${inspection.name} eingetragen, nächste Prüfung ${formatDate(nextDue)}.`);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <Modal
+      title={`${inspection.name} durchgeführt`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={!date || !nextDue}>
+            Eintragen
+          </button>
+        </>
+      }
+    >
+      <p className="muted small">
+        Frist: alle {intervalLabel(inspection.intervalValue, inspection.intervalUnit)}. Der nächste Termin wird aus dem Prüfdatum berechnet und kann angepasst werden.
+      </p>
+      <div className="form-grid">
+        <label className="field">
+          <span>Geprüft am</span>
+          <input
+            type="date"
+            value={date}
+            max={todayIso()}
+            onChange={(e) => {
+              setDate(e.target.value);
+              if (e.target.value) setNextDue(addInterval(e.target.value, inspection.intervalValue, inspection.intervalUnit));
+            }}
+          />
+        </label>
+        <label className="field">
+          <span>Nächste Prüfung</span>
+          <input type="date" value={nextDue} onChange={(e) => setNextDue(e.target.value)} />
+        </label>
+      </div>
+      <label className="field">
+        <span>Bemerkung (erscheint im Verlauf)</span>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="z. B. ohne Befund" />
+      </label>
+      {error && <p className="error-box">{error}</p>}
+    </Modal>
   );
 }
 

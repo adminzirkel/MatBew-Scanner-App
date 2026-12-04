@@ -12,7 +12,7 @@ import { todayIso } from '../../lib/format';
 function sampleIssue(settings: AppSettings): Issue {
   const now = new Date().toISOString();
   const today = todayIso();
-  const line = (id: number, number: string, name: string, sheetNumber: string, recipient: string, quantity = 1, unit = 'Stück'): IssueLine => ({
+  const line = (id: number, number: string, name: string, sheetNumber: string, recipient: string, quantity = 1, unit = 'EA'): IssueLine => ({
     id,
     issueId: 1,
     materialId: id,
@@ -30,6 +30,9 @@ function sampleIssue(settings: AppSettings): Issue {
     sheetNumber,
     sheetDate: today,
     bulk: quantity !== 1,
+    accessories: name.startsWith('Funkgerät') ? [{ typeId: 1, short: 'FSP', name: 'Frequenzspeicher', qty: 2, returned: 0 }] : [],
+    transferredTo: null,
+    transferredNumber: '',
   });
   const p = settings.numberPrefix;
   const n = (i: number) => `${p}${String(i).padStart(settings.numberDigits, '0')}`;
@@ -41,11 +44,13 @@ function sampleIssue(settings: AppSettings): Issue {
     recipients: 'OFw Muster, HptGefr Beispiel',
     issuedAt: now,
     issuedBy: 'Lager',
-    dueAt: todayIso(14),
+    dueAt: todayIso(settings.issueDueWeeks * 7),
     purpose: 'Übung',
     note: '',
     signedAt: null,
     closedAt: null,
+    renewedFrom: null,
+    renewedFromNumber: '',
     lines: [
       line(1, n(12), 'Funkgerät HRT 7000', 'SN-2025-0815', 'OFw Muster'),
       line(2, n(13), 'Akku für Funkgerät', '6140-12-345-6789', 'OFw Muster'),

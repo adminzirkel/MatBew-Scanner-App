@@ -3,23 +3,50 @@
  * Datenserver (frische Testdaten) + Vite-Vorschau des Builds starten, dann die wichtigsten Abläufe
  * durchklicken – Einrichtung, Material anlegen, Ausgabe per Scanner-Eingabe, Ausgabeliste,
  * Rücknahme, CSV-Import, Inventur, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
+ * Die Webcam ersetzt eine Videodatei mit dem QR-Code eines Materials (Chromium „fake capture“).
  *
  *   npm run build && npm run e2e
  *   E2E_SHOTS=<Ordner> legt die Bildschirmfotos woanders ab (Standard: .e2e/).
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+const QRCode = require('qrcode');
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const shots = path.resolve(process.env.E2E_SHOTS ?? path.join(root, '.e2e'));
 mkdirSync(shots, { recursive: true });
+// Fotos und PDFs eines früheren Laufs entfernen (die Nummern ändern sich mit neuen Schritten)
+for (const f of readdirSync(shots)) if (/\.(png|pdf)$/.test(f)) rmSync(path.join(shots, f));
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'matbew-e2e-'));
+const cameraVideo = path.join(dataDir, 'kamera.y4m');
+
+/**
+ * Videodatei für die simulierte Webcam (Y4M, 640×480): QR-Code mittig, dunkel auf hell.
+ * Chromium liest die Datei erst, wenn die Kamera geöffnet wird.
+ */
+function writeCameraVideo(text) {
+  const W = 640;
+  const H = 480;
+  const qr = QRCode.create(text, { errorCorrectionLevel: 'M' });
+  const n = qr.modules.size;
+  const scale = Math.floor(260 / n);
+  const x0 = Math.floor((W - n * scale) / 2);
+  const y0 = Math.floor((H - n * scale) / 2);
+  const y = Buffer.alloc(W * H, 225);
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++)
+      if (qr.modules.get(r, c))
+        for (let dy = 0; dy < scale; dy++) y.fill(20, (y0 + r * scale + dy) * W + x0 + c * scale, (y0 + r * scale + dy) * W + x0 + (c + 1) * scale);
+  const chroma = Buffer.alloc((W / 2) * (H / 2) * 2, 128);
+  const frame = Buffer.concat([Buffer.from('FRAME\n'), y, chroma]);
+  writeFileSync(cameraVideo, Buffer.concat([Buffer.from(`YUV4MPEG2 W${W} H${H} F10:1 Ip A1:1 C420jpeg\n`), frame, frame]));
+}
 const API_PORT = 47911;
 const WEB_PORT = 4179;
 const BASE = `http://127.0.0.1:${WEB_PORT}/`;
@@ -77,8 +104,11 @@ async function main() {
   await waitFor(BASE);
   log('Server bereit, starte Browser');
 
-  browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+  writeCameraVideo('kein Code');
+  browser = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${cameraVideo}`],
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE', permissions: ['camera'] });
   await context.addInitScript(() => {
     window.__printed = 0;
     window.print = () => {
@@ -120,30 +150,66 @@ async function main() {
       { method, p, body },
     );
 
+  // ------------------------------------------------------------ Stammdaten: Fahrzeug, Prüfart, Zubehör (Oberfläche)
+  log('Stammdaten');
+  await page.goto(`${BASE}#/einstellungen/stammdaten`);
+  const radioCategory = page.locator('li[data-category="Funkgerät"]');
+  await radioCategory.getByRole('button', { name: '3 FSP' }).waitFor();
+  await page.getByRole('button', { name: 'Fahrzeug', exact: true }).click();
+  await page.getByLabel('Kennzeichen / Name').fill('Y-123 456');
+  await page.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
+  await page.getByText('Fahrzeug gespeichert.').waitFor();
+  await page.getByRole('button', { name: 'Prüfart', exact: true }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('Sichtprüfung');
+  await page.getByRole('dialog').getByLabel('Frist', { exact: true }).fill('6');
+  await page.getByRole('dialog').getByLabel('Einheit der Frist').selectOption('months');
+  await page.getByRole('dialog').getByLabel('Funkgerät').check();
+  await page.getByRole('dialog').getByRole('button', { name: 'Speichern' }).click();
+  await page.locator('li[data-inspection-type="Sichtprüfung"]').getByText('alle 6 Monate').waitFor();
+  await shot(page, 'stammdaten');
+
   // ------------------------------------------------------------ Testdaten
   log('Testdaten');
+  for (const name of ['Werkzeug', 'Schutzausrüstung', 'Verbrauchsmaterial']) await api('POST', '/categories', { name, color: '#64748b' });
+  const ePruefung = await api('POST', '/inspection-types', { name: 'E-Prüfung', intervalValue: 12, intervalUnit: 'months' });
   const meta = await api('GET', '/meta');
   const cat = (name) => meta.categories.find((c) => c.name.startsWith(name))?.id ?? null;
+  const vehicleId = meta.vehicles[0].id;
   const base = {
-    kind: 'single', quantity: 1, unit: 'Stück', consumable: false, minQuantity: null, locationId: meta.locations[0]?.id ?? null,
-    manufacturer: '', model: '', serialNumber: '', supplyNumber: '', purchaseDate: null, price: null, inspectionDue: null,
-    description: '', notes: '', status: 'active', custom: {},
+    kind: 'single', quantity: 1, unit: 'EA', consumable: false, minQuantity: null, locationId: meta.locations[0]?.id ?? null, vehicleId: null,
+    manufacturer: '', model: '', serialNumber: '', supplyNumber: '', accessories: {}, description: '', notes: '', status: 'active', custom: {},
   };
   await api('POST', '/materials', { material: { ...base, name: 'Akkuschrauber 18 V', categoryId: cat('Werkzeug'), manufacturer: 'Makita', serialNumber: 'MK-55821' } });
-  await api('POST', '/materials', { material: { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funk'), manufacturer: 'Sepura', model: 'SC20', supplyNumber: '5820-12-345-6789' }, count: 3 });
+  await api('POST', '/materials', { material: { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funkgerät'), manufacturer: 'Sepura', model: 'SC20', supplyNumber: '5820-12-345-6789' }, count: 3 });
   await api('POST', '/materials', { material: { ...base, name: 'Warnweste Gr. L', kind: 'bulk', quantity: 40, minQuantity: 10, categoryId: cat('Schutz') } });
-  await api('POST', '/materials', { material: { ...base, name: 'Kabelbinder 300 mm', kind: 'bulk', quantity: 500, unit: 'Stück', consumable: true, categoryId: cat('Verbrauch') } });
-  await api('POST', '/materials', { material: { ...base, name: 'Messgerät Isolation', categoryId: cat('Elektronik'), inspectionDue: '2020-01-01', status: 'repair' } });
+  await api('POST', '/materials', { material: { ...base, name: 'Kabelbinder 300 mm', kind: 'bulk', quantity: 500, consumable: true, categoryId: cat('Verbrauch') } });
+  await api('POST', '/materials', {
+    material: { ...base, name: 'Messgerät Isolation', categoryId: null, status: 'repair', inspections: [{ typeId: ePruefung.id, lastDone: null, nextDue: '2020-01-01' }] },
+  });
 
   // ------------------------------------------------------------ Material anlegen (Oberfläche)
   log('Material anlegen');
   await page.goto(`${BASE}#/material/neu`);
-  await page.getByLabel('Bezeichnung *').fill('Stromerzeuger 2,2 kW');
-  await page.getByLabel('Hersteller', { exact: true }).fill('Honda');
-  await page.getByRole('textbox', { name: /^Seriennummer/ }).fill('EU22-778812');
+  await page.getByLabel('Bezeichnung *').fill('Fahrzeugfunkgerät FuG 9');
+  await page.getByLabel('Kategorie').selectOption({ label: 'Funkgerät' });
+  await page.getByLabel('Fahrzeug').selectOption({ label: 'Y-123 456' });
+  await page.getByLabel('Hersteller', { exact: true }).fill('Muster Funk');
+  await page.getByRole('textbox', { name: /^Seriennummer/ }).fill('FUG9-778812');
+  // Zubehör und Prüfungen der Kategorie werden vorbelegt
+  const fspInput = page.locator('input[data-accessory="FSP"]');
+  if ((await fspInput.inputValue()) !== '3') throw new Error('FSP nicht mit 3 vorbelegt');
+  await fspInput.fill('2');
+  await page.getByLabel('Sichtprüfung: zuletzt geprüft').fill('2026-01-31');
+  if ((await page.getByLabel('Sichtprüfung: nächste Prüfung').inputValue()) !== '2026-07-31') throw new Error('Nächste Prüfung nicht aus der Frist berechnet');
+  if (await page.getByText('Kaufdatum').count()) throw new Error('Kaufdatum sollte entfallen');
   await shot(page, 'material-anlegen');
   await page.getByRole('button', { name: 'Anlegen' }).click();
   await page.getByRole('heading', { name: 'Etiketten drucken' }).waitFor();
+  await page.locator('.label-tile').getByText('FUG9-778812').first().waitFor();
+  const fug = (await api('GET', '/materials?search=FUG9'))[0];
+  if (fug.vehicleId !== vehicleId || fug.accessories[meta.accessoryTypes[0].id] !== 2 || fug.inspectionDue !== '2026-07-31' || fug.unit !== 'EA') {
+    throw new Error(`Material mit Fahrzeug, FSP und Prüfung falsch angelegt: ${JSON.stringify(fug)}`);
+  }
   await shot(page, 'etiketten-drucken');
   await page.getByRole('button', { name: /^Drucken$/ }).click();
   await page.getByText('Druckauftrag gesendet').waitFor();
@@ -167,6 +233,21 @@ async function main() {
   await page.goto(`${BASE}#/material/${drill.id}`);
   await page.getByRole('heading', { name: /Akkuschrauber/ }).waitFor();
   await shot(page, 'material-detail');
+
+  // Prüfung durchgeführt: nächster Termin aus der Frist
+  await page.goto(`${BASE}#/material/${fug.id}`);
+  const visualCheck = page.locator('li[data-inspection="Sichtprüfung"]');
+  await visualCheck.getByText(/zuletzt am 31\.01\.2026/).waitFor();
+  await page.locator('.details').getByText('2 FSP').waitFor();
+  await page.locator('.details').getByText('Y-123 456').waitFor();
+  await visualCheck.getByRole('button', { name: 'Prüfung durchgeführt' }).click();
+  await page.getByRole('dialog', { name: 'Sichtprüfung durchgeführt' }).getByRole('button', { name: 'Eintragen' }).click();
+  await page.getByText(/Sichtprüfung eingetragen, nächste Prüfung/).waitFor();
+  const fugAfter = await api('GET', `/materials/${fug.id}`);
+  if (!fugAfter.material.inspectionDue || fugAfter.material.inspectionDue <= '2026-07-31' || fugAfter.movements[0].type !== 'inspection') {
+    throw new Error(`Prüfung durchgeführt nicht gebucht: ${JSON.stringify(fugAfter.inspections)}`);
+  }
+  await shot(page, 'material-pruefung');
 
   // ------------------------------------------------------------ Ausgabe mit Scanner (Tastatur-Modus)
   log('Ausgabe');
@@ -208,6 +289,19 @@ async function main() {
   await page.getByLabel('Empfänger für markierte Zeilen').fill('HptGefr Becker');
   await page.locator('.grid-selection').getByRole('button', { name: 'Übernehmen' }).click();
   if ((await cellValue('Empfänger Zeile 4')) !== 'HptGefr Becker') throw new Error('Empfänger für markierte Zeilen nicht übernommen');
+  // Zubehör: FSP nur beim Funkgerät wählbar (höchstens 3 am Gerät), Vorgabe 0
+  if (await page.getByLabel('FSP Zeile 1', { exact: true }).count()) throw new Error('FSP-Auswahl beim Akkuschrauber');
+  const fspRow = page.getByLabel('FSP Zeile 2', { exact: true });
+  if ((await fspRow.inputValue()) !== '0') throw new Error('FSP nicht mit 0 vorbelegt');
+  if ((await fspRow.locator('option').count()) !== 4) throw new Error('FSP-Auswahl: erwartet 0 bis 3');
+  await fspRow.selectOption('2');
+  // Frist der Ausgabeliste: Vorgabe 6 Wochen
+  const in6Weeks = await page.evaluate(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 42);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  });
+  if ((await page.getByLabel('Frist (neu unterschreiben bis)').inputValue()) !== in6Weeks) throw new Error('Frist nicht mit 6 Wochen vorbelegt');
   await page.getByLabel('Einheit/Teileinheit').fill('2./Beispielbataillon 1');
   await page.getByLabel('Zweck / Einsatz').fill('Übung Nord');
   await shot(page, 'ausgabe');
@@ -219,12 +313,20 @@ async function main() {
   await page.getByRole('heading', { name: /Ausgabe/ }).first().waitFor();
   await page.waitForFunction(() => window.__printed >= 2, null, { timeout: 5000 });
   await page.locator('.sheet-preview .msheet').first().waitFor();
+  await page.locator('.sheet-preview .msheet').getByText('Handfunkgerät HRT + 2 FSP').waitFor();
+  await page.locator('.sheet-preview .msheet').getByText('1 EA').first().waitFor();
   // Korrektur nach dem Buchen: Empfänger in Zeile 2 ändern
   await page.getByLabel('Empfänger Zeile 2', { exact: true }).fill('StUffz Beispiel');
   await page.getByLabel('Empfänger Zeile 2', { exact: true }).press('Enter');
   await page.locator('.sheet-preview .msheet').getByText('StUffz Beispiel').waitFor();
   const [booked] = await api('GET', '/issues');
-  if (booked.unitName !== '2./Beispielbataillon 1' || booked.lines[1].recipient !== 'StUffz Beispiel' || booked.lines[0].recipient !== 'OFw Krüger') {
+  if (
+    booked.unitName !== '2./Beispielbataillon 1' ||
+    booked.lines[1].recipient !== 'StUffz Beispiel' ||
+    booked.lines[0].recipient !== 'OFw Krüger' ||
+    booked.dueAt !== in6Weeks ||
+    booked.lines[1].accessories[0]?.qty !== 2
+  ) {
     throw new Error(`Ausgabeliste nicht korrigiert: ${JSON.stringify(booked)}`);
   }
   await shot(page, 'ausgabe-detail');
@@ -247,6 +349,79 @@ async function main() {
   // offene Teile nach Empfänger suchen
   await page.getByLabel('Offene Ausgaben suchen').fill('Krüger');
   await page.locator('.mini-list').getByText('Warnweste Gr. L').waitFor();
+
+  // ------------------------------------------------------------ Erinnerung, Übersicht, Nachdruck, neu unterschreiben
+  log('Neu unterschreiben');
+  // Frist läuft in 3 Tagen ab (wie nach knapp 6 Wochen)
+  const in3Days = await page.evaluate(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 3);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  });
+  await api('PUT', `/issues/${booked.id}`, { dueAt: in3Days });
+  await page.goto(`${BASE}#/`);
+  // Änderung kam direkt über die Schnittstelle: Kopfleiste neu laden
+  await page.reload();
+  await page.locator(`li[data-due="${booked.number}"]`).getByText('in 3 Tagen').waitFor();
+  await page.locator('.topbar').getByText('1 Liste läuft ab').waitFor();
+  await page.locator('.nav-link', { hasText: 'Ausgabelisten' }).locator('.nav-badge').getByText('1').waitFor();
+  await shot(page, 'uebersicht-fristen');
+  await page.locator('.topbar').getByText('1 Liste läuft ab').click();
+  await page.getByRole('heading', { name: 'Ausgabelisten' }).waitFor();
+  await page.locator('.segmented .active').getByText('Läuft ab').waitFor();
+  await page.locator('.table tbody tr').filter({ hasText: booked.number }).waitFor();
+  if ((await page.locator('.table tbody tr').count()) !== 1) throw new Error('Ansicht „Läuft ab“: erwartet genau eine Liste');
+  const printedList = await page.evaluate(() => window.__printed);
+  await page.getByLabel(`${booked.number} drucken`).click();
+  await page.waitForFunction((n) => window.__printed > n, printedList, { timeout: 5000 });
+  await shot(page, 'ausgabelisten');
+  await page.getByRole('link', { name: booked.number }).click();
+  await page.getByRole('heading', { name: /Ausgabe A-/ }).waitFor();
+  await page.getByText('Läuft ab', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Neu unterschreiben' }).click();
+  const renewDialog = page.getByRole('dialog');
+  await renewDialog.getByLabel('Warnweste Gr. L übernehmen').uncheck();
+  await shot(page, 'neu-unterschreiben');
+  const printedRenew = await page.evaluate(() => window.__printed);
+  await renewDialog.getByRole('button', { name: 'Neue Liste mit 1 Zeile anlegen und drucken' }).click();
+  await page.getByText(/neu unterschrieben aus/).waitFor();
+  await page.waitForFunction((n) => window.__printed > n, printedRenew, { timeout: 5000 });
+  await page.locator('.sheet-preview .msheet').getByText('Handfunkgerät HRT + 2 FSP').waitFor();
+  const renewed = (await api('GET', '/issues')).find((i) => i.renewedFrom === booked.id);
+  const oldList = await api('GET', `/issues/${booked.id}`);
+  const oldRadio = oldList.lines.find((l) => l.materialId === radio.id);
+  if (
+    !renewed ||
+    renewed.lines.length !== 1 ||
+    renewed.lines[0].recipient !== 'StUffz Beispiel' ||
+    renewed.lines[0].accessories[0]?.qty !== 2 ||
+    renewed.dueAt !== in6Weeks ||
+    oldRadio.transferredTo !== renewed.id ||
+    oldList.closedAt
+  ) {
+    throw new Error(`Neu unterschreiben falsch: ${JSON.stringify({ renewed, oldRadio })}`);
+  }
+  await shot(page, 'neu-unterschrieben');
+  await page.goto(`${BASE}#/ausgaben/${booked.id}`);
+  await page.getByRole('link', { name: `neu unterschrieben: ${renewed.number}` }).waitFor();
+  await page.locator('.sheet-preview .msheet').getByText(`neu: ${renewed.number}`).waitFor();
+
+  // Rücknahme mit fehlendem FSP: wird am Gerät abgezogen und kommentiert
+  const radio3 = materials.filter((m) => m.name === 'Handfunkgerät HRT')[2];
+  await api('POST', '/issues', { unitName: '', dueAt: null, purpose: '', note: '', lines: [{ materialId: radio3.id, quantity: 1, recipient: 'Gefr Funk', accessories: [{ typeId: meta.accessoryTypes[0].id, qty: 3 }] }] });
+  await page.goto(`${BASE}#/ruecknahme`);
+  await page.getByRole('heading', { name: 'Rücknahme' }).waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${radio3.code}`);
+  await page.getByLabel('FSP zurück Zeile 1', { exact: true }).selectOption('2');
+  await page.getByText('Fehlt: 1 FSP').waitFor();
+  await shot(page, 'ruecknahme-fsp');
+  await page.getByRole('button', { name: 'Rücknahme buchen' }).click();
+  await page.getByText('1 Position zurückgenommen.').waitFor();
+  const radioAfter = await api('GET', `/materials/${radio3.id}`);
+  if (radioAfter.material.accessories[meta.accessoryTypes[0].id] !== 2 || !/1 FSP fehlt/.test(radioAfter.material.notes)) {
+    throw new Error(`Fehlender FSP nicht vermerkt: ${JSON.stringify(radioAfter.material)}`);
+  }
 
   // ------------------------------------------------------------ Leihe mit Leihschein
   log('Leihe');
@@ -282,6 +457,26 @@ async function main() {
   await page.locator('.table').getByText('Hptm Leihmann').waitFor();
   if (await page.locator('.table').getByText('StUffz Beispiel').count()) throw new Error('Filter Leihen zeigt auch Ausgaben');
 
+  // ------------------------------------------------------------ Scannen per Webcam
+  log('Webcam');
+  writeCameraVideo(`MB1.${drill.code}`);
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.getByRole('button', { name: 'Mit Kamera scannen' }).click();
+  const cameraPanel = page.getByRole('dialog', { name: 'Kamera-Scanner' });
+  await cameraPanel.getByText(`Erkannt: MB1.${drill.code}`).waitFor({ timeout: 20000 });
+  if ((await page.getByLabel('Artikelbezeichnung Zeile 1').inputValue()) !== 'Akkuschrauber 18 V') throw new Error('Kamera-Scan hat das Material nicht übernommen');
+  // derselbe Code vor der Kamera wird nicht mehrfach gemeldet
+  await page.waitForTimeout(1500);
+  if ((await page.locator('.sheet-grid tbody tr').count()) !== 1) throw new Error('Kamera-Scan wurde mehrfach gemeldet');
+  await shot(page, 'webcam-ausgabe');
+  // Kamera bleibt beim Seitenwechsel offen
+  await page.goto(`${BASE}#/einstellungen/scanner`);
+  await page.getByRole('heading', { name: 'Webcam (Kamera)' }).waitFor();
+  await cameraPanel.waitFor();
+  await page.getByRole('button', { name: 'Kamera schließen' }).first().click();
+  await cameraPanel.waitFor({ state: 'detached' });
+
   // ------------------------------------------------------------ Zustände und Kommentar
   log('Zustände und Kommentar');
   const meter = materials.find((m) => m.name === 'Messgerät Isolation');
@@ -298,7 +493,7 @@ async function main() {
   await statusFilter.selectOption('loan');
   // gefilterte Liste abwarten: nicht verliehenes Material verschwindet
   await page.locator('.table tbody tr').filter({ hasText: 'Akkuschrauber 18 V' }).waitFor({ state: 'detached', timeout: 5000 });
-  await page.locator('.table').getByText(radio2.number).waitFor();
+  await page.locator('.table').getByText(radio2.supplyNumber).waitFor();
   if ((await page.locator('.table tbody tr').count()) !== 1) throw new Error('Filter Leihe: erwartet genau ein Material');
   await page.locator('.table').getByText('Leihe', { exact: true }).first().waitFor();
   await statusFilter.selectOption('repair');
@@ -310,7 +505,7 @@ async function main() {
   log('Weitere Seiten');
   for (const [hash, name, text] of [
     ['#/', 'uebersicht', 'Aktuell ausgegeben'],
-    ['#/ausgaben', 'ausgaben', 'Ausgaben'],
+    ['#/ausgaben', 'ausgaben', 'Ausgabelisten'],
     ['#/bewegungen', 'bewegungen', 'Bewegungen'],
     ['#/etiketten', 'etiketten', 'Standard'],
   ]) {
@@ -325,8 +520,8 @@ async function main() {
   await page.getByRole('link', { name: 'CSV-Import' }).click();
   await page.getByRole('heading', { name: 'Material importieren' }).waitFor();
   const csv =
-    '\ufeffBezeichnung;Menge;Lagerort;Kategorie;Seriennr.;Kaufdatum;Preis;QR-Code\r\n' +
-    'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;01.02.2024;39,90;MB1.ALT\r\n' +
+    '\ufeffBezeichnung;Menge;Lagerort;Kategorie;Seriennr.;Fahrzeug;Kaufdatum;QR-Code\r\n' +
+    'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;Y-999 001;01.02.2024;MB1.ALT\r\n' +
     'Messschieber digital;1;Werkstatt;Messtechnik;MS-001;;;\r\n' +
     'Atemschutzmaske FFP2;200;Hauptlager;Schutzausrüstung;;;;\r\n' +
     ';1;Werkstatt;;;;;\r\n';
@@ -335,14 +530,15 @@ async function main() {
   await shot(page, 'import-zuordnen');
   await page.getByRole('button', { name: 'Prüfen', exact: true }).click();
   await page.getByTestId('import-summary').getByText('2 werden angelegt').waitFor();
-  await page.getByText('Wird neu angelegt: Kategorie „Messtechnik“').waitFor();
+  await page.getByText(/Wird neu angelegt: Kategorie „Messtechnik“.*Fahrzeug „Y-999 001“/).waitFor();
   await shot(page, 'import-pruefung');
   await page.getByRole('button', { name: '2 Materialien importieren' }).click();
   await page.getByRole('button', { name: '2 Materialien anlegen' }).click();
   await page.getByRole('heading', { name: '2 Materialien importiert' }).waitFor();
   await shot(page, 'import-fertig');
   const imported = await api('GET', '/materials?search=Messschieber');
-  if (imported.length !== 1 || imported[0].price !== 39.9 || imported[0].purchaseDate !== '2024-02-01' || imported[0].code === 'MB1.ALT') {
+  const importedVehicle = (await api('GET', '/meta')).vehicles.find((v) => v.name === 'Y-999 001');
+  if (imported.length !== 1 || !importedVehicle || imported[0].vehicleId !== importedVehicle.id || imported[0].code === 'MB1.ALT') {
     throw new Error(`CSV-Import fehlerhaft: ${JSON.stringify(imported)}`);
   }
   await page.getByRole('button', { name: 'Etiketten drucken' }).click();
@@ -358,7 +554,7 @@ async function main() {
   await page.locator('.stocktake-scan').waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${drill.code}`);
-  await page.locator('.scan-result-ok').getByText(`${drill.number} Akkuschrauber 18 V erfasst.`).waitFor();
+  await page.locator('.scan-result-ok').getByText('MK-55821 Akkuschrauber 18 V erfasst.').waitFor();
   await scan(`MB1.${radio.code}`);
   await page.locator('.scan-result-warn').getByText(/ausgegeben an StUffz Beispiel/).waitFor();
   await scan(`MB1.${imported[0].code}`);
@@ -368,7 +564,7 @@ async function main() {
   await countDialog.getByLabel('Gezählte Menge').fill('36');
   await shot(page, 'inventur-zaehlen');
   await countDialog.getByRole('button', { name: 'Übernehmen' }).click();
-  await page.locator('.scan-result-warn').getByText(/36 Stück gezählt \(erwartet 38 Stück\)/).waitFor();
+  await page.locator('.scan-result-warn').getByText(/36 EA gezählt \(erwartet 38 EA\)/).waitFor();
   await shot(page, 'inventur-erfassung');
   await page.locator('.segmented').getByRole('button', { name: /Abweichungen/ }).click();
   await page.locator('.stocktake-table').getByText('Falscher Lagerort').waitFor();
@@ -424,7 +620,7 @@ async function main() {
     }
     if (tab === 'scanner') {
       await scan(`MB1.${radio.code}`);
-      await page.locator('.scan-log').getByText(radio.number).waitFor();
+      await page.locator('.scan-log').getByText(radio.supplyNumber).first().waitFor();
     }
     await shot(page, `einstellungen-${tab}`);
   }

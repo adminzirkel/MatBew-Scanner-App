@@ -4,7 +4,8 @@
  */
 import { toCsv } from '../shared/csv';
 import { formatDate } from '../shared/labelLayout';
-import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type MovementType, type Role } from '../shared/types';
+import { accessoryCount, accessoryTypesFor } from '../shared/materialInfo';
+import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type AccessoryQty, type MovementType, type Role } from '../shared/types';
 import {
   authenticate,
   changeOwnPassword,
@@ -34,7 +35,9 @@ import {
   listRecipients,
   openLinesFor,
   removeLine,
+  renewIssue,
   returnLines,
+  dueIssues,
   updateIssue,
   updateLines,
   type LineInput,
@@ -52,23 +55,30 @@ import {
   parseMaterialInput,
   reissueCode,
   parseStatusValue,
+  recordInspection,
   setMaterialComment,
   setMaterialStatus,
   setPhoto,
   updateMaterial,
 } from './materials';
 import {
+  deleteAccessoryType,
   deleteCategory,
   deleteField,
+  deleteInspectionType,
   deleteLayout,
   deleteLocation,
+  deleteVehicle,
   getMeta,
   listLayouts,
   parseSettings,
+  saveAccessoryType,
   saveCategory,
   saveField,
+  saveInspectionType,
   saveLayout,
   saveLocation,
+  saveVehicle,
   seedDefaults,
   updateSettings,
 } from './meta';
@@ -115,6 +125,16 @@ interface Route {
   handler: (a: HandlerArgs) => unknown;
 }
 
+/** Zubehör aus der Anfrage: [{ typeId, qty }]. */
+function parseAccessories(value: unknown): AccessoryQty[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw badRequest('Zubehör: Liste erwartet.');
+  return value.slice(0, 20).map((a) => {
+    const o = obj(a);
+    return { typeId: id(o.typeId, 'Zubehör'), qty: int(o.qty, 'Anzahl Zubehör', { min: 0, max: 999 }) };
+  });
+}
+
 /** Zeilen einer Ausgabe aus der Anfrage: Material, Menge, Empfänger und ggf. geänderte Angaben der Liste. */
 function parseLines(value: unknown): LineInput[] {
   const list = Array.isArray(value) ? value : [];
@@ -127,6 +147,7 @@ function parseLines(value: unknown): LineInput[] {
       sheetName: o.sheetName === undefined ? undefined : str(o.sheetName, { max: 300 }),
       sheetNumber: o.sheetNumber === undefined ? undefined : str(o.sheetNumber, { max: 200 }),
       sheetDate: o.sheetDate === undefined ? undefined : optDate(o.sheetDate, 'Datum') ?? '',
+      accessories: parseAccessories(o.accessories),
     };
   });
 }
@@ -245,6 +266,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       status: str(query.get('status'), { max: 20 }),
       categoryId: optId(query.get('category')),
       locationId: optId(query.get('location')),
+      vehicleId: optId(query.get('vehicle')),
       ids: (query.get('ids') ?? '')
         .split(',')
         .map((x) => optId(x))
@@ -280,6 +302,9 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const b = obj(body);
     return changeStock(ctx, id(params.id), oneOf(b.mode, ['receive', 'count'] as const, 'Art'), num(b.quantity, 'Menge', { min: 0, max: 1e9 }), str(b.note, { max: 500 }));
   });
+  add('POST', '/materials/:id/inspections/:typeId/done', 'staff', ({ params, body, ctx }) =>
+    recordInspection(ctx, id(params.id), id(params.typeId), body),
+  );
   add('POST', '/materials/:id/new-code', 'staff', ({ params, ctx }) => reissueCode(ctx, id(params.id)));
   add('GET', '/materials/:id/photo', 'viewer', ({ params }) => ({ data: getPhoto(db(), id(params.id)) }));
   add('PUT', '/materials/:id/photo', 'staff', ({ params, body, ctx }) => {
@@ -308,6 +333,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       kind: query.get('kind') ? oneOf(query.get('kind'), ['issue', 'loan'] as const, 'Art') : undefined,
       search: str(query.get('search'), { max: 200 }),
       overdue: bool(query.get('overdue')),
+      due: bool(query.get('due')),
       limit: int(query.get('limit'), 'Anzahl', { fallback: 500, min: 1, max: 5000 }),
     }),
   );
@@ -351,9 +377,22 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
           sheetNumber: text(o.sheetNumber, 200),
           sheetDate: o.sheetDate === undefined ? undefined : optDate(o.sheetDate, 'Datum') ?? '',
           quantity: o.quantity === undefined ? undefined : num(o.quantity, 'Menge', { min: 0, max: 1e9 }),
+          accessories: parseAccessories(o.accessories),
         };
       }),
     );
+  });
+  // Neu unterschreiben: gewählte offene Zeilen in eine neue Ausgabeliste übernehmen
+  add('POST', '/issues/:id/renew', 'staff', ({ params, body, ctx }) => {
+    const b = obj(body);
+    const lineIds = Array.isArray(b.lineIds) ? b.lineIds.slice(0, 500).map((x) => id(x, 'Zeile')) : [];
+    return renewIssue(ctx, id(params.id), {
+      lineIds,
+      dueAt: b.dueAt === undefined ? undefined : optDate(b.dueAt, 'Frist'),
+      unitName: b.unitName === undefined ? undefined : str(b.unitName, { max: 200 }),
+      purpose: b.purpose === undefined ? undefined : str(b.purpose, { max: 300 }),
+      note: b.note === undefined ? undefined : str(b.note, { max: 2000 }),
+    });
   });
   add('POST', '/issues/:id/lines', 'staff', ({ params, body, ctx }) => addLines(ctx, id(params.id), parseLines(obj(body).lines)));
   add('DELETE', '/issues/:id/lines/:line', 'staff', ({ params, ctx }) => removeLine(ctx, id(params.id), id(params.line)));
@@ -369,6 +408,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
           quantity: o.quantity === undefined || o.quantity === null || o.quantity === '' ? null : num(o.quantity, 'Menge', { min: 0 }),
           note: str(o.note, { max: 1000 }),
           defect: bool(o.defect),
+          accessories: parseAccessories(o.accessories),
         };
       }),
     );
@@ -442,6 +482,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const meta = getMeta(db());
     const cat = new Map(meta.categories.map((c) => [c.id, c.name]));
     const loc = new Map(meta.locations.map((l) => [l.id, l.name]));
+    const veh = new Map(meta.vehicles.map((v) => [v.id, v.name]));
     const rows = listMaterials(db(), { status: 'all' });
     const header = [
       'Nummer',
@@ -453,12 +494,12 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       'Zustand',
       'Kategorie',
       'Lagerort',
+      'Fahrzeug',
       'Hersteller',
       'Modell',
       'Seriennummer',
       'Versorgungsnummer',
-      'Kaufdatum',
-      'Preis',
+      'Zubehör',
       'Nächste Prüfung',
       'Beschreibung',
       'Kommentar',
@@ -479,12 +520,14 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
           MATERIAL_STATUS_LABELS[m.status],
           m.categoryId ? cat.get(m.categoryId) ?? '' : '',
           m.locationId ? loc.get(m.locationId) ?? '' : '',
+          m.vehicleId ? veh.get(m.vehicleId) ?? '' : '',
           m.manufacturer,
           m.model,
           m.serialNumber,
           m.supplyNumber,
-          formatDate(m.purchaseDate),
-          m.price ?? '',
+          accessoryTypesFor(meta.accessoryTypes, m.categoryId)
+            .map((t) => `${accessoryCount(m, t)} ${t.short}`)
+            .join(', '),
           formatDate(m.inspectionDue),
           m.description,
           m.notes,
@@ -499,11 +542,11 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     return {
       filename: `MatBew-Bewegungen_${nowIso().slice(0, 10)}.csv`,
       content: toCsv(
-        ['Zeitpunkt', 'Art', 'Materialnummer', 'Bezeichnung', 'Menge', 'Empfänger', 'Ausgabe', 'Bearbeiter', 'Bemerkung'],
+        ['Zeitpunkt', 'Art', 'Kennung (SN/VersNr)', 'Bezeichnung', 'Menge', 'Empfänger', 'Ausgabe', 'Bearbeiter', 'Bemerkung'],
         rows.map((r) => [
           new Date(r.at).toLocaleString('de-DE'),
           MOVEMENT_LABELS[r.type],
-          r.materialNumber,
+          r.materialIdent,
           r.materialName,
           r.quantity,
           r.recipient,
@@ -523,6 +566,15 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('POST', '/locations', 'admin', ({ body, ctx }) => saveLocation(ctx, null, body));
   add('PUT', '/locations/:id', 'admin', ({ params, body, ctx }) => saveLocation(ctx, id(params.id), body));
   add('DELETE', '/locations/:id', 'admin', ({ params, ctx }) => (deleteLocation(ctx, id(params.id)), { ok: true }));
+  add('POST', '/vehicles', 'admin', ({ body, ctx }) => saveVehicle(ctx, null, body));
+  add('PUT', '/vehicles/:id', 'admin', ({ params, body, ctx }) => saveVehicle(ctx, id(params.id), body));
+  add('DELETE', '/vehicles/:id', 'admin', ({ params, ctx }) => (deleteVehicle(ctx, id(params.id)), { ok: true }));
+  add('POST', '/inspection-types', 'admin', ({ body, ctx }) => saveInspectionType(ctx, null, body));
+  add('PUT', '/inspection-types/:id', 'admin', ({ params, body, ctx }) => saveInspectionType(ctx, id(params.id), body));
+  add('DELETE', '/inspection-types/:id', 'admin', ({ params, ctx }) => (deleteInspectionType(ctx, id(params.id)), { ok: true }));
+  add('POST', '/accessory-types', 'admin', ({ body, ctx }) => saveAccessoryType(ctx, null, body));
+  add('PUT', '/accessory-types/:id', 'admin', ({ params, body, ctx }) => saveAccessoryType(ctx, id(params.id), body));
+  add('DELETE', '/accessory-types/:id', 'admin', ({ params, ctx }) => (deleteAccessoryType(ctx, id(params.id)), { ok: true }));
   add('POST', '/fields', 'admin', ({ body, ctx }) => saveField(ctx, null, body));
   add('PUT', '/fields/:id', 'admin', ({ params, body, ctx }) => saveField(ctx, id(params.id), body));
   add('DELETE', '/fields/:id', 'admin', ({ params, ctx }) => (deleteField(ctx, id(params.id)), { ok: true }));
@@ -604,7 +656,16 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('GET', '/server', 'admin', () => core.serverInfo());
   add('GET', '/backups', 'admin', () => core.backupStatus());
   // Hinweise zu Datensicherung und Datenschutz – für alle sichtbar (Startseite, Kopfleiste)
-  add('GET', '/status', 'auth', () => ({ issues: core.issues() }), { allowPasswordChange: true });
+  add(
+    'GET',
+    '/status',
+    'auth',
+    () => {
+      const due = dueIssues(db());
+      return { issues: core.issues(), due: { soon: due.filter((d) => !d.overdue).length, overdue: due.filter((d) => d.overdue).length } };
+    },
+    { allowPasswordChange: true },
+  );
   add('POST', '/status/dismiss', 'admin', ({ body, ctx }) => {
     const b = obj(body);
     const issueId = str(b.id, { required: 'Hinweis', max: 100 });

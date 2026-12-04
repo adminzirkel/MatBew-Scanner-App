@@ -44,13 +44,23 @@ function Fit({ text, chars }: { text: string; chars: number }) {
   return <div className={`msheet-cell${text.length > chars ? ' small' : ''}`}>{text}</div>;
 }
 
+/** Menge mit Einheit, in der Regel „1 EA“. */
 function quantityText(l: IssueLine): string {
-  const q = formatQuantity(l.quantity);
-  return l.unit && l.unit !== 'Stück' ? `${q} ${l.unit}` : q;
+  return `${formatQuantity(l.quantity)} ${l.unit || 'EA'}`;
+}
+
+/** Bezeichnung mit mitgegebenem Zubehör, z. B. „Handfunkgerät + 2 FSP“. */
+export function sheetNameWithAccessories(l: Pick<IssueLine, 'sheetName' | 'accessories'>): string {
+  const acc = l.accessories
+    .filter((a) => a.qty > 0)
+    .map((a) => `${a.qty} ${a.short}`)
+    .join(', ');
+  return acc ? `${l.sheetName} + ${acc}` : l.sheetName;
 }
 
 function returnText(l: IssueLine): string {
   if (l.consumed) return 'Verbrauch';
+  if (l.transferredTo) return `neu: ${l.transferredNumber}`;
   const open = Math.round((l.quantity - l.returnedQty) * 1000) / 1000;
   if (open <= 0) return l.returnedAt ? localDate(l.returnedAt) : '';
   if (l.returnedQty > 0) return `${formatQuantity(l.returnedQty)} zurück`;
@@ -124,7 +134,7 @@ export function IssueSheet({ issue, settings }: { issue: Issue; settings: AppSet
                       <Fit text={quantityText(l)} chars={5} />
                     </td>
                     <td>
-                      <Fit text={l.sheetName} chars={26} />
+                      <Fit text={sheetNameWithAccessories(l)} chars={26} />
                     </td>
                     <td>
                       <Fit text={l.sheetNumber} chars={24} />

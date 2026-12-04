@@ -271,6 +271,69 @@ export const MIGRATIONS: string[] = [
   DROP INDEX IF EXISTS persons_badge;
   DROP TABLE persons;
   `,
+  // 6: Fahrzeuge, Prüfarten mit Fristen (mehrere je Material), Zubehör je Kategorie (z. B. FSP am
+  //    Funkgerät), Einheit „EA“, Kategorien auf „Funkgerät“ reduziert, Etikett mit Serien-/Versorgungsnummer
+  `
+  CREATE TABLE vehicles (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    note TEXT NOT NULL DEFAULT ''
+  );
+  ALTER TABLE materials ADD COLUMN vehicle_id INTEGER REFERENCES vehicles(id) ON DELETE SET NULL;
+  CREATE INDEX materials_vehicle ON materials(vehicle_id);
+
+  CREATE TABLE inspection_types (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    interval_value INTEGER NOT NULL CHECK (interval_value > 0),
+    interval_unit TEXT NOT NULL CHECK (interval_unit IN ('weeks', 'months')),
+    category_ids TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE TABLE material_inspections (
+    id INTEGER PRIMARY KEY,
+    material_id INTEGER NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+    type_id INTEGER NOT NULL REFERENCES inspection_types(id) ON DELETE CASCADE,
+    last_done TEXT,
+    next_due TEXT,
+    UNIQUE (material_id, type_id)
+  );
+  CREATE INDEX material_inspections_due ON material_inspections(next_due);
+  INSERT INTO inspection_types (name, interval_value, interval_unit)
+    SELECT 'Prüfung', 12, 'months' WHERE EXISTS (SELECT 1 FROM materials WHERE inspection_due IS NOT NULL);
+  INSERT INTO material_inspections (material_id, type_id, next_due)
+    SELECT id, (SELECT id FROM inspection_types WHERE name = 'Prüfung'), inspection_due FROM materials WHERE inspection_due IS NOT NULL;
+
+  CREATE TABLE accessory_types (
+    id INTEGER PRIMARY KEY,
+    category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    short TEXT NOT NULL COLLATE NOCASE,
+    default_qty INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (category_id, short)
+  );
+  ALTER TABLE materials ADD COLUMN accessories TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE issue_lines ADD COLUMN accessories TEXT NOT NULL DEFAULT '[]';
+  -- Neu unterschreiben: offene Zeilen wandern in eine neue Ausgabeliste
+  ALTER TABLE issue_lines ADD COLUMN transferred_to INTEGER REFERENCES issues(id);
+  ALTER TABLE issues ADD COLUMN renewed_from INTEGER REFERENCES issues(id);
+  -- Materialausgabelisten gelten sechs Wochen, danach neu unterschreiben
+  UPDATE issues SET due_at = date(issued_at, '+42 days') WHERE kind = 'issue' AND due_at IS NULL AND closed_at IS NULL;
+
+  UPDATE categories SET name = 'Funkgerät'
+    WHERE name = 'Funk & Kommunikation' AND NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Funkgerät');
+  DELETE FROM categories
+    WHERE name IN ('Werkzeug', 'Elektronik', 'Funk & Kommunikation', 'Schutzausrüstung', 'Verbrauchsmaterial')
+      AND id NOT IN (SELECT category_id FROM materials WHERE category_id IS NOT NULL);
+  INSERT INTO categories (name, color) SELECT 'Funkgerät', '#7c3aed' WHERE NOT EXISTS (SELECT 1 FROM categories WHERE name = 'Funkgerät');
+  INSERT INTO accessory_types (category_id, name, short, default_qty)
+    SELECT id, 'Frequenzspeicher', 'FSP', 3 FROM categories WHERE name = 'Funkgerät';
+
+  UPDATE materials SET unit = 'EA' WHERE unit IN ('Stück', 'Stk', 'Stk.', 'St.', '');
+  UPDATE issue_lines SET unit = 'EA' WHERE unit IN ('Stück', 'Stk', 'Stk.', 'St.', '');
+  UPDATE stocktake_items SET unit = 'EA' WHERE unit IN ('Stück', 'Stk', 'Stk.', 'St.');
+
+  UPDATE label_layouts SET elements = replace(elements, '"text":"{nummer}"', '"text":"{kennung}"');
+  `,
 ];
 
 /**

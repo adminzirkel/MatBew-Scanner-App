@@ -1,5 +1,6 @@
+import { materialIdent } from '../../shared/materialInfo';
 import { Link } from 'react-router';
-import { MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type DashboardData } from '../../shared/types';
+import { ISSUE_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type DashboardData, type DueIssue } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon, type IconName } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
@@ -59,8 +60,11 @@ export function DashboardPage() {
             <Kpi label="Ausgegeben (MAL)" value={data.totals.issued} icon="issue" tone="blue" to="/material?status=issued" />
             <Kpi label="Leihe" value={data.totals.loaned} icon="loan" tone="indigo" to="/material?status=loan" />
             <Kpi label="Instandsetzung" value={data.totals.unavailable} icon="wrench" tone={data.totals.unavailable ? 'amber' : 'gray'} to="/material?status=repair" />
+            <Kpi label="Läuft ab" value={data.totals.dueSoon} icon="calendar" tone={data.totals.dueSoon ? 'amber' : 'gray'} to="/ausgaben?ansicht=laeuftab" />
             <Kpi label="Überfällig" value={data.totals.overdue} icon="alert" tone={data.totals.overdue ? 'red' : 'gray'} to="/ausgaben?ansicht=ueberfaellig" />
           </div>
+
+          {data.due.length > 0 && <DueCard due={data.due} staff={staff} />}
 
           <div className="dash-grid">
             <section className="card span-2">
@@ -79,7 +83,7 @@ export function DashboardPage() {
                       <th>Material</th>
                       <th>Empfänger / Entleiher</th>
                       <th>Seit</th>
-                      <th>Rückgabe bis</th>
+                      <th>Frist</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -92,8 +96,8 @@ export function DashboardPage() {
                               {l.materialName}
                             </Link>
                             <div className="cell-sub">
-                              {l.materialNumber}
-                              {l.quantity - l.returnedQty !== 1 || l.unit !== 'Stück' ? ` · ${formatQuantity(l.quantity - l.returnedQty)} ${l.unit}` : ''}
+                              {l.sheetNumber || l.materialNumber}
+                              {l.quantity - l.returnedQty !== 1 || l.unit !== 'EA' ? ` · ${formatQuantity(l.quantity - l.returnedQty)} ${l.unit}` : ''}
                             </div>
                           </td>
                           <td>
@@ -135,7 +139,7 @@ export function DashboardPage() {
                         <Link to={`/material/${m.id}`}>
                           <strong>{m.name}</strong>
                           <span>
-                            {m.number} · {reason}
+                            {materialIdent(m)} · {reason}
                           </span>
                         </Link>
                       </li>
@@ -165,7 +169,7 @@ export function DashboardPage() {
                         </td>
                         <td>
                           {m.materialId ? <Link to={`/material/${m.materialId}`}>{m.materialName}</Link> : m.materialName}{' '}
-                          <span className="muted">{m.materialNumber}</span>
+                          <span className="muted">{m.materialIdent}</span>
                         </td>
                         <td>{m.recipient}</td>
                         <td className="muted">{m.userName}</td>
@@ -179,5 +183,47 @@ export function DashboardPage() {
         </>
       )}
     </div>
+  );
+}
+
+/** Erinnerung: Ausgabelisten neu unterschreiben lassen, Leihen zurückfordern. */
+function DueCard({ due, staff }: { due: DueIssue[]; staff: boolean }) {
+  const { meta } = useSession();
+  return (
+    <section className="card highlight due-card" aria-label="Fristen">
+      <div className="card-head">
+        <h2>
+          <Icon name="calendar" size={18} /> Fristen laufen ab
+        </h2>
+        <Link to="/ausgaben?ansicht=laeuftab" className="link">
+          Alle anzeigen
+        </Link>
+      </div>
+      <p className="small muted">
+        Ausgabelisten müssen nach {meta.settings.issueDueWeeks ?? 6} Wochen neu unterschrieben werden. Angezeigt wird alles, was in den nächsten{' '}
+        {meta.settings.dueReminderDays ?? 7} Tagen abläuft oder schon abgelaufen ist.
+      </p>
+      <ul className="due-list">
+        {due.slice(0, 8).map((d) => (
+          <li key={d.id} data-due={d.number}>
+            <span className={`badge ${d.overdue ? 'badge-danger' : 'badge-warn'}`}>{d.overdue ? 'abgelaufen' : relativeDays(d.dueAt)}</span>
+            <div className="grow">
+              <div className="cell-main">
+                <Link to={`/ausgaben/${d.id}`}>{d.number}</Link> <span className="muted small">{ISSUE_KIND_LABELS[d.kind]}</span>
+              </div>
+              <div className="cell-sub">
+                {[d.recipients || 'ohne Empfänger', d.unitName, `${d.openLines} offen`].filter(Boolean).join(' · ')} · {d.kind === 'loan' ? 'Rückgabe' : 'neu unterschreiben'} bis{' '}
+                {formatDate(d.dueAt)}
+              </div>
+            </div>
+            {staff && (
+              <Link to={`/ausgaben/${d.id}`} className="btn btn-sm">
+                {d.kind === 'loan' ? 'Öffnen' : 'Neu unterschreiben'}
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

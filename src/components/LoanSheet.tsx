@@ -14,7 +14,7 @@ const localDate = (iso: string) => new Date(iso).toLocaleDateString('de-DE', { d
 
 function quantityText(l: IssueLine): string {
   const q = formatQuantity(l.quantity);
-  return `${q} ${l.unit || 'Stück'}`;
+  return `${q} ${l.unit || 'EA'}`;
 }
 
 function returnText(l: IssueLine): string {
@@ -77,7 +77,7 @@ export function LoanSheet({ issue, settings }: { issue: Issue; settings: AppSett
             <th className="num">Menge</th>
             <th>Bezeichnung</th>
             <th>Versorgungs-/Seriennummer</th>
-            <th>Material-Nr.</th>
+            <th>Zubehör</th>
             <th className="ret">Rückgabe</th>
           </tr>
         </thead>
@@ -88,7 +88,12 @@ export function LoanSheet({ issue, settings }: { issue: Issue; settings: AppSett
               <td className="num">{quantityText(l)}</td>
               <td>{l.sheetName}</td>
               <td className="mono">{l.sheetNumber}</td>
-              <td className="mono">{l.materialNumber}</td>
+              <td>
+                {l.accessories
+                  .filter((a) => a.qty > 0)
+                  .map((a) => `${a.qty} ${a.short}`)
+                  .join(', ')}
+              </td>
               <td className="ret">{returnText(l)}</td>
             </tr>
           ))}
