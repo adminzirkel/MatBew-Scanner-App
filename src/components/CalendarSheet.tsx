@@ -1,6 +1,6 @@
 /**
  * Kalender drucken: Monat auf A4 quer (eine Seite) und Terminliste auf A4 hoch.
- * Gedruckt wird, was auf dem Bildschirm gefiltert ist.
+ * Gedruckt wird, was auf dem Bildschirm gefiltert ist (auch Vormerkungen).
  */
 import { addDays, isoWeek, WEEKDAY_SHORT } from '../../shared/recurrence';
 import type { AppSettings } from '../../shared/types';
@@ -58,6 +58,7 @@ function cellLines(d: ShownDay): CellLine[] {
     const parts = [
       d.overdue.issues.length ? `${d.overdue.issues.length} MAL` : '',
       d.overdue.loans.length ? `${d.overdue.loans.length} Leihe${d.overdue.loans.length === 1 ? '' : 'n'}` : '',
+      d.overdue.reservations.length ? `${d.overdue.reservations.length} Vorm.` : '',
       d.overdue.inspections.length ? `${inspectionCount(d.overdue.inspections)} Prüf.` : '',
     ].filter(Boolean);
     lines.push({ key: 'overdue', text: `Überfällig: ${parts.join(' · ')}`, className: 'overdue' });
@@ -68,6 +69,7 @@ function cellLines(d: ShownDay): CellLine[] {
   }
   if (d.issues.length) lines.push({ key: 'issues', text: `Frist: ${issuesText(d.issues.length, false)}`, className: 'issue' });
   if (d.loans.length) lines.push({ key: 'loans', text: `Rückgabe: ${issuesText(d.loans.length, true)}`, className: 'loan' });
+  if (d.reservations.length) lines.push({ key: 'reservations', text: `Vormerkung: ${d.reservations.length}`, className: 'reservation' });
   for (const i of d.inspections) lines.push({ key: `i${i.typeId}`, text: `${i.typeName}: ${i.count}`, className: 'inspection' });
   return lines;
 }
@@ -207,6 +209,18 @@ export function CalendarListSheet({
                       </td>
                     </tr>
                   ))}
+                  {d.overdue.reservations.map((r) => (
+                    <tr key={`ov${r.id}`}>
+                      <td className="cal-col-time">überfällig</td>
+                      <td>
+                        Vormerkung {r.number} nicht ausgegeben
+                        {r.recipients && ` – ${r.recipients}`}
+                      </td>
+                      <td className="cal-col-info">
+                        {r.kind === 'loan' ? 'Leihe' : 'Ausgabe'} am {dateDe(r.plannedDate)} · {r.lines} {r.lines === 1 ? 'Zeile' : 'Zeilen'}
+                      </td>
+                    </tr>
+                  ))}
                   {d.overdue.inspections.map((i) => (
                     <tr key={`oi${i.typeId}`}>
                       <td className="cal-col-time">überfällig</td>
@@ -237,6 +251,18 @@ export function CalendarListSheet({
                     {i.recipients && ` – ${i.recipients}`}
                   </td>
                   <td className="cal-col-info">{i.openLines} offen</td>
+                </tr>
+              ))}
+              {d.reservations.map((r) => (
+                <tr key={`v${r.id}`}>
+                  <td className="cal-col-time">Vormerkung</td>
+                  <td>
+                    {r.kind === 'loan' ? 'Leihe' : 'Ausgabe'}: {r.number}
+                    {r.recipients && ` – ${r.recipients}`}
+                  </td>
+                  <td className="cal-col-info">
+                    {[r.purpose, `${r.lines} ${r.lines === 1 ? 'Zeile' : 'Zeilen'}`, r.returnDate ? `bis ${dateDe(r.returnDate)}` : ''].filter(Boolean).join(' · ')}
+                  </td>
                 </tr>
               ))}
               {d.inspections.map((i) => (

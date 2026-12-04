@@ -25,6 +25,7 @@ import type {
 import { audit, getSettings, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { todayIso } from './issues';
+import { openReservationsBy } from './reservations';
 import { badRequest, color, int, notFound, obj, oneOf, optDate, optId, parseJson, str } from './validate';
 
 /** Längster abfragbarer Zeitraum (Tage). */
@@ -336,7 +337,7 @@ const dueIssue = (r: DueIssueRow): CalendarDueIssue => ({ id: r.id, number: r.nu
 export function calendarRange(db: DB, from: string, to: string, today = todayIso()): CalendarRange {
   checkRange(from, to);
   const days = new Map<string, CalendarDay>();
-  for (let d = from; d <= to; d = addDays(d, 1)) days.set(d, { date: d, holidays: [], events: [], issues: [], inspections: [] });
+  for (let d = from; d <= to; d = addDays(d, 1)) days.set(d, { date: d, holidays: [], events: [], issues: [], inspections: [], reservations: [] });
 
   for (const [date, names] of holidaysBetween(from, to, getSettings(db).holidayRegion)) days.get(date)!.holidays = names;
 
@@ -348,6 +349,7 @@ export function calendarRange(db: DB, from: string, to: string, today = todayIso
   const start = from > today ? from : today;
   if (start <= to) {
     for (const r of openIssuesDue(db, 'i.due_at BETWEEN ? AND ?', [start, to])) days.get(r.due_at)?.issues.push(dueIssue(r));
+    for (const r of openReservationsBy(db, 'r.planned_date BETWEEN ? AND ?', [start, to])) days.get(r.plannedDate)?.reservations.push(r);
     const rows = db
       .prepare(
         `SELECT mi.next_due, t.id AS type_id, t.name AS type_name, COUNT(*) AS n
@@ -359,9 +361,10 @@ export function calendarRange(db: DB, from: string, to: string, today = todayIso
     for (const r of rows) days.get(r.next_due)?.inspections.push({ typeId: r.type_id, typeName: r.type_name, count: r.n });
   }
 
-  const overdue: CalendarRange['overdue'] = { issues: [], inspections: [] };
+  const overdue: CalendarRange['overdue'] = { issues: [], inspections: [], reservations: [] };
   if (today >= from && today <= to) {
     overdue.issues = openIssuesDue(db, 'i.due_at < ?', [today]).map((r) => ({ ...dueIssue(r), dueAt: r.due_at }));
+    overdue.reservations = openReservationsBy(db, 'r.planned_date < ?', [today]);
     overdue.inspections = (
       db
         .prepare(

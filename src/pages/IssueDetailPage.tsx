@@ -16,6 +16,7 @@ import { Modal, confirmDialog } from '../components/Modal';
 import { PrintPortal } from '../components/PrintPortal';
 import { SheetGrid, type GridChange, type GridRow } from '../components/SheetGrid';
 import { useToast } from '../components/Toast';
+import { confirmReserved } from '../domain/reservations';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { apiDelete, apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
 import { formatDate, formatDateTime, formatQuantity, todayIso } from '../lib/format';
@@ -130,7 +131,9 @@ function IssueDetail({ id }: { id: string }) {
     try {
       // Leihe: neue Zeilen gehören zum selben Entleiher
       const recipient = issue.kind === 'loan' ? (issue.lines[0]?.recipient ?? issue.recipients) : '';
-      await apiPost<Issue>(`/issues/${issue.id}/lines`, { lines: [{ materialId, quantity: 1, recipient }] });
+      // vorgemerktes Material nur nach Rückfrage
+      if (!(await confirmReserved([{ materialId, quantity: 1 }], issue.dueAt))) return;
+      await apiPost<Issue>(`/issues/${issue.id}/lines`, { lines: [{ materialId, quantity: 1, recipient }], ignoreReservations: true });
       if (scanSettings.beep) beep('ok');
       toast('Zeile hinzugefügt.');
     } catch (err) {

@@ -36,6 +36,8 @@
   --violet-text: #5b21b6;
   --teal-bg: #ccfbf1;
   --teal-text: #115e59;
+  --rose-bg: #fce7f3;
+  --rose-text: #9d174d;
   --badge-bg: #e8edf3;
   --badge-text: #334155;
   --sidebar-bg: #0f172a;
@@ -90,6 +92,8 @@
   --violet-text: #ddd6fe;
   --teal-bg: #134e4a;
   --teal-text: #99f6e4;
+  --rose-bg: #831843;
+  --rose-text: #fbcfe8;
   --badge-bg: #26324a;
   --badge-text: #e2e8f0;
   --sidebar-bg: #070c18;
@@ -132,6 +136,8 @@
     --violet-text: #ddd6fe;
     --teal-bg: #134e4a;
     --teal-text: #99f6e4;
+    --rose-bg: #831843;
+    --rose-text: #fbcfe8;
     --badge-bg: #26324a;
     --badge-text: #e2e8f0;
     --sidebar-bg: #070c18;
@@ -1827,7 +1833,7 @@ h1 .badge {
 
 .kpis {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -1890,6 +1896,11 @@ h1 .badge {
 .kpi-indigo .kpi-icon {
   background: var(--violet-bg);
   color: var(--violet-text);
+}
+
+.kpi-rose .kpi-icon {
+  background: var(--rose-bg);
+  color: var(--rose-text);
 }
 
 .kpi-red .kpi-icon {
@@ -4366,6 +4377,9 @@ body.camera-open .toasts {
 .kind-holidays {
   --k: var(--teal-text);
 }
+.kind-reservations {
+  --k: var(--rose-text);
+}
 
 .cal-toolbar {
   display: flex;
@@ -4621,6 +4635,12 @@ body.camera-open .toasts {
   color: var(--warn-text);
 }
 
+.cal-chip.kind-reservations,
+.cal-due.kind-reservations {
+  background: var(--rose-bg);
+  color: var(--rose-text);
+}
+
 .cal-chip.kind-overdue,
 .cal-due.kind-overdue {
   background: var(--danger-bg);
@@ -4756,6 +4776,10 @@ body.camera-open .toasts {
 .cal-due .link-btn {
   color: inherit;
   font-weight: 650;
+}
+
+.cal-due > .btn:last-child {
+  margin-left: auto;
 }
 
 .cal-due-block + .cal-due-block {
@@ -5103,6 +5127,10 @@ body.camera-open .toasts {
   border-left-color: #b45309;
 }
 
+.cal-sheet-line.reservation {
+  border-left-color: #be185d;
+}
+
 .cal-sheet-line.overdue {
   color: #991b1b;
   font-weight: 700;
@@ -5161,4 +5189,79 @@ body.camera-open .toasts {
 
 .audit-filters .field {
   min-width: 150px;
+}
+
+/* -------------------------------------------------------------- Vormerkungen */
+
+.badge-reserved {
+  background: var(--rose-bg);
+  color: var(--rose-text);
+}
+
+.badge-pair {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.reserved-text {
+  color: var(--rose-text);
+  font-weight: 600;
+}
+
+.warn-text {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+.success-icon.reserved {
+  background: var(--rose-bg);
+  color: var(--rose-text);
+}
+
+.scanner-pill.reservation-pill.tone-info {
+  background: var(--rose-bg);
+  color: var(--rose-text);
+}
+
+.handover-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.handover-box > div {
+  flex: 1;
+}
+
+.reservation-lines td .cell-sub {
+  margin-top: 2px;
+}
+
+.reservation-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+
+.reservation-facts dt {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.reservation-facts dd {
+  margin: 2px 0 0;
+  font-weight: 560;
+}
+
+.reservation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pre-line {
+  white-space: pre-line;
 }

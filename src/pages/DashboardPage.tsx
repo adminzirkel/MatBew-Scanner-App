@@ -1,12 +1,12 @@
 import { materialIdent } from '../../shared/materialInfo';
 import { Link } from 'react-router';
 import { addDays } from '../../shared/recurrence';
-import { ISSUE_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type CalendarOccurrence, type CalendarRange, type DashboardData, type DueIssue } from '../../shared/types';
+import { ISSUE_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type CalendarRange, type CalendarReservation, type DashboardData, type DueIssue } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon, type IconName } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
 import { StatusCard } from '../components/StatusIssues';
-import { shortDate, timeText } from '../domain/calendarView';
+import { reservationLine, shortDate, timeText } from '../domain/calendarView';
 import { useApi } from '../lib/api';
 import { formatDate, formatDateTime, formatQuantity, relativeDays, todayIso } from '../lib/format';
 import { useCan, useSession } from '../lib/session';
@@ -61,6 +61,7 @@ export function DashboardPage() {
             <Kpi label="Verfügbar" value={data.totals.available} icon="check" tone="green" to="/material?status=available" />
             <Kpi label="Ausgegeben (MAL)" value={data.totals.issued} icon="issue" tone="blue" to="/material?status=issued" />
             <Kpi label="Leihe" value={data.totals.loaned} icon="loan" tone="indigo" to="/material?status=loan" />
+            <Kpi label="Vorgemerkt" value={data.totals.reserved ?? 0} icon="bookmark" tone={data.totals.reserved ? 'rose' : 'gray'} to="/material?status=reserved" />
             <Kpi label="Instandsetzung" value={data.totals.unavailable} icon="wrench" tone={data.totals.unavailable ? 'amber' : 'gray'} to="/material?status=repair" />
             <Kpi label="Läuft ab" value={data.totals.dueSoon} icon="calendar" tone={data.totals.dueSoon ? 'amber' : 'gray'} to="/ausgaben?ansicht=laeuftab" />
             <Kpi label="Überfällig" value={data.totals.overdue} icon="alert" tone={data.totals.overdue ? 'red' : 'gray'} to="/ausgaben?ansicht=ueberfaellig" />
@@ -195,20 +196,51 @@ export function DashboardPage() {
 }
 
 const UPCOMING_DAYS = 7;
+/** Farbe der Vormerkungen (wie im Kalender). */
+const RESERVATION_COLOR = '#be185d';
 
-/** Eigene Termine der nächsten 7 Tage (nur wenn es welche gibt). */
+interface UpcomingItem {
+  key: string;
+  date: string;
+  to: string;
+  color: string;
+  time: string;
+  title: string;
+  sub: string;
+}
+
+/** Nächste Termine: eigene Termine und Vormerkungen (nicht ausgegebene stehen bei heute). */
 function UpcomingCard({ today }: { today: string }) {
   const { data } = useApi<CalendarRange>(`/calendar?from=${today}&to=${addDays(today, UPCOMING_DAYS - 1)}`);
   if (!data) return null;
   const seen = new Set<string>();
-  const items: { o: CalendarOccurrence; date: string }[] = [];
+  const items: UpcomingItem[] = [];
+  const reservation = (r: CalendarReservation, date: string, overdue: boolean): UpcomingItem => ({
+    key: `v${r.id}`,
+    date,
+    to: `/vormerkungen/${r.id}`,
+    color: RESERVATION_COLOR,
+    time: overdue ? `nicht ausgegeben (${shortDate(r.plannedDate)})` : 'Vormerkung',
+    title: `${r.number} · ${r.recipients || (r.kind === 'loan' ? 'Leihe' : 'Ausgabe')}`,
+    sub: reservationLine(r),
+  });
+  for (const r of data.overdue.reservations ?? []) items.push(reservation(r, today, true));
   for (const d of data.days) {
     for (const o of d.events) {
       const key = `${o.eventId}-${o.occurrence}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      items.push({ o, date: d.date });
+      items.push({
+        key,
+        date: d.date,
+        to: `/kalender?monat=${d.date.slice(0, 7)}&tag=${d.date}`,
+        color: o.color,
+        time: timeText(o, d.date),
+        title: o.title,
+        sub: o.location,
+      });
     }
+    for (const r of d.reservations ?? []) items.push(reservation(r, d.date, false));
   }
   if (!items.length) return null;
   return (
@@ -220,13 +252,13 @@ function UpcomingCard({ today }: { today: string }) {
         </Link>
       </div>
       <ul className="upcoming-list">
-        {items.slice(0, 8).map(({ o, date }) => (
-          <li key={`${o.eventId}-${o.occurrence}`}>
-            <Link to={`/kalender?monat=${date.slice(0, 7)}&tag=${date}`} style={{ ['--c' as string]: o.color }}>
-              <span className="upcoming-date">{date === today ? 'Heute' : shortDate(date)}</span>
-              <span className="upcoming-time">{timeText(o, date)}</span>
-              <strong>{o.title}</strong>
-              {o.location && <span className="muted">{o.location}</span>}
+        {items.slice(0, 8).map((i) => (
+          <li key={i.key}>
+            <Link to={i.to} style={{ ['--c' as string]: i.color }}>
+              <span className="upcoming-date">{i.date === today ? 'Heute' : shortDate(i.date)}</span>
+              <span className="upcoming-time">{i.time}</span>
+              <strong>{i.title}</strong>
+              {i.sub && <span className="muted">{i.sub}</span>}
             </Link>
           </li>
         ))}

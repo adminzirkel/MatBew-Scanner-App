@@ -13,6 +13,7 @@ import type {
   MaterialInspection,
   MaterialInspectionInput,
   MaterialKind,
+  MaterialReservation,
   MaterialStatus,
   ScanLookup,
 } from '../shared/types';
@@ -20,6 +21,7 @@ import { MATERIAL_STATUS_LABELS } from '../shared/types';
 import { addMovement, audit, formatNumber, getSettings, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { listMovements, openLinesFor } from './issues';
+import { assertNotReserved } from './reservations';
 import { releaseWorkshopItems } from './workshop';
 import {
   badRequest,
@@ -68,6 +70,8 @@ interface MaterialRow {
   issued_qty: number;
   loaned_qty: number;
   has_photo: number;
+  next_reservation: string | null;
+  reserved_qty: number;
 }
 
 /**
@@ -81,7 +85,13 @@ export const MATERIAL_SELECT = `
               WHERE l.material_id = m.id AND l.consumed = 0 AND l.returned_qty < l.quantity), 0) AS issued_qty,
     COALESCE((SELECT SUM(l.quantity - l.returned_qty) FROM issue_lines l JOIN issues i ON i.id = l.issue_id
               WHERE l.material_id = m.id AND i.kind = 'loan' AND l.consumed = 0 AND l.returned_qty < l.quantity), 0) AS loaned_qty,
-    EXISTS (SELECT 1 FROM material_photos p WHERE p.material_id = m.id) AS has_photo
+    EXISTS (SELECT 1 FROM material_photos p WHERE p.material_id = m.id) AS has_photo,
+    (SELECT json_object('id', r.id, 'number', r.number, 'kind', r.kind, 'plannedDate', r.planned_date, 'returnDate', r.return_date,
+              'recipient', rl.recipient, 'quantity', rl.quantity)
+       FROM reservation_lines rl JOIN reservations r ON r.id = rl.reservation_id
+       WHERE rl.material_id = m.id AND r.status = 'open' ORDER BY r.planned_date, r.id LIMIT 1) AS next_reservation,
+    COALESCE((SELECT SUM(rl.quantity) FROM reservation_lines rl JOIN reservations r ON r.id = rl.reservation_id
+              WHERE rl.material_id = m.id AND r.status = 'open'), 0) AS reserved_qty
   FROM materials m`;
 
 export function toMaterial(row: MaterialRow): Material {
@@ -111,6 +121,8 @@ export function toMaterial(row: MaterialRow): Material {
     hasPhoto: row.has_photo === 1,
     issuedQty: Math.round(row.issued_qty * 1000) / 1000,
     loanedQty: Math.round(row.loaned_qty * 1000) / 1000,
+    reservation: row.next_reservation ? parseJson<MaterialReservation | null>(row.next_reservation, null) : null,
+    reservedQty: Math.round((row.reserved_qty ?? 0) * 1000) / 1000,
     labelPrintedAt: row.label_printed_at,
     lastSeenAt: row.last_seen_at ?? null,
     createdAt: row.created_at,
@@ -190,6 +202,7 @@ export function listMaterials(db: DB, filter: MaterialFilter = {}): Material[] {
   // Ausgegeben (MAL) bzw. verliehen – ein Mengenartikel kann in beiden Listen stehen
   if (status === 'issued') rows = rows.filter((m) => m.issuedQty - m.loanedQty > 0);
   if (status === 'loan') rows = rows.filter((m) => m.loanedQty > 0);
+  if (status === 'reserved') rows = rows.filter((m) => m.reservation);
   return rows;
 }
 
@@ -438,6 +451,7 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
       throw conflict('Die Art kann nicht geändert werden, solange Material ausgegeben ist.');
     }
     if (input.status === 'retired' && before.issuedQty > 0) throw conflict('Ausgegebenes Material kann nicht ausgemustert werden.');
+    if (input.status === 'retired' && before.status !== 'retired') assertNotReserved(ctx.db, id, 'ausgemustert');
     if (input.kind === 'bulk' && input.quantity < before.issuedQty) {
       throw conflict(`Der Bestand kann nicht unter die ausgegebene Menge (${before.issuedQty}) gesetzt werden.`);
     }
@@ -512,6 +526,7 @@ export function setMaterialStatus(ctx: Ctx, id: number, status: MaterialStatus, 
     const commentChanged = comment !== undefined && comment !== m.notes;
     if (m.status === status && !commentChanged) return m;
     if (status === 'retired' && m.issuedQty > 0) throw conflict('Ausgegebenes Material kann nicht ausgemustert werden.');
+    if (status === 'retired') assertNotReserved(ctx.db, id, 'ausgemustert');
     const at = nowIso();
     ctx.db.prepare('UPDATE materials SET status = ?, notes = ?, updated_at = ? WHERE id = ?').run(status, commentChanged ? comment : m.notes, at, id);
     if (m.status !== status) {
@@ -608,6 +623,7 @@ export function deleteMaterial(ctx: Ctx, id: number): void {
     if (ctx.db.prepare('SELECT 1 FROM issue_lines WHERE material_id = ? LIMIT 1').get(id)) {
       throw conflict('Dieses Material wurde bereits ausgegeben und kann nur ausgemustert werden.');
     }
+    assertNotReserved(ctx.db, id, 'gelöscht');
     // QR-Codes bleiben im Verzeichnis (werden nie wieder vergeben)
     ctx.db.prepare('UPDATE codes SET retired_at = COALESCE(retired_at, ?) WHERE material_id = ?').run(nowIso(), id);
     ctx.db.prepare('DELETE FROM materials WHERE id = ?').run(id);

@@ -115,6 +115,23 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     Bewegungsart `loan`, Entleiher in jeder Zeile (`recipient`), Rückgabedatum Pflicht, kein
     Verbrauchsmaterial. Gedruckt wird `src/components/LoanSheet.tsx` (A4 hoch) statt der
     Materialausgabeliste. Oberfläche: `IssuePage kind="loan"` unter `#/leihe`.
+  - `IssuePage` hat vier Modi: sofort buchen, vormerken („Ausgabe am“/„Leihe ab“ in der Zukunft oder
+    `?vormerken=1`), Vormerkung ändern (`?vormerkung=ID&aendern=1`) und Vormerkung ausgeben
+    (`?vormerkung=ID`: Scan bestätigt die Zeile, ein anderes Einzelstück derselben Kategorie ersetzt
+    eine unbestätigte, Spalte „Status“ in `SheetGrid`). Liste und Einzelansicht in
+    `pages/ReservationsPage.tsx` (`#/vormerkungen`, `#/vormerkungen/:id`).
+  - `reservations.ts`: Vormerkungen (Migration 9: `reservations`, `reservation_lines`), Nummer
+    `VM-JJJJ-0001` (Zähler `reservation-JJJJ`), Zustand `open`/`issued`/`cancelled`. Vorgabe des
+    Nutzers: Das Gerät bleibt **verfügbar** und bekommt nur das Kennzeichen „Vorgemerkt“
+    (`Material.reservation` = früheste offene, `reservedQty`; Filter `status=reserved`). Zeitraum
+    `planned_date` bis `return_date` (ohne: nur der Tag, nicht abgeholt: bis heute). Überschneidende
+    Vormerkungen werden abgewiesen (Mengenartikel: Summe ≤ Bestand). Eine normale Ausgabe mit
+    Konflikt (`issueConflicts`) braucht `ignoreReservations: true`; die Oberfläche fragt vorher über
+    `POST /reservations/conflicts` (`confirmReserved` in `src/domain/reservations.ts`). Ausgegeben wird
+    mit `POST /issues` und `reservationId` (`closeReservation` in derselben Transaktion), dabei darf
+    ein Gerät durch ein anderes ersetzt werden. Ausmustern und Löschen sperrt `assertNotReserved`.
+    Kalender (`openReservationsBy`), `GET /status` → `reservations` (`reservationsDue`), Protokoll
+    mit `entity` `reservation`.
   - `stocktakes.ts`: Inventur. Beim Beginnen wird das Material im Umfang festgehalten
     (`stocktake_items`); solange sie läuft, gelten die aktuellen Materialdaten, beim Abschluss
     werden sie eingefroren. Der Zustand je Position kommt aus `itemState()`.
@@ -164,7 +181,8 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     `components/CalendarSheet.tsx` (Monat A4 quer mit 10 mm Rand, Liste A4 hoch),
     `domain/calendarView.ts`. Verknüpfte Termine führen zu `#/pruefungen?ansicht=pruefen&pruefart=`
     bzw. `#/inventur?neu=1&lagerort=`. `CalendarPill` in der Kopfleiste, „Nächste Termine“ auf der
-    Startseite.
+    Startseite (auch Vormerkungen). Vormerkungen sind ein eigener Filter (`reservations`), Farbe Rosa
+    (`--rose-*`, Türkis bleibt den Feiertagen). `ReservationPill` in der Kopfleiste.
   - Änderungsprotokoll (`pages/settings/AuditLog.tsx`): Filter nach Bereich (`AUDIT_AREAS` in
     `shared/types.ts`, Zuordnung über `audit_log.entity`) und Zeitraum, `GET /audit?area=&from=&to=`.
     Neue `entity`-Werte in `AUDIT_AREAS` eintragen.

@@ -16,6 +16,7 @@ import { MATERIAL_STATUS_LABELS } from '../shared/types';
 import { addMovement, audit, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { getMaterial, likePattern } from './materials';
+import { assertNotReserved } from './reservations';
 import { badRequest, conflict, notFound, obj, oneOf, str } from './validate';
 
 /** Größe eines Belegs (Datei) höchstens. */
@@ -354,6 +355,7 @@ export function returnFromWorkshop(ctx: Ctx, items: WorkshopReturnInput[]): Work
       const m = getMaterial(ctx.db, item.materialId);
       const status: MaterialStatus = input.outcome === 'retired' ? 'retired' : 'active';
       if (status === 'retired' && m.issuedQty > 0) throw conflict(`${item.materialIdent} ist ausgegeben und kann nicht ausgemustert werden.`);
+      if (status === 'retired' && m.status !== 'retired') assertNotReserved(ctx.db, m.id, 'ausgemustert');
       if (m.status !== status) ctx.db.prepare('UPDATE materials SET status = ?, updated_at = ? WHERE id = ?').run(status, at, m.id);
       addMovement(ctx, {
         type: 'workshop',

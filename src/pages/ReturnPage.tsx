@@ -11,6 +11,7 @@ import { useToast } from '../components/Toast';
 import { apiGet, apiPost, errorText } from '../lib/api';
 import { formatDate, formatQuantity, relativeDays, todayIso } from '../lib/format';
 import { useCan } from '../lib/session';
+import { reservedTitle } from '../domain/reservations';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 
 interface Entry {
@@ -106,6 +107,8 @@ export function ReturnPage() {
       setLastError(`${materialIdent(d.material)} „${d.material.name}“ ist nicht ausgegeben.`);
       return;
     }
+    // zurück und schon vorgemerkt: bereitlegen
+    if (d.material.reservation) toast(`${materialIdent(d.material)} ist vorgemerkt – bitte bereitlegen. ${reservedTitle(d.material.reservation)}`, 'info');
     const notListed = d.openLines.filter((l) => !entriesRef.current.some((e) => e.line.id === l.id));
     if (d.openLines.length === 1 || notListed.length === 1) addLine(notListed[0] ?? d.openLines[0]!);
     else setChoice(notListed);

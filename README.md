@@ -49,6 +49,9 @@ MatBew installiert ist**, und werden automatisch gesichert.
 - **Leihe mit Leihschein**: Material an einen Entleiher verleihen, mit Rückgabedatum und eigenem
   Leihschein (A4 hoch) statt Materialausgabeliste. Rücknahme per Scan wie bei der Ausgabe (siehe
   [Leihe](#leihe)).
+- **Vormerkungen**: Ausgaben und Leihen für einen späteren Tag vormerken. Das Gerät bleibt bis dahin
+  verfügbar und ist überall als **Vorgemerkt** gekennzeichnet; Vormerkungen stehen im Kalender. Bei
+  der Ausgabe werden die Geräte per Scan bestätigt (siehe [Vormerkungen](#vormerkungen)).
 - **CSV-Import**: Vorhandene Materiallisten aus Excel übernehmen (Material → **CSV-Import**).
   Spalten werden automatisch zugeordnet, deutsche Datums- und Zahlenformate erkannt und Dubletten
   (gleiche Seriennummer) übersprungen. Vor dem Import zeigt eine Prüfung jede Zeile mit Ergebnis; importiert wird ganz
@@ -64,7 +67,7 @@ MatBew installiert ist**, und werden automatisch gesichert.
 - **Bestandsnachweis**: Bestand gegliedert nach Kategorie, Fahrzeug oder Lagerort mit Zustand bzw.
   Verbleib, auf A4 mit Unterschriftsfeldern oder als PDF.
 - **Kalender**: Eigene Termine, auch wiederkehrend (z. B. „Prüfung der Kammer“ alle 2 Wochen), und
-  automatisch eingetragene Fristen – Ausgabelisten, Leihen, fällige Prüfungen – sowie Feiertage, je
+  automatisch eingetragene Fristen – Ausgabelisten, Leihen, Vormerkungen, fällige Prüfungen – sowie Feiertage, je
   Tag zusammengefasst. Monatsansicht und Liste, Druck auf A4 (siehe [Kalender](#kalender)).
 - **Übersichten**: Startseite mit Kennzahlen, ablaufenden Fristen und den nächsten Terminen; **Ausgabelisten** mit den
   Ansichten offen, läuft ab, überfällig, ohne Unterschrift und abgeschlossen, jede Liste mit
@@ -74,7 +77,7 @@ MatBew installiert ist**, und werden automatisch gesichert.
   - Rollen: Administrator, Lager (Ausgabe & Pflege), Nur lesen.
   - Sperre nach Fehlversuchen, automatische Abmeldung.
   - **Änderungsprotokoll** (Einstellungen → Protokoll): jede Buchung und jede Änderung mit Zeitpunkt
-    und Benutzer, filterbar nach Bereich (z. B. Ausgabe und Leihe, Werkstatt, Kalender) und
+    und Benutzer, filterbar nach Bereich (z. B. Ausgabe, Leihe und Vormerkung, Werkstatt, Kalender) und
     Zeitraum, als CSV speicherbar.
 - **Datensicherung**:
   - Automatisch, beim Beenden und auf Knopfdruck, wahlweise verschlüsselt.
@@ -384,6 +387,46 @@ Leihen stehen zusammen mit den Ausgabelisten unter **Ausgabelisten** (Filter „
 änderbar, auch der Entleiher. Die Rücknahme läuft wie bei einer Ausgabe per Scan. Überfällige Leihen
 erscheinen auf der Startseite.
 
+## Vormerkungen
+
+Steht schon fest, dass Material an einem späteren Tag ausgegeben oder verliehen wird, lässt es sich
+**vormerken**. Das Material bleibt bis dahin in der Kammer und **verfügbar**; es wird nur als
+**Vorgemerkt** gekennzeichnet (z. B. „Vorgemerkt 14.12.“). Gebucht wird erst bei der Ausgabe.
+
+**Vormerken:** Auf **Material ausgeben** bzw. **Material verleihen** bei **Ausgabe am** bzw.
+**Leihe ab** einen späteren Tag wählen – aus „Ausgabe buchen“ wird dann **Vormerken**. Alternativ
+auf der Materialseite **Vormerken** oder unter **Vormerkungen** „Ausgabe vormerken“ bzw. „Leihe
+vormerken“. Material wird wie gewohnt gescannt, Empfänger und Zubehör je Zeile lassen sich schon
+eintragen.
+
+- Der Ausgabetag ist Pflicht. Bei einer Ausgabe ist **Voraussichtlich zurück** freiwillig, bei einer
+  Leihe ist **Rückgabe bis** Pflicht.
+- Dasselbe Gerät kann nicht zweimal für überschneidende Zeiträume vorgemerkt werden (ohne
+  Rückgabedatum zählt nur der Ausgabetag). Bei Mengenartikeln dürfen Vormerkungen für denselben
+  Zeitraum zusammen nicht mehr als den Bestand umfassen.
+- Wird vorgemerktes Material vorher normal ausgegeben oder verliehen, warnt MatBew und fragt nach.
+  Die Vormerkung bleibt bestehen; das Material muss bis zum Ausgabetag zurück sein.
+- Vorgemerktes Material kann nicht ausgemustert oder gelöscht werden, solange die Vormerkung offen
+  ist.
+
+**Wo man es sieht:** Materialliste und Materialseite (Kennzeichen „Vorgemerkt“, Filter „Vorgemerkt“,
+Karte mit der Vormerkung), Startseite (Kennzahl und „Nächste Termine“), Kalender (eigener Filter
+„Vormerkungen“, auch im Druck), Kopfleiste und Menüpunkt **Vormerkungen** (heute oder morgen
+auszugeben bzw. nicht abgeholt). Bei der Rücknahme eines vorgemerkten Geräts weist MatBew darauf hin,
+es bereitzulegen.
+
+**Ausgeben:** Unter **Vormerkungen**, im Kalender oder an der Vormerkung **Jetzt ausgeben** wählen.
+Die Liste ist mit allen Angaben vorbelegt. Jedes Gerät wird zur Bestätigung gescannt („2 von 3
+gescannt“). Ein anderes Gerät **derselben Kategorie** ersetzt ein noch nicht gescanntes, Empfänger
+und Zubehör bleiben. Wurde nicht alles gescannt, fragt MatBew nach. Nach dem Buchen wird wie
+gewohnt die Materialausgabeliste bzw. der Leihschein gedruckt; die Vormerkung gilt als
+**ausgegeben** und verweist auf die Ausgabe.
+
+Wird eine Vormerkung am Ausgabetag nicht abgeholt, steht sie als **nicht ausgegeben** beim heutigen
+Tag im Kalender und oben in der Kopfleiste, bis sie ausgegeben, auf einen anderen Tag geändert oder
+**storniert** wird. Vormerkungen haben einen eigenen Nummernkreis (`VM-2026-0001`); Anlegen, Ändern,
+Stornieren und Ausgeben stehen im Änderungsprotokoll (Bereich „Ausgabe, Leihe und Vormerkung“).
+
 ## Kalender
 
 Der **Kalender** fasst alles mit Datum zusammen:
@@ -395,12 +438,14 @@ Der **Kalender** fasst alles mit Datum zusammen:
 - **Fristen** (automatisch): Ausgabelisten, die neu unterschrieben werden müssen, Leihen mit
   Rückgabedatum und fällige Prüfungen – je Tag zusammengefasst, z. B. „Sichtprüfung: 5 Geräte“.
   Was schon überfällig ist, steht beim heutigen Tag.
+- **Vormerkungen** (automatisch): am Ausgabetag, mit **Jetzt ausgeben** ab dem Ausgabetag. Nicht
+  abgeholte Vormerkungen stehen beim heutigen Tag.
 - **Feiertage**: gesetzliche Feiertage, ohne Internet berechnet. Vorgabe sind die bundesweiten
   Feiertage, das Bundesland wird unter **Einstellungen → Allgemein** gewählt.
 
 Ein Klick auf einen Tag zeigt rechts alle Einträge mit Links zu den Ausgabelisten und den fälligen
 Geräten. Die **Liste** zeigt vier Wochen am Stück. Oben lässt sich auswählen, was angezeigt wird
-(Termine, Ausgabelisten, Leihen, Prüfungen, Feiertage). **Monat drucken** gibt den Monat auf A4 quer
+(Termine, Ausgabelisten, Leihen, Vormerkungen, Prüfungen, Feiertage). **Monat drucken** gibt den Monat auf A4 quer
 aus, **Liste drucken** die Termine auf A4 hoch, beides auch als PDF.
 
 Termine anlegen und ändern dürfen **Administratoren**, alle anderen sehen den Kalender. Bei einer
@@ -423,7 +468,9 @@ Kopfleiste; Termine des heutigen Tages stehen dort immer.
 | Instandsetzung | defekt oder in Reparatur, kann nicht ausgegeben werden |
 | Ausgemustert | nicht mehr im Bestand, bleibt im Verlauf erhalten |
 
-„Ausgegeben (MAL)“ und „Leihe“ ergeben sich aus den Buchungen. Instandsetzung und Ausgemustert
+„Ausgegeben (MAL)“ und „Leihe“ ergeben sich aus den Buchungen. **Vorgemerkt** ist kein eigener
+Zustand, sondern ein zusätzliches Kennzeichen: Das Gerät ist verfügbar und für einen späteren Tag
+vorgemerkt (siehe [Vormerkungen](#vormerkungen)). Instandsetzung und Ausgemustert
 werden auf der Materialseite unter **Zustand ändern** gesetzt. Die Materialliste zeigt unter
 „Alle Zustände“ alles außer ausgemustertem Material. Ausgemustertes erscheint nur, wenn der Filter
 „Ausgemustert“ gewählt ist. (Bis Version 0.2 gab es „Defekt“ und „In Reparatur“; beides ist jetzt
