@@ -1,7 +1,8 @@
 /**
  * Eine Ausgabe: Ausgabeliste ansehen und korrigieren (wie in einer Tabellenkalkulation), Material
  * ergänzen oder stornieren, Rücknahme, Unterschrift vermerken und die Liste drucken.
- * Eine Leihe (kind = 'loan') sieht genauso aus, hat aber einen Entleiher und druckt den Leihschein.
+ * Eine Leihe (kind = 'loan') sieht genauso aus, hat aber einen Entleiher und ein festes Rückgabedatum;
+ * gedruckt wird ebenfalls die Materialausgabeliste.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -9,7 +10,6 @@ import type { Issue, IssueLine, Material, ScanLookup } from '../../shared/types'
 import { AccessoryPicker, accessoryLabel, type AccessoryOption } from '../components/AccessoryPicker';
 import { Icon } from '../components/Icons';
 import { IssueSheet, ISSUE_SHEET_PAGE, SheetPreview } from '../components/IssueSheet';
-import { LoanSheet, LOAN_SHEET_PAGE } from '../components/LoanSheet';
 import { PageHeader } from '../components/Layout';
 import { MaterialSearch } from '../components/MaterialSearch';
 import { Modal, confirmDialog } from '../components/Modal';
@@ -110,9 +110,8 @@ function IssueDetail({ id }: { id: string }) {
   const [gridVersion, setGridVersion] = useState(0);
   const printed = useRef(false);
 
-  const page = issue?.kind === 'loan' ? LOAN_SHEET_PAGE : ISSUE_SHEET_PAGE;
   const print = async () => {
-    const r = await printPages(page);
+    const r = await printPages(ISSUE_SHEET_PAGE);
     if (!r.ok && r.error) toast(`Drucken fehlgeschlagen: ${r.error}`, 'error');
   };
 
@@ -221,8 +220,8 @@ function IssueDetail({ id }: { id: string }) {
   const state = issueState(issue, meta.settings.dueReminderDays ?? 7);
   const open = issue.lines.filter(lineOpen);
   const loan = issue.kind === 'loan';
-  const sheetName = loan ? 'Leihschein' : 'Ausgabeliste';
-  const sheet = loan ? <LoanSheet issue={issue} settings={meta.settings} /> : <IssueSheet issue={issue} settings={meta.settings} />;
+  const sheetName = 'Ausgabeliste';
+  const sheet = <IssueSheet issue={issue} settings={meta.settings} />;
 
   const material = (mid: number) => materials?.find((m) => m.id === mid);
   const rows: GridRow[] = issue.lines.map((l, index) => {
@@ -307,7 +306,7 @@ function IssueDetail({ id }: { id: string }) {
             <button
               type="button"
               className="btn"
-              onClick={() => void savePdf({ ...page, defaultName: `${sheetName}_${issue.number}.pdf` }).then((f) => f && toast(`Gespeichert: ${f}`))}
+              onClick={() => void savePdf({ ...ISSUE_SHEET_PAGE, defaultName: `${sheetName}_${issue.number}.pdf` }).then((f) => f && toast(`Gespeichert: ${f}`))}
             >
               <Icon name="download" /> PDF
             </button>
@@ -343,7 +342,7 @@ function IssueDetail({ id }: { id: string }) {
           <div className="info-box small row">
             <Icon name="lock" size={16} />
             <span className="grow">
-              {loan ? 'Der unterschriebene Leihschein' : 'Die unterschriebene Liste'} liegt vor. Damit alles zum Ausdruck passt, ist die Bearbeitung gegen
+              Die unterschriebene Liste liegt vor. Damit alles zum Ausdruck passt, ist die Bearbeitung gegen
               versehentliche Änderungen gesperrt.
             </span>
             <button type="button" className="btn btn-sm" onClick={() => setUnlocked(true)}>
@@ -367,13 +366,11 @@ function IssueDetail({ id }: { id: string }) {
         <section className="card">
           <div className="card-head">
             <h2>Vorschau {sheetName}</h2>
-            {!loan && (
-              <Link to="/einstellungen/ausgabeliste" className="link small">
-                Vordruck anpassen
-              </Link>
-            )}
+            <Link to="/einstellungen/ausgabeliste" className="link small">
+              Vordruck anpassen
+            </Link>
           </div>
-          <SheetPreview portrait={loan}>{sheet}</SheetPreview>
+          <SheetPreview>{sheet}</SheetPreview>
         </section>
 
         <aside className="detail-side">
@@ -419,13 +416,13 @@ function IssueDetail({ id }: { id: string }) {
             <h2>Unterschrift</h2>
             {issue.signedAt ? (
               <p className="small">
-                <Icon name="check" size={16} /> {loan ? 'Unterschriebener Leihschein' : 'Unterschriebene Liste'} liegt vor (vermerkt am{' '}
+                <Icon name="check" size={16} /> Unterschriebene Liste liegt vor (vermerkt am{' '}
                 {formatDateTime(issue.signedAt)}).
               </p>
             ) : (
               <p className="small muted">
                 {loan
-                  ? 'Leihschein drucken, vom Entleiher unterschreiben lassen und ablegen – dann hier vermerken.'
+                  ? 'Ausgabeliste drucken, vom Entleiher unterschreiben lassen und ablegen – dann hier vermerken.'
                   : 'Ausgabeliste drucken, von den Empfängern unterschreiben lassen und ablegen – dann hier vermerken.'}
               </p>
             )}

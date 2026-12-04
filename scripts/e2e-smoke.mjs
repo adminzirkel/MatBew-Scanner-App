@@ -258,7 +258,7 @@ async function main() {
     await page.waitForTimeout(400);
   };
   await page.goto(`${BASE}#/ausgabe`);
-  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${drill.code}`);
   await scan(`MB1.${radio.code}`);
@@ -339,12 +339,21 @@ async function main() {
 
   // ------------------------------------------------------------ Rücknahme
   log('Rücknahme');
-  await page.goto(`${BASE}#/ruecknahme`);
-  await page.getByRole('heading', { name: 'Rücknahme' }).waitFor();
+  // dieselbe Seite: Ausgegebenes landet beim Scannen in der Rücknahme
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${drill.code}`);
-  await page.locator('.table.cart').getByText('Akkuschrauber 18 V').waitFor();
+  const returnCard = page.getByRole('region', { name: 'Rücknahme' });
+  await returnCard.locator('.table.cart').getByText('Akkuschrauber 18 V').waitFor();
+  if (await page.locator('.sheet-grid').count()) throw new Error('Ausgegebenes Gerät landet auf der Ausgabeliste statt in der Rücknahme');
+  // Mengenartikel teils im Lager, teils ausgegeben: nachfragen
+  await scan(`MB1.${vest.code}`);
+  const directionDialog = page.getByRole('dialog', { name: /Warnweste Gr\. L/ });
+  await directionDialog.getByRole('button', { name: /Zurücknehmen/ }).click();
+  await returnCard.locator('.table.cart').getByText('Warnweste Gr. L').waitFor();
   await shot(page, 'ruecknahme');
+  await returnCard.locator('.table.cart tr').filter({ hasText: 'Warnweste Gr. L' }).getByRole('button', { name: 'Aus der Rücknahme entfernen' }).click();
   await page.getByRole('button', { name: 'Rücknahme buchen' }).click();
   await page.getByText('vollständig zurückgegeben').or(page.getByText('noch Teile offen')).first().waitFor();
   // offene Teile nach Empfänger suchen
@@ -363,12 +372,17 @@ async function main() {
   await page.goto(`${BASE}#/`);
   // Änderung kam direkt über die Schnittstelle: Kopfleiste neu laden
   await page.reload();
-  await page.locator(`li[data-due="${booked.number}"]`).getByText('in 3 Tagen').waitFor();
-  await page.locator('.topbar').getByText('1 Liste läuft ab').waitFor();
-  await page.locator('.nav-link', { hasText: 'Ausgabelisten' }).locator('.nav-badge').getByText('1').waitFor();
+  await page.getByRole('region', { name: 'Heute zu tun' }).locator(`li[data-due="${booked.number}"]`).getByText('in 3 Tagen').waitFor();
+  await page.locator('.nav-link', { hasText: 'Übersichten' }).locator('.nav-badge').getByText('1').waitFor();
   await shot(page, 'uebersicht-fristen');
-  await page.locator('.topbar').getByText('1 Liste läuft ab').click();
+  // Kopfleiste: ein Feld „Hinweise“, Aufklappliste führt zur Ansicht „Läuft ab“
+  await page.getByRole('button', { name: /^Hinweise:/ }).click();
+  const hintsMenu = page.getByRole('menu', { name: 'Hinweise' });
+  await hintsMenu.getByRole('menuitem', { name: /1 Liste läuft bald ab/ }).waitFor();
+  await shot(page, 'hinweise');
+  await hintsMenu.getByRole('menuitem', { name: /1 Liste läuft bald ab/ }).click();
   await page.getByRole('heading', { name: 'Ausgabelisten' }).waitFor();
+  await page.getByRole('navigation', { name: 'Übersichten' }).getByRole('link', { name: 'Ausgabelisten' }).waitFor();
   await page.locator('.segmented .active').getByText('Läuft ab').waitFor();
   await page.locator('.table tbody tr').filter({ hasText: booked.number }).waitFor();
   if ((await page.locator('.table tbody tr').count()) !== 1) throw new Error('Ansicht „Läuft ab“: erwartet genau eine Liste');
@@ -410,8 +424,9 @@ async function main() {
   // Rücknahme mit fehlendem FSP: wird am Gerät abgezogen und kommentiert
   const radio3 = materials.filter((m) => m.name === 'Handfunkgerät HRT')[2];
   await api('POST', '/issues', { unitName: '', dueAt: null, purpose: '', note: '', lines: [{ materialId: radio3.id, quantity: 1, recipient: 'Gefr Funk', accessories: [{ typeId: meta.accessoryTypes[0].id, qty: 3 }] }] });
+  // frühere Adresse #/ruecknahme führt auf dieselbe Seite
   await page.goto(`${BASE}#/ruecknahme`);
-  await page.getByRole('heading', { name: 'Rücknahme' }).waitFor();
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${radio3.code}`);
   await page.getByLabel('FSP zurück Zeile 1', { exact: true }).selectOption('2');
@@ -424,12 +439,19 @@ async function main() {
     throw new Error(`Fehlender FSP nicht vermerkt: ${JSON.stringify(radioAfter.material)}`);
   }
 
-  // ------------------------------------------------------------ Leihe mit Leihschein
+  // ------------------------------------------------------------ Leihe: Schalter auf der Ausgabeseite, gedruckt wird die Ausgabeliste
   log('Leihe');
   const radio2 = materials.filter((m) => m.name === 'Handfunkgerät HRT')[1];
-  await page.goto(`${BASE}#/leihe`);
-  await page.getByRole('heading', { name: 'Material verleihen' }).waitFor();
-  await page.getByLabel('Entleiher').fill('Hptm Leihmann');
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
+  await page.getByLabel('Leihe (Entleiher und Rückgabedatum)').check();
+  const in14Days = await page.evaluate(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 14);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  });
+  if ((await page.getByLabel('Rückgabe bis *').inputValue()) !== in14Days) throw new Error('Leihe: Rückgabedatum nicht mit der Leihdauer vorbelegt');
+  await page.getByLabel('Entleiher *').fill('Hptm Leihmann');
   await page.getByLabel('Zweck / Einsatz').fill('Übung Süd');
   await page.evaluate(() => document.activeElement?.blur());
   await scan(`MB1.${ties.code}`);
@@ -440,18 +462,18 @@ async function main() {
   await shot(page, 'leihe');
   await page.getByRole('button', { name: 'Leihe buchen' }).click();
   await page.getByText(/Leihe L-\d{4}-0001 gebucht/).first().waitFor();
-  await page.getByRole('link', { name: 'Leihschein drucken' }).click();
+  await page.getByRole('link', { name: 'Ausgabeliste drucken' }).click();
   await page.getByRole('heading', { name: /Leihe L-/ }).waitFor();
   await page.waitForFunction(() => window.__printed >= 3, null, { timeout: 5000 });
-  await page.locator('.sheet-preview .loan-sheet').getByText('Hptm Leihmann').waitFor();
+  await page.locator('.sheet-preview .msheet').getByText('Hptm Leihmann').waitFor();
   await shot(page, 'leihe-detail');
   await page.emulateMedia({ media: 'print' });
-  const loanPdf = await page.pdf({ path: path.join(shots, 'leihschein.pdf'), preferCSSPageSize: true, printBackground: true });
+  const loanPdf = await page.pdf({ path: path.join(shots, 'leihe-ausgabeliste.pdf'), preferCSSPageSize: true, printBackground: true });
   await page.emulateMedia({ media: 'screen' });
   const loanText = loanPdf.toString('latin1');
   const loanPages = (loanText.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
   const loanBox = loanText.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/);
-  if (loanPages !== 1 || !loanBox || Number(loanBox[1]) >= Number(loanBox[2])) throw new Error(`Leihschein: erwartet 1 Seite A4 hoch, erzeugt ${loanPages} (${loanBox?.slice(1).join(' × ')})`);
+  if (loanPages !== 1 || !loanBox || Number(loanBox[1]) <= Number(loanBox[2])) throw new Error(`Leihe: erwartet 1 Seite Ausgabeliste A4 quer, erzeugt ${loanPages} (${loanBox?.slice(1).join(' × ')})`);
   const [loanIssue] = await api('GET', '/issues?kind=loan');
   if (loanIssue.kind !== 'loan' || loanIssue.recipients !== 'Hptm Leihmann' || !loanIssue.dueAt) throw new Error(`Leihe falsch gebucht: ${JSON.stringify(loanIssue)}`);
   await page.goto(`${BASE}#/ausgaben?art=loan`);
@@ -462,7 +484,7 @@ async function main() {
   log('Webcam');
   writeCameraVideo(`MB1.${drill.code}`);
   await page.goto(`${BASE}#/ausgabe`);
-  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
   await page.getByRole('button', { name: 'Mit Kamera scannen' }).click();
   const cameraPanel = page.getByRole('dialog', { name: 'Kamera-Scanner' });
   await cameraPanel.getByText(`Erkannt: MB1.${drill.code}`).waitFor({ timeout: 20000 });
@@ -490,7 +512,7 @@ async function main() {
   await page.goto(`${BASE}#/material`);
   const statusFilter = page.getByLabel('Zustand');
   const labels = await statusFilter.locator('option').allTextContents();
-  if (labels.join('|') !== 'Alle Zustände|Verfügbar|Ausgegeben (MAL)|Leihe|Vorgemerkt|Instandsetzung|Ausgemustert') throw new Error(`Zustandsfilter: ${labels.join('|')}`);
+  if (labels.join('|') !== 'Alle Zustände|Verfügbar|Ausgegeben oder verliehen|Ausgegeben (MAL)|Leihe|Vorgemerkt|Instandsetzung|Ausgemustert') throw new Error(`Zustandsfilter: ${labels.join('|')}`);
   await statusFilter.selectOption('loan');
   // gefilterte Liste abwarten: nicht verliehenes Material verschwindet
   await page.locator('.table tbody tr').filter({ hasText: 'Akkuschrauber 18 V' }).waitFor({ state: 'detached', timeout: 5000 });
@@ -703,7 +725,10 @@ async function main() {
   const panel = page.locator('.cal-day-panel');
   await panel.getByText('09:00–10:30 Uhr').waitFor();
   await panel.getByRole('link', { name: 'Jetzt prüfen' }).waitFor();
-  await page.locator('.topbar').getByText('Heute: 09:00 Prüfung der Kammer').waitFor();
+  await page.getByRole('button', { name: /^Hinweise:/ }).click();
+  await page.getByRole('menu', { name: 'Hinweise' }).getByText('Heute: 09:00 Prüfung der Kammer').waitFor();
+  await page.keyboard.press('Escape');
+  if (await page.getByRole('menu', { name: 'Hinweise' }).count()) throw new Error('Hinweise schließen nicht mit Escape');
   const series = await api('GET', `/calendar?from=${calToday}&to=${await localDate(41)}`);
   const seriesDays = series.days.filter((d) => d.events.some((e) => e.title === 'Prüfung der Kammer')).map((d) => d.date);
   if (seriesDays.join() !== [calToday, calNext, await localDate(28)].join()) throw new Error(`Reihe alle 2 Wochen: ${seriesDays.join()}`);
@@ -749,7 +774,9 @@ async function main() {
 
   // Startseite und Journal
   await page.goto(`${BASE}#/`);
-  await page.getByRole('region', { name: 'Nächste Termine' }).getByText('Prüfung der Kammer').waitFor();
+  const todo = page.getByRole('region', { name: 'Heute zu tun' });
+  await todo.getByText('Prüfung der Kammer').waitFor();
+  await todo.getByRole('link', { name: 'Jetzt prüfen' }).first().waitFor();
   await page.goto(`${BASE}#/einstellungen/protokoll`);
   await page.getByLabel('Bereich').selectOption('calendar');
   await page.locator('.table tbody tr').filter({ hasText: 'einzeln geändert, verschoben auf' }).waitFor();
@@ -766,7 +793,7 @@ async function main() {
   const [resA] = await api('GET', '/materials?search=SC20-90001');
   const [resB] = await api('GET', '/materials?search=SC20-90002');
   await page.goto(`${BASE}#/ausgabe`);
-  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
   await page.getByLabel('Ausgabe am').fill(resDate);
   await page.getByRole('heading', { name: 'Ausgabe vormerken' }).waitFor();
   await page.getByLabel('Zweck / Einsatz').fill('Übung West');
@@ -806,7 +833,7 @@ async function main() {
 
   // normale Ausgabe des vorgemerkten Geräts: Warnung und Rückfrage (hier abgebrochen)
   await page.goto(`${BASE}#/ausgabe`);
-  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${resA.code}`);
   await page.getByText(`SC20-90001 ist vorgemerkt: ${reservation.number}`).first().waitFor();
@@ -845,18 +872,51 @@ async function main() {
   await page.locator('.table tbody tr').filter({ hasText: `Vormerkung ${reservation.number} ausgegeben als` }).waitFor();
   await page.locator('.table tbody tr').filter({ hasText: 'Ausgabe vorgemerkt' }).waitFor();
 
+  // ------------------------------------------------------------ Rücknahme und Ausgabe in einem Schritt (Gerätetausch)
+  log('Tausch');
+  await api('POST', '/materials', { material: { ...resRadio, serialNumber: 'SC20-91001' } });
+  await api('POST', '/materials', { material: { ...resRadio, serialNumber: 'SC20-91002' } });
+  const [swapOld] = await api('GET', '/materials?search=SC20-91001');
+  const [swapNew] = await api('GET', '/materials?search=SC20-91002');
+  await api('POST', '/issues', { unitName: '', dueAt: null, purpose: '', note: '', lines: [{ materialId: swapOld.id, quantity: 1, recipient: 'Gefr Tausch' }] });
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Ausgabe & Rücknahme' }).waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${swapOld.code}`);
+  await scan(`MB1.${swapNew.code}`);
+  await page.getByRole('region', { name: 'Rücknahme' }).getByText('Gefr Tausch').waitFor();
+  if ((await page.getByLabel('Versorgungsnummer Zeile 1', { exact: true }).inputValue()) !== 'SC20-91002') throw new Error('Tausch: neues Gerät nicht auf der Ausgabeliste');
+  await page.getByLabel('Empfänger Zeile 1', { exact: true }).fill('Gefr Tausch');
+  await page.evaluate(() => document.activeElement?.blur());
+  await shot(page, 'ausgabe-und-ruecknahme');
+  await page.getByRole('button', { name: 'Rücknahme und Ausgabe buchen' }).click();
+  await page.getByText('Außerdem 1 Position zurückgenommen.').waitFor();
+  const swapOldAfter = await api('GET', `/materials/${swapOld.id}`);
+  const swapNewAfter = await api('GET', `/materials/${swapNew.id}`);
+  if (swapOldAfter.material.issuedQty !== 0 || swapNewAfter.material.issuedQty !== 1) {
+    throw new Error(`Tausch falsch gebucht: ${JSON.stringify({ old: swapOldAfter.material.issuedQty, neu: swapNewAfter.material.issuedQty })}`);
+  }
+
   // ------------------------------------------------------------ Weitere Seiten
   log('Weitere Seiten');
   for (const [hash, name, text] of [
     ['#/', 'uebersicht', 'Aktuell ausgegeben'],
     ['#/ausgaben', 'ausgaben', 'Ausgabelisten'],
     ['#/bewegungen', 'bewegungen', 'Bewegungen'],
+    ['#/empfaenger', 'empfaenger', 'Offen je Empfänger'],
     ['#/etiketten', 'etiketten', 'Standard'],
   ]) {
     await page.goto(`${BASE}${hash}`);
     await page.getByText(text).first().waitFor();
     await shot(page, name);
   }
+  // Etiketten stehen unter Einstellungen, die Übersichten als Reiter
+  if (!page.url().endsWith('#/einstellungen/etiketten')) throw new Error(`#/etiketten leitet nicht weiter: ${page.url()}`);
+  await page.locator('.settings-nav').getByRole('link', { name: 'Etiketten' }).waitFor();
+  await page.goto(`${BASE}#/bewegungen`);
+  await page.getByRole('navigation', { name: 'Übersichten' }).getByRole('link', { name: 'Vormerkungen' }).click();
+  await page.getByRole('heading', { name: 'Vormerkungen' }).waitFor();
+  if (!(await page.locator('.nav-link.active', { hasText: 'Übersichten' }).count())) throw new Error('Menüpunkt „Übersichten“ ist bei Vormerkungen nicht markiert');
 
   // ------------------------------------------------------------ CSV-Import
   log('CSV-Import');
@@ -996,9 +1056,12 @@ async function main() {
   await api('PUT', '/backups/settings', { secondFolder: path.join(dataDir, 'laufwerk-e', 'MatBew') });
   await page.goto(`${BASE}#/`);
   await page.reload(); // Einstellungen wurden direkt über die Schnittstelle geändert
-  await page.getByText('Externe Festplatte anschließen').waitFor();
-  await page.getByRole('link', { name: 'Datensicherung prüfen' }).waitFor();
+  await page.getByRole('region', { name: 'Hinweise zur Datensicherung' }).getByText('Externe Festplatte anschließen').waitFor();
+  await page.locator('.hints-btn.tone-error, .hints-btn.tone-warn').waitFor();
+  await page.getByRole('button', { name: /^Hinweise:/ }).click();
+  await page.getByRole('menu', { name: 'Hinweise' }).getByRole('menuitem', { name: /Externe Festplatte anschließen/ }).waitFor();
   await shot(page, 'uebersicht-sicherungshinweis');
+  await page.keyboard.press('Escape');
   await page.goto(`${BASE}#/einstellungen/sicherung`);
   await page.getByText('nicht angeschlossen', { exact: true }).waitFor();
   await shot(page, 'sicherung-festplatte-fehlt');

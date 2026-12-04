@@ -226,11 +226,12 @@ describe('Leihe', () => {
     const names = async (status: string) => (await call<Material[]>('GET', `/materials?status=${status}`, undefined, t)).map((m) => m.name).sort();
     expect(await names('issued')).toEqual(['Funkgerät SEM 52']);
     expect(await names('loan')).toEqual(['Stirnlampe', 'Warnweste']);
+    expect(await names('out')).toEqual(['Funkgerät SEM 52', 'Stirnlampe', 'Warnweste']);
     expect((await call<Issue[]>('GET', '/issues?kind=loan', undefined, t)).map((i) => i.number)).toEqual([loan.number]);
     const open = await call<OpenLine[]>('GET', '/open-lines?search=Vogel', undefined, t);
     expect(open.map((l) => l.issueKind)).toEqual(['loan', 'loan']);
-    const dash = await call<{ totals: { issued: number; loaned: number } }>('GET', '/dashboard', undefined, t);
-    expect([dash.totals.issued, dash.totals.loaned]).toEqual([1, 2]);
+    const dash = await call<{ totals: { issued: number; loaned: number; out: number } }>('GET', '/dashboard', undefined, t);
+    expect([dash.totals.issued, dash.totals.loaned, dash.totals.out]).toEqual([1, 2, 3]);
 
     // Entleiher ändern gilt für alle Zeilen; ohne Rückgabedatum geht es nicht
     const renamed = await call<Issue>('PUT', `/issues/${loan.id}`, { recipient: 'StFw Vogel' }, t);

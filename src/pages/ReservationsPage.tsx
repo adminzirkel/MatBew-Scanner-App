@@ -9,6 +9,7 @@ import { ISSUE_KIND_LABELS, type Material, type Reservation } from '../../shared
 import { AvailabilityBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
+import { OverviewTabs } from '../components/OverviewTabs';
 import { confirmDialog } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import { availability } from '../domain/availability';
@@ -45,13 +46,14 @@ export function ReservationsPage() {
 
   return (
     <div className="page">
+      <OverviewTabs />
       <PageHeader
         title="Vormerkungen"
         subtitle="Ausgaben und Leihen für einen späteren Tag. Das Material bleibt bis dahin verfügbar und ist als vorgemerkt gekennzeichnet; gebucht wird erst bei der Ausgabe."
         actions={
           staff && (
             <>
-              <Link to="/leihe?vormerken=1" className="btn">
+              <Link to="/ausgabe?vormerken=1&leihe=1" className="btn">
                 <Icon name="loan" /> Leihe vormerken
               </Link>
               <Link to="/ausgabe?vormerken=1" className="btn btn-primary">
@@ -260,7 +262,7 @@ export function ReservationDetailPage() {
         <dl className="reservation-facts">
           <div>
             <dt>Art</dt>
-            <dd>{loan ? 'Leihe (Leihschein)' : 'Ausgabe (Materialausgabeliste)'}</dd>
+            <dd>{loan ? 'Leihe' : 'Ausgabe'}</dd>
           </div>
           <div>
             <dt>{loan ? 'Leihe ab' : 'Ausgabe am'}</dt>

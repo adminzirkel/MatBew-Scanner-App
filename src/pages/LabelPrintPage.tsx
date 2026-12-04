@@ -207,8 +207,8 @@ export function LabelPrintPage() {
   };
 
   const back = (
-    <Link to="/etiketten" className="back-link">
-      <Icon name="chevronLeft" size={16} /> Etiketten
+    <Link to="/material" className="back-link">
+      <Icon name="chevronLeft" size={16} /> Material
     </Link>
   );
 

@@ -4,7 +4,6 @@ import { LABEL_PRESETS } from '../../shared/labelLayout';
 import type { LabelLayout, Material } from '../../shared/types';
 import { Icon } from '../components/Icons';
 import { ScaledLabel } from '../components/LabelView';
-import { PageHeader } from '../components/Layout';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import { labelDataFor, sampleMaterial } from '../domain/labelSample';
@@ -17,6 +16,7 @@ function previewScale(layout: Pick<LabelLayout, 'widthMm' | 'heightMm'>, boxW = 
   return Math.min(boxW / layout.widthMm, boxH / layout.heightMm, 2.2);
 }
 
+/** Etiketten-Layouts (Einstellungen → Etiketten). Gedruckt wird über die Materialliste oder die Materialseite. */
 export function LabelsPage() {
   const { meta, reloadMeta } = useSession();
   const staff = useCan('staff');
@@ -40,29 +40,33 @@ export function LabelsPage() {
     }
   };
 
+  const actions = (
+    <>
+      {unprinted.length > 0 && (
+        <button type="button" className="btn" onClick={() => navigate(`/etiketten/drucken?ids=${unprinted.map((m) => m.id).join(',')}`)}>
+          <Icon name="printer" /> Noch nicht gedruckt ({unprinted.length})
+        </button>
+      )}
+      <Link to="/material" className="btn">
+        <Icon name="box" /> Material auswählen
+      </Link>
+      {staff && (
+        <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
+          <Icon name="plus" /> Neues Layout
+        </button>
+      )}
+    </>
+  );
+
   return (
-    <div className="page">
-      <PageHeader
-        title="Etiketten"
-        subtitle="Layouts für QR-Etiketten gestalten und Etiketten drucken."
-        actions={
-          <>
-            {unprinted.length > 0 && (
-              <button type="button" className="btn" onClick={() => navigate(`/etiketten/drucken?ids=${unprinted.map((m) => m.id).join(',')}`)}>
-                <Icon name="printer" /> Noch nicht gedruckt ({unprinted.length})
-              </button>
-            )}
-            <Link to="/material" className="btn">
-              <Icon name="box" /> Material auswählen
-            </Link>
-            {staff && (
-              <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
-                <Icon name="plus" /> Neues Layout
-              </button>
-            )}
-          </>
-        }
-      />
+    <div className="labels-settings">
+      <div className="settings-section-head">
+        <div>
+          <h2>Etiketten</h2>
+          <p className="muted small">Layouts für QR-Etiketten gestalten.</p>
+        </div>
+        <div className="page-actions">{actions}</div>
+      </div>
       <p className="info-box">
         <Icon name="info" />
         <span>

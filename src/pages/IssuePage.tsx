@@ -1,10 +1,11 @@
 /**
- * Material ausgeben: Material scannen oder suchen, Empfänger je Zeile eintragen (Herunterziehen wie in
- * Excel), buchen – danach die Ausgabeliste drucken. Personen werden nicht verwaltet; frühere Empfänger
- * erscheinen nur als Vorschläge.
+ * Ausgabe & Rücknahme auf einer Seite: Der Scan entscheidet. Material im Lager kommt auf die
+ * Ausgabeliste (Empfänger je Zeile, Herunterziehen wie in Excel), ausgegebenes Material in die
+ * Rücknahme. „Buchen“ bucht zuerst die Rücknahme, dann die Ausgabe – danach die Ausgabeliste drucken.
+ * Personen werden nicht verwaltet; frühere Empfänger erscheinen nur als Vorschläge.
  *
- * Material verleihen (kind="loan"): ein Entleiher für den ganzen Leihschein, Rückgabedatum ist Pflicht,
- * danach wird der Leihschein statt der Ausgabeliste gedruckt.
+ * Leihe (selten): Schalter „Leihe“ – ein Entleiher für alle Zeilen, Rückgabedatum ist Pflicht, eigener
+ * Nummernkreis. Gedruckt wird die normale Materialausgabeliste (`?leihe=1` öffnet mit Leihe).
  *
  * Vormerken: Liegt „Ausgabe am“ in der Zukunft, wird nicht gebucht, sondern vorgemerkt. Das Material
  * bleibt bis dahin verfügbar. `?vormerkung=ID` gibt eine Vormerkung aus (Geräte zur Bestätigung
@@ -18,15 +19,15 @@ import { sheetNumberFor } from '../../shared/issueSheet';
 import { addDays } from '../../shared/recurrence';
 import type { AccessoryType, Issue, IssueKind, Material, MaterialDetail, Reservation, ScanLookup } from '../../shared/types';
 import { AccessoryPicker, type AccessoryOption } from '../components/AccessoryPicker';
-import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
 import { MaterialSearch } from '../components/MaterialSearch';
-import { confirmDialog } from '../components/Modal';
+import { confirmDialog, Modal } from '../components/Modal';
 import { SheetGrid, type GridChange, type GridRow } from '../components/SheetGrid';
+import { ReturnPanel, useReturns } from '../components/ReturnPanel';
 import { useToast } from '../components/Toast';
 import { availability } from '../domain/availability';
-import { confirmReserved, editTarget, handoverTarget, reservedText, reservedTitle } from '../domain/reservations';
+import { confirmReserved, reservedText, reservedTitle } from '../domain/reservations';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
 import { formatDate, formatQuantity, todayIso } from '../lib/format';
@@ -105,15 +106,24 @@ export function parseQuantity(value: string): number | null {
   return value.trim() !== '' && Number.isFinite(n) && n > 0 ? Math.round(n * 1000) / 1000 : null;
 }
 
-export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
+export function IssuePage() {
   const [params] = useSearchParams();
   const reservationId = Number(params.get('vormerkung')) || null;
   const edit = reservationId !== null && params.get('aendern') === '1';
+  const loanParam = params.get('leihe') === '1';
   // neu aufbauen, wenn eine andere Vormerkung geöffnet wird
-  return <IssueForm key={`${reservationId ?? 'neu'}-${edit ? 'aendern' : 'ausgeben'}`} kind={kind} reservationId={reservationId} edit={edit} />;
+  return (
+    <IssueForm
+      key={`${reservationId ?? 'neu'}-${edit ? 'aendern' : 'ausgeben'}-${loanParam ? 'leihe' : 'mal'}`}
+      initialKind={loanParam ? 'loan' : 'issue'}
+      reservationId={reservationId}
+      edit={edit}
+    />
+  );
 }
 
-function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservationId: number | null; edit: boolean }) {
+function IssueForm({ initialKind, reservationId, edit }: { initialKind: IssueKind; reservationId: number | null; edit: boolean }) {
+  const [kind, setKind] = useState<IssueKind>(initialKind);
   const loan = kind === 'loan';
   const { meta } = useSession();
   const staff = useCan('staff');
@@ -124,8 +134,9 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
   const { data: recipients } = useApi<string[]>('/recipients');
   const today = todayIso();
   const loanDays = meta.settings.defaultLoanDays ?? 14;
+  const issueDueDays = (meta.settings.issueDueWeeks ?? 6) * 7;
   // MAL: nach der Frist (Vorgabe 6 Wochen) neu unterschreiben; Leihe: Standard-Leihdauer
-  const dueDays = loan ? loanDays : (meta.settings.issueDueWeeks ?? 6) * 7;
+  const dueDays = loan ? loanDays : issueDueDays;
   const [cart, setCart] = useState<CartLine[]>([]);
   const [unitName, setUnitName] = useState(meta.settings.issueSheet.unitName);
   const [borrower, setBorrower] = useState('');
@@ -138,6 +149,11 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Issue | null>(null);
   const [doneReservation, setDoneReservation] = useState<Reservation | null>(null);
+  // zusammen mit der Ausgabe zurückgenommen (für die Erfolgsmeldung)
+  const [returnedCount, setReturnedCount] = useState(0);
+  // Mengenartikel teils im Lager, teils ausgegeben: ausgeben oder zurücknehmen?
+  const [direction, setDirection] = useState<Material | null>(null);
+  const returns = useReturns();
   const [reservation, setReservation] = useState<Reservation | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // erzwingt nach einer ungültigen Eingabe das Zurücksetzen der Zellen
@@ -183,6 +199,8 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
 
   const addMaterial = (m: Material, silent = false) => {
     const a = availability(m);
+    // was gerade zurückgenommen wird, steht danach wieder zur Verfügung
+    const available = a.available + returns.returningQty(m.id);
     const current = cartRef.current;
     const planned = current.filter((l) => l.material.id === m.id).reduce((sum, l) => sum + l.quantity, 0);
     const last = [...current].reverse().find((l) => l.material.id === m.id);
@@ -194,7 +212,7 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
       if (own) return accept(current.map((l) => (l.key === own.key ? { ...l, material: m, confirmed: true } : l)), silent);
       // Anderes Gerät derselben Kategorie: ersetzt ein noch nicht gescanntes (Empfänger und Zubehör bleiben)
       const target =
-        m.kind === 'single' && !last && a.available > 0 && m.categoryId !== null
+        m.kind === 'single' && !last && available > 0 && m.categoryId !== null
           ? current.find((l) => l.reserved && !l.confirmed && l.material.kind === 'single' && l.material.categoryId === m.categoryId)
           : undefined;
       if (target) {
@@ -216,7 +234,7 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
       return accept(last ? current.map((l) => (l.key === last.key ? { ...l, quantity: l.quantity + 1 } : l)) : [...current, newLine(m)], silent);
     }
 
-    if (consumableLoan || a.available <= 0 || (m.kind === 'single' && last) || planned + 1 > a.available) {
+    if (consumableLoan || available <= 0 || (m.kind === 'single' && last) || planned + 1 > available) {
       const msg =
         m.kind === 'single' && last
           ? `${materialIdent(m)} ist bereits in der Liste.`
@@ -232,12 +250,42 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
     accept(last ? current.map((l) => (l.key === last.key ? { ...l, quantity: l.quantity + 1 } : l)) : [...current, newLine(m)], silent);
   };
 
-  // Material aus der Adresse (z. B. „Ausgeben“ auf der Materialseite)
+  /** Bereits in der Rücknahme: Hinweis statt einer zweiten Zeile. */
+  const alreadyReturning = (m: Material, silent: boolean) => {
+    returns.setLastError(`${materialIdent(m)} ist bereits in der Rücknahme${m.kind === 'bulk' ? ' – die Menge lässt sich dort ändern' : ''}.`);
+    if (settings.beep && !silent) beep('error');
+  };
+
+  /**
+   * Der Scan entscheidet: Material im Lager → Ausgabeliste, ausgegebenes Material → Rücknahme.
+   * Beim Vormerken kommt alles in die Vormerkung (das Material muss erst am Ausgabetag da sein).
+   */
+  const routeMaterial = async (m: Material, silent = false) => {
+    if (reserving) return addMaterial(m, silent);
+    const out = m.issuedQty > 0 && !m.consumable;
+    if (!out) return addMaterial(m, silent);
+    if (m.kind === 'single') {
+      // vorgemerktes Gerät ist noch draußen: zurücknehmen und gleich wieder ausgeben
+      if (mode === 'handover' && cartRef.current.some((l) => l.material.id === m.id && l.reserved && !l.confirmed)) {
+        if (!returns.has(m.id)) await returns.addMaterial(m.id, true);
+        return addMaterial(m, silent);
+      }
+      if (returns.has(m.id)) return alreadyReturning(m, silent);
+      return returns.addMaterial(m.id, silent);
+    }
+    // Mengenartikel: weiter scannen erhöht die Menge dort, wo er schon steht
+    if (cartRef.current.some((l) => l.material.id === m.id)) return addMaterial(m, silent);
+    if (returns.has(m.id)) return alreadyReturning(m, silent);
+    if (availability(m).available <= 0) return returns.addMaterial(m.id, silent);
+    setDirection(m);
+  };
+
+  // Material aus der Adresse („Ausgeben“ bzw. „Rücknahme“ auf der Materialseite)
   useEffect(() => {
     const id = params.get('material');
     if (!id) return;
     apiGet<MaterialDetail>(`/materials/${id}`)
-      .then((d) => addMaterial(d.material, true))
+      .then((d) => routeMaterial(d.material, true))
       .catch(() => undefined);
   }, []); // eslint-disable-line
 
@@ -249,10 +297,8 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
       try {
         const r = await apiGet<Reservation>(`/reservations/${reservationId}`);
         if (cancelled) return;
-        if (r.kind !== kind) {
-          navigate(edit ? editTarget(r) : handoverTarget(r), { replace: true });
-          return;
-        }
+        const isLoan = r.kind === 'loan';
+        setKind(r.kind);
         if (r.status !== 'open') {
           setLoadError(`Die Vormerkung ${r.number} ist ${r.status === 'issued' ? `schon ausgegeben (${r.issueNumber || 'Ausgabe'})` : 'storniert'}.`);
           return;
@@ -285,12 +331,12 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
         setUnitName(r.unitName);
         setPurpose(r.purpose);
         setNote(r.note);
-        if (loan) setBorrower(r.lines[0]?.recipient || r.recipients);
+        if (isLoan) setBorrower(r.lines[0]?.recipient || r.recipients);
         if (edit) {
           setPlannedDate(r.plannedDate);
           setDueAt(r.returnDate ?? '');
         } else {
-          setDueAt(loan ? (r.returnDate && r.returnDate >= todayIso() ? r.returnDate : todayIso(loanDays)) : todayIso(dueDays));
+          setDueAt(isLoan ? (r.returnDate && r.returnDate >= todayIso() ? r.returnDate : todayIso(loanDays)) : todayIso(issueDueDays));
         }
         update(lines);
       } catch (err) {
@@ -313,7 +359,7 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
       const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(scan.raw)}`);
       if (r.kind === 'material') {
         if (r.via === 'old-code') toast(`Achtung: alter QR-Code von ${materialIdent(r.material)} – bitte neues Etikett drucken.`, 'warn');
-        addMaterial(r.material);
+        await routeMaterial(r.material);
       } else {
         if (settings.beep) beep('error');
         setLastError(`Unbekannter Code: ${scan.raw}`);
@@ -372,6 +418,19 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
     update(cartRef.current.map((l) => ({ ...l, sheetDate: date > today || edit ? date : todayIso() })));
   };
 
+  /** Schalter „Leihe“: Entleiher und Rückgabedatum statt Frist zum neu Unterschreiben. */
+  const toggleLoan = (on: boolean) => {
+    if (on) {
+      const consumables = cartRef.current.filter((l) => l.material.consumable);
+      if (consumables.length) {
+        toast(`Verbrauchsmaterial kann nicht verliehen werden: ${consumables.map((l) => materialIdent(l.material)).join(', ')}. Bitte zuerst aus der Liste entfernen.`, 'error');
+        return;
+      }
+    }
+    setKind(on ? 'loan' : 'issue');
+    setDueAt(on ? addDays(reserving ? plannedDate : today, loanDays) : reserving ? '' : todayIso(issueDueDays));
+  };
+
   const linesPayload = () =>
     cartRef.current.map((l) => ({
       materialId: l.material.id,
@@ -393,8 +452,35 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
   };
 
   const submit = async () => {
+    const issuing = cartRef.current.length > 0;
+    const returning = returns.ref.current.length > 0;
+    if (!issuing && !returning) return;
     setBusy(true);
     try {
+      // erst alle Rückfragen, dann buchen: Rücknahme zuerst, damit Zurückgenommenes wieder raus kann
+      if (issuing && !reserving) {
+        if (mode === 'handover') {
+          const open = cartRef.current.filter((l) => l.reserved && !l.confirmed);
+          if (
+            open.length &&
+            !confirmDialog(
+              `${open.length === 1 ? 'Ein vorgemerktes Gerät wurde' : `${open.length} vorgemerkte Geräte wurden`} nicht gescannt: ${open
+                .slice(0, 10)
+                .map((l) => materialIdent(l.material))
+                .join(', ')}.\n\nTrotzdem so ausgeben?`,
+            )
+          )
+            return;
+        }
+        const items = cartRef.current.map((l) => ({ materialId: l.material.id, quantity: l.quantity }));
+        if (!(await confirmReserved(items, dueAt || null, reservation?.id ?? null))) return;
+      }
+      if (returning) {
+        const back = await returns.book();
+        if (!back) return;
+        setReturnedCount(back.returned);
+      } else setReturnedCount(0);
+      if (!issuing) return;
       if (reserving) {
         const body = { kind, plannedDate, returnDate: dueAt || null, unitName, purpose, note, lines: linesPayload() };
         if (edit && reservation) {
@@ -409,21 +495,6 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
         }
         return;
       }
-      if (mode === 'handover') {
-        const open = cartRef.current.filter((l) => l.reserved && !l.confirmed);
-        if (
-          open.length &&
-          !confirmDialog(
-            `${open.length === 1 ? 'Ein vorgemerktes Gerät wurde' : `${open.length} vorgemerkte Geräte wurden`} nicht gescannt: ${open
-              .slice(0, 10)
-              .map((l) => materialIdent(l.material))
-              .join(', ')}.\n\nTrotzdem so ausgeben?`,
-          )
-        )
-          return;
-      }
-      const items = cartRef.current.map((l) => ({ materialId: l.material.id, quantity: l.quantity }));
-      if (!(await confirmReserved(items, dueAt || null, reservation?.id ?? null))) return;
       const issue = await apiPost<Issue>('/issues', {
         kind,
         unitName,
@@ -437,6 +508,11 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
       setDone(issue);
       resetForm();
       toast(`${loan ? 'Leihe' : 'Ausgabe'} ${issue.number} gebucht.`);
+      // Leihen sind selten: danach wieder normale Ausgabe
+      if (loan && !reservation) {
+        setKind('issue');
+        setDueAt(todayIso(issueDueDays));
+      }
     } catch (err) {
       toast(errorText(err), 'error');
     } finally {
@@ -444,7 +520,7 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
     }
   };
 
-  if (!staff) return <div className="page"><p className="error-box">Für {loan ? 'das Verleihen' : 'die Ausgabe'} fehlt die Berechtigung.</p></div>;
+  if (!staff) return <div className="page"><p className="error-box">Für Ausgabe und Rücknahme fehlt die Berechtigung.</p></div>;
 
   if (loadError) {
     return (
@@ -454,8 +530,8 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
           <Link to={reservationId ? `/vormerkungen/${reservationId}` : '/vormerkungen'} className="btn">
             Zur Vormerkung
           </Link>
-          <Link to={loan ? '/leihe' : '/ausgabe'} className="btn">
-            {loan ? 'Material verleihen' : 'Material ausgeben'}
+          <Link to="/ausgabe" className="btn">
+            Ausgabe & Rücknahme
           </Link>
         </div>
       </div>
@@ -463,6 +539,7 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
   }
 
   if (done) {
+    const doneLoan = done.kind === 'loan';
     return (
       <div className="page narrow">
         <div className="card success-card">
@@ -470,7 +547,7 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
             <Icon name="check" size={34} />
           </div>
           <h1>
-            {loan ? 'Leihe' : 'Ausgabe'} {done.number} gebucht
+            {doneLoan ? 'Leihe' : 'Ausgabe'} {done.number} gebucht
           </h1>
           <p>
             {done.lines.length} {done.lines.length === 1 ? 'Zeile' : 'Zeilen'}
@@ -480,21 +557,35 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
                 an <strong>{done.recipients}</strong>
               </>
             )}
-            {done.dueAt && <> · {loan ? 'Rückgabe' : 'neu unterschreiben'} bis {formatDate(done.dueAt)}</>}
+            {done.dueAt && <> · {doneLoan ? 'Rückgabe' : 'neu unterschreiben'} bis {formatDate(done.dueAt)}</>}
             {reservation && <> · aus Vormerkung {reservation.number}</>}
           </p>
+          {returnedCount > 0 && (
+            <p className="small">
+              <Icon name="return" size={14} /> Außerdem {returnedCount} {returnedCount === 1 ? 'Position' : 'Positionen'} zurückgenommen.
+            </p>
+          )}
           <div className="row center">
             <Link to={`/ausgaben/${done.id}?drucken=1`} className="btn btn-primary btn-lg">
-              <Icon name="printer" /> {loan ? 'Leihschein drucken' : 'Ausgabeliste drucken'}
+              <Icon name="printer" /> Ausgabeliste drucken
             </Link>
-            <button type="button" className="btn btn-lg" onClick={() => (reservationId ? navigate(loan ? '/leihe' : '/ausgabe') : setDone(null))}>
-              <Icon name="plus" /> {loan ? 'Nächste Leihe' : 'Nächste Ausgabe'}
+            <button
+              type="button"
+              className="btn btn-lg"
+              onClick={() => {
+                if (reservationId) navigate('/ausgabe');
+                else {
+                  setDone(null);
+                  setReturnedCount(0);
+                }
+              }}
+            >
+              <Icon name="plus" /> Weiter scannen
             </button>
           </div>
           <p className="muted small">
-            {loan
-              ? 'Der Leihschein wird ausgedruckt und vom Entleiher unterschrieben. Korrekturen sind auf der Seite der Leihe jederzeit möglich.'
-              : 'Die Ausgabeliste wird ausgedruckt und von den Empfängern unterschrieben. Korrekturen sind auf der Seite der Ausgabe jederzeit möglich.'}
+            Die Ausgabeliste wird ausgedruckt und von {doneLoan ? 'dem Entleiher' : 'den Empfängern'} unterschrieben. Korrekturen sind auf der Seite der{' '}
+            {doneLoan ? 'Leihe' : 'Ausgabe'} jederzeit möglich.
           </p>
         </div>
       </div>
@@ -518,20 +609,32 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
                 für <strong>{r.recipients}</strong>
               </>
             )}{' '}
-            · {loan ? 'Leihe ab' : 'Ausgabe am'} <strong>{formatDate(r.plannedDate)}</strong>
+            · {r.kind === 'loan' ? 'Leihe ab' : 'Ausgabe am'} <strong>{formatDate(r.plannedDate)}</strong>
             {r.returnDate && <> · zurück bis {formatDate(r.returnDate)}</>}
           </p>
           <div className="row center">
             <Link to={`/vormerkungen/${r.id}`} className="btn btn-primary btn-lg">
               <Icon name="bookmark" /> Vormerkung ansehen
             </Link>
-            <button type="button" className="btn btn-lg" onClick={() => setDoneReservation(null)}>
+            <button
+              type="button"
+              className="btn btn-lg"
+              onClick={() => {
+                setDoneReservation(null);
+                setReturnedCount(0);
+              }}
+            >
               <Icon name="plus" /> Weitere Vormerkung
             </button>
           </div>
+          {returnedCount > 0 && (
+            <p className="small">
+              <Icon name="return" size={14} /> Außerdem {returnedCount} {returnedCount === 1 ? 'Position' : 'Positionen'} zurückgenommen.
+            </p>
+          )}
           <p className="muted small">
             Das Material bleibt bis dahin verfügbar und ist als vorgemerkt gekennzeichnet. Die Vormerkung steht im Kalender. Am Ausgabetag über „Jetzt ausgeben“ die{' '}
-            {loan ? 'Leihe' : 'Ausgabeliste'} buchen.
+            {r.kind === 'loan' ? 'Leihe' : 'Ausgabe'} buchen.
           </p>
         </div>
       </div>
@@ -613,7 +716,9 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
     };
   });
   const withoutRecipient = cart.filter((l) => !l.recipient.trim()).length;
-  const missing = loan ? [!borrower.trim() && 'Entleiher', !dueAt && 'Rückgabedatum'].filter(Boolean).join(' und ') : '';
+  const issuing = cart.length > 0;
+  const returningCount = returns.entries.length;
+  const missing = loan && issuing ? [!borrower.trim() && 'Entleiher', !dueAt && 'Rückgabedatum'].filter(Boolean).join(' und ') : '';
   const what = loan ? 'Leihe' : 'Ausgabe';
   const title =
     mode === 'reserve'
@@ -622,20 +727,39 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
         ? `Vormerkung ${reservation?.number ?? ''} ändern`
         : mode === 'handover'
           ? `Vormerkung ${reservation?.number ?? ''} ausgeben`
-          : loan
-            ? 'Material verleihen'
-            : 'Material ausgeben';
+          : 'Ausgabe & Rücknahme';
   const subtitle =
     mode === 'reserve' || mode === 'edit'
       ? `Das Material wird für den ${formatDate(plannedDate)} vorgemerkt und bleibt bis dahin verfügbar. Gebucht wird erst bei der Ausgabe.`
       : mode === 'handover'
-        ? `Geräte zur Bestätigung scannen und ${loan ? 'die Leihe' : 'die Ausgabe'} buchen – danach ${loan ? 'den Leihschein' : 'die Ausgabeliste'} drucken.`
-        : loan
-          ? 'Entleiher und Rückgabedatum eintragen, Material scannen, Leihe buchen – danach Leihschein drucken. Für einen späteren Tag: „Leihe ab“ ändern, dann wird vorgemerkt.'
-          : 'Material scannen, Empfänger eintragen, Ausgabe buchen – danach Ausgabeliste drucken. Für einen späteren Tag: „Ausgabe am“ ändern, dann wird vorgemerkt.';
+        ? `Geräte zur Bestätigung scannen und ${loan ? 'die Leihe' : 'die Ausgabe'} buchen – danach die Ausgabeliste drucken.`
+        : 'Einfach scannen: Material im Lager kommt auf die Ausgabeliste, ausgegebenes Material in die Rücknahme. „Buchen“ bucht beides. Für einen späteren Tag „Ausgabe am“ ändern, dann wird vorgemerkt.';
+  const submitLabel =
+    mode === 'edit'
+      ? 'Vormerkung speichern'
+      : reserving
+        ? returningCount && issuing
+          ? 'Rücknahme buchen und vormerken'
+          : issuing
+            ? 'Vormerken'
+            : 'Rücknahme buchen'
+        : returningCount && issuing
+          ? `Rücknahme und ${what} buchen`
+          : issuing
+            ? `${what} buchen`
+            : returningCount
+              ? 'Rücknahme buchen'
+              : 'Buchen';
+  const summary = [
+    issuing && `${cart.length} ${cart.length === 1 ? 'Zeile' : 'Zeilen'} ${reserving ? 'vormerken' : loan ? 'verleihen' : 'ausgeben'}`,
+    returningCount > 0 && `${returningCount} zurück`,
+    mode === 'handover' && reservedLines.length > 0 && `${confirmedCount} von ${reservedLines.length} vorgemerkten gescannt`,
+    !loan && issuing && withoutRecipient > 0 && `${withoutRecipient} ohne Empfänger (bleibt für Handeintrag leer)`,
+    missing && `Bitte ${missing} angeben.`,
+  ].filter(Boolean);
 
   return (
-    <div className="page">
+    <div className="page counter-page">
       <PageHeader
         title={title}
         subtitle={subtitle}
@@ -666,8 +790,19 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
           </span>
         </div>
       )}
-      <section className="card issue-head">
-        <div className="form-grid">
+
+      <section className="card issue-sheet-card" aria-label="Ausgabe">
+        <div className="step-head">
+          <h2>
+            <Icon name="issue" size={18} /> {reserving ? 'Vormerkung' : 'Ausgabe'}
+            {loan && <span className="badge badge-loan">Leihe</span>}
+          </h2>
+          <label className={`check small loan-switch${mode === 'edit' || mode === 'handover' ? ' disabled' : ''}`} title="Für Material, das an eine andere Einheit verliehen wird">
+            <input type="checkbox" checked={loan} disabled={mode === 'edit' || mode === 'handover'} onChange={(e) => toggleLoan(e.target.checked)} />
+            <span>Leihe (Entleiher und Rückgabedatum)</span>
+          </label>
+        </div>
+        <div className="form-grid issue-fields">
           {mode !== 'handover' && (
             <label className="field">
               <span>{loan ? 'Leihe ab' : 'Ausgabe am'}</span>
@@ -693,8 +828,8 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
             </label>
           )}
           <label className="field">
-            <span>{loan ? 'Verleihende Einheit' : 'Einheit/Teileinheit'}</span>
-            <input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder={loan ? 'steht auf dem Leihschein' : 'steht oben auf der Ausgabeliste'} />
+            <span>Einheit/Teileinheit</span>
+            <input value={unitName} onChange={(e) => setUnitName(e.target.value)} placeholder="steht oben auf der Ausgabeliste" />
           </label>
           <label className="field">
             <span>Zweck / Einsatz</span>
@@ -709,22 +844,19 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
             <input value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
         </div>
-      </section>
 
-      <section className="card issue-sheet-card">
-        <div className="step-head">
-          <h2>{loan ? 'Leihschein' : 'Ausgabeliste'}</h2>
+        <div className="sheet-search">
+          <MaterialSearch placeholder="Material über Nummer / Bezeichnung suchen und auf die Liste setzen" onPick={(m) => addMaterial(m, true)} />
           <span className="scan-hint">
             <Icon name="scan" size={16} /> QR-Code scannen
           </span>
         </div>
-        <MaterialSearch placeholder="… oder Material über Nummer / Bezeichnung suchen" onPick={(m) => addMaterial(m, true)} />
         {lastError && <p className="error-box small">{lastError}</p>}
         {cart.length === 0 ? (
-          <Empty
-            title="Noch kein Material"
-            text={`QR-Code eines Materials scannen oder oben suchen. Menge, Bezeichnung, Versorgungsnummer und Datum werden automatisch eingetragen.${loan ? ' Verbrauchsmaterial kann nicht verliehen werden.' : ''}`}
-          />
+          <p className="muted small empty-hint">
+            Noch kein Material auf der Liste. QR-Code eines Materials im Lager scannen oder oben suchen – Menge, Bezeichnung, Versorgungsnummer und Datum werden automatisch
+            eingetragen.{loan ? ' Verbrauchsmaterial kann nicht verliehen werden.' : ''}
+          </p>
         ) : (
           <>
             <SheetGrid
@@ -761,18 +893,62 @@ function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservation
             </p>
           </>
         )}
-        <div className="issue-submit">
-          <div className="muted small">
-            {cart.length} {cart.length === 1 ? 'Zeile' : 'Zeilen'}
-            {mode === 'handover' && reservedLines.length > 0 && ` · ${confirmedCount} von ${reservedLines.length} vorgemerkten gescannt`}
-            {!loan && cart.length > 0 && withoutRecipient > 0 && ` · ${withoutRecipient} ohne Empfänger (bleibt für Handeintrag leer)`}
-            {loan && missing && ` · Bitte ${missing} angeben.`}
-          </div>
-          <button type="button" className="btn btn-primary btn-lg" disabled={busy || cart.length === 0 || Boolean(missing)} onClick={() => void submit()}>
-            <Icon name={reserving ? 'bookmark' : 'check'} /> {mode === 'edit' ? 'Vormerkung speichern' : mode === 'reserve' ? 'Vormerken' : loan ? 'Leihe buchen' : 'Ausgabe buchen'}
-          </button>
-        </div>
       </section>
+
+      {mode !== 'edit' && (!reserving || returningCount > 0) && <ReturnPanel returns={returns} initialSearch={params.get('suche') ?? ''} />}
+
+      <div className="card submit-bar">
+        <div className="muted small">{summary.length ? summary.join(' · ') : 'Noch nichts gescannt.'}</div>
+        <button
+          type="button"
+          className="btn btn-primary btn-lg"
+          disabled={busy || returns.busy || (!issuing && !returningCount) || Boolean(missing) || !returns.valid}
+          onClick={() => void submit()}
+        >
+          <Icon name={reserving && issuing ? 'bookmark' : 'check'} /> {submitLabel}
+        </button>
+      </div>
+
+      {direction && (
+        <Modal title={`${materialIdent(direction)} „${direction.name}“`} onClose={() => setDirection(null)}>
+          <p>
+            Davon sind {formatQuantity(availability(direction).available)} {direction.unit} im Lager und {formatQuantity(direction.issuedQty)} {direction.unit} ausgegeben. Soll
+            ausgegeben oder zurückgenommen werden?
+          </p>
+          <div className="choice-list">
+            <button
+              type="button"
+              className="choice"
+              onClick={() => {
+                const m = direction;
+                setDirection(null);
+                addMaterial(m, true);
+              }}
+            >
+              <Icon name="issue" />
+              <span>
+                <strong>Ausgeben</strong>
+                <small>auf die Ausgabeliste setzen</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="choice"
+              onClick={() => {
+                const m = direction;
+                setDirection(null);
+                void returns.addMaterial(m.id, true);
+              }}
+            >
+              <Icon name="return" />
+              <span>
+                <strong>Zurücknehmen</strong>
+                <small>in die Rücknahme übernehmen</small>
+              </span>
+            </button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

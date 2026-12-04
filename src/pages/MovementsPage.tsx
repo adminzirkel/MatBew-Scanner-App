@@ -3,6 +3,7 @@ import { MOVEMENT_LABELS, type Movement, type MovementType } from '../../shared/
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
+import { OverviewTabs } from '../components/OverviewTabs';
 import { useToast } from '../components/Toast';
 import { apiGet, errorText, useApi } from '../lib/api';
 import { saveTextFile } from '../lib/files';
@@ -49,6 +50,7 @@ export function MovementsPage() {
 
   return (
     <div className="page">
+      <OverviewTabs />
       <PageHeader
         title="Bewegungen"
         subtitle="Lückenloses Protokoll aller Ausgaben, Rücknahmen und Bestandsänderungen."

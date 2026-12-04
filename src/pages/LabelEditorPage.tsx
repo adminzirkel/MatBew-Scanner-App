@@ -446,7 +446,7 @@ export function LabelEditorPage() {
     <div className="editor">
       <div className="editor-top">
         <Link
-          to="/etiketten"
+          to="/einstellungen/etiketten"
           className="back-link"
           onClick={(e) => {
             if (dirty && !window.confirm('Ungespeicherte Änderungen verwerfen?')) e.preventDefault();

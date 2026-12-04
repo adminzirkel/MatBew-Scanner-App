@@ -17,6 +17,7 @@ import { useCan, useSession } from '../lib/session';
 const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: '', label: 'Alle Zustände' },
   { value: 'available', label: 'Verfügbar' },
+  { value: 'out', label: 'Ausgegeben oder verliehen' },
   { value: 'issued', label: 'Ausgegeben (MAL)' },
   { value: 'loan', label: 'Leihe' },
   { value: 'reserved', label: 'Vorgemerkt' },
