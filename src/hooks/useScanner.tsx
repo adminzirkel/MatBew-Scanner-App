@@ -9,6 +9,8 @@
  *      sonst an die aktuelle Seite.
  * 2. **Serieller Modus (COM-Port)** – Bluetooth-SPP oder USB-Seriell. Über Web Serial, der Port wird
  *    einmal ausgewählt und nach einem Neustart automatisch wieder verbunden.
+ * 3. **Kamera (Webcam)** – QR- und Strichcodes im Kamerabild (components/CameraPanel.tsx). Das
+ *    Kamerafenster bleibt beim Seitenwechsel offen, Scans gehen denselben Weg wie vom Handscanner.
  *
  * Seiten melden sich mit useScanHandler() an; die zuletzt angemeldete (aktive) Seite bekommt die Scans.
  */
@@ -16,7 +18,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { KeyboardScanDetector, SCANNER_MAX_GAP_MS, isCompleteAppCode, type ScannerSpeed } from '../domain/keyboardScan';
 import { getDesktop, type SerialPortChoice } from '../lib/desktop';
 
-export type ScanSource = 'keyboard' | 'serial' | 'manual';
+export type ScanSource = 'keyboard' | 'serial' | 'camera' | 'manual';
 
 export interface ScanEvent {
   raw: string;
@@ -31,6 +33,10 @@ export interface ScannerSettings {
   serial: boolean;
   baudRate: number;
   beep: boolean;
+  /** Gewählte Kamera (deviceId), null = Standardkamera. */
+  cameraId: string | null;
+  /** Kamerabild spiegeln (angenehmer bei Kameras, die zum Benutzer zeigen). */
+  cameraMirror: boolean;
 }
 
 export type SerialState = 'off' | 'unsupported' | 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -50,12 +56,15 @@ interface ScannerContextValue {
   /** Auswahl eines seriellen Ports (vom Programm angefragt). */
   portChoice: SerialPortChoice[] | null;
   choosePort: (portId: string | null) => void;
+  /** Kamerafenster geöffnet. */
+  cameraOpen: boolean;
+  setCameraOpen: (open: boolean) => void;
 }
 
 export type ScanHandler = (scan: ScanEvent) => void;
 
 const SETTINGS_KEY = 'matbew-scanner';
-const DEFAULT_SETTINGS: ScannerSettings = { keyboard: true, speed: 'fast', serial: false, baudRate: 9600, beep: true };
+const DEFAULT_SETTINGS: ScannerSettings = { keyboard: true, speed: 'fast', serial: false, baudRate: 9600, beep: true, cameraId: null, cameraMirror: false };
 
 function loadSettings(): ScannerSettings {
   try {
@@ -184,6 +193,7 @@ export function ScannerProvider({ children }: { children: ReactNode }) {
   const [serialPortName, setSerialPortName] = useState<string | null>(null);
   const [serialError, setSerialError] = useState<string | null>(null);
   const [portChoice, setPortChoice] = useState<SerialPortChoice[] | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const handlers = useRef<ScanHandler[]>([]);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -405,8 +415,10 @@ export function ScannerProvider({ children }: { children: ReactNode }) {
       register,
       portChoice,
       choosePort,
+      cameraOpen,
+      setCameraOpen,
     }),
-    [settings, updateSettings, serialState, serialPortName, serialError, connectSerial, forgetSerial, lastScan, emit, register, portChoice, choosePort],
+    [settings, updateSettings, serialState, serialPortName, serialError, connectSerial, forgetSerial, lastScan, emit, register, portChoice, choosePort, cameraOpen],
   );
 
   return <ScannerContext.Provider value={value}>{children}</ScannerContext.Provider>;

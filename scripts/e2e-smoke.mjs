@@ -3,23 +3,50 @@
  * Datenserver (frische Testdaten) + Vite-Vorschau des Builds starten, dann die wichtigsten Abläufe
  * durchklicken – Einrichtung, Material anlegen, Ausgabe per Scanner-Eingabe, Ausgabeliste,
  * Rücknahme, CSV-Import, Inventur, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
+ * Die Webcam ersetzt eine Videodatei mit dem QR-Code eines Materials (Chromium „fake capture“).
  *
  *   npm run build && npm run e2e
  *   E2E_SHOTS=<Ordner> legt die Bildschirmfotos woanders ab (Standard: .e2e/).
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+const QRCode = require('qrcode');
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const shots = path.resolve(process.env.E2E_SHOTS ?? path.join(root, '.e2e'));
 mkdirSync(shots, { recursive: true });
+// Fotos und PDFs eines früheren Laufs entfernen (die Nummern ändern sich mit neuen Schritten)
+for (const f of readdirSync(shots)) if (/\.(png|pdf)$/.test(f)) rmSync(path.join(shots, f));
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'matbew-e2e-'));
+const cameraVideo = path.join(dataDir, 'kamera.y4m');
+
+/**
+ * Videodatei für die simulierte Webcam (Y4M, 640×480): QR-Code mittig, dunkel auf hell.
+ * Chromium liest die Datei erst, wenn die Kamera geöffnet wird.
+ */
+function writeCameraVideo(text) {
+  const W = 640;
+  const H = 480;
+  const qr = QRCode.create(text, { errorCorrectionLevel: 'M' });
+  const n = qr.modules.size;
+  const scale = Math.floor(260 / n);
+  const x0 = Math.floor((W - n * scale) / 2);
+  const y0 = Math.floor((H - n * scale) / 2);
+  const y = Buffer.alloc(W * H, 225);
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++)
+      if (qr.modules.get(r, c))
+        for (let dy = 0; dy < scale; dy++) y.fill(20, (y0 + r * scale + dy) * W + x0 + c * scale, (y0 + r * scale + dy) * W + x0 + (c + 1) * scale);
+  const chroma = Buffer.alloc((W / 2) * (H / 2) * 2, 128);
+  const frame = Buffer.concat([Buffer.from('FRAME\n'), y, chroma]);
+  writeFileSync(cameraVideo, Buffer.concat([Buffer.from(`YUV4MPEG2 W${W} H${H} F10:1 Ip A1:1 C420jpeg\n`), frame, frame]));
+}
 const API_PORT = 47911;
 const WEB_PORT = 4179;
 const BASE = `http://127.0.0.1:${WEB_PORT}/`;
@@ -77,8 +104,11 @@ async function main() {
   await waitFor(BASE);
   log('Server bereit, starte Browser');
 
-  browser = await chromium.launch();
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE' });
+  writeCameraVideo('kein Code');
+  browser = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${cameraVideo}`],
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE', permissions: ['camera'] });
   await context.addInitScript(() => {
     window.__printed = 0;
     window.print = () => {
@@ -426,6 +456,26 @@ async function main() {
   await page.goto(`${BASE}#/ausgaben?art=loan`);
   await page.locator('.table').getByText('Hptm Leihmann').waitFor();
   if (await page.locator('.table').getByText('StUffz Beispiel').count()) throw new Error('Filter Leihen zeigt auch Ausgaben');
+
+  // ------------------------------------------------------------ Scannen per Webcam
+  log('Webcam');
+  writeCameraVideo(`MB1.${drill.code}`);
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.getByRole('button', { name: 'Mit Kamera scannen' }).click();
+  const cameraPanel = page.getByRole('dialog', { name: 'Kamera-Scanner' });
+  await cameraPanel.getByText(`Erkannt: MB1.${drill.code}`).waitFor({ timeout: 20000 });
+  if ((await page.getByLabel('Artikelbezeichnung Zeile 1').inputValue()) !== 'Akkuschrauber 18 V') throw new Error('Kamera-Scan hat das Material nicht übernommen');
+  // derselbe Code vor der Kamera wird nicht mehrfach gemeldet
+  await page.waitForTimeout(1500);
+  if ((await page.locator('.sheet-grid tbody tr').count()) !== 1) throw new Error('Kamera-Scan wurde mehrfach gemeldet');
+  await shot(page, 'webcam-ausgabe');
+  // Kamera bleibt beim Seitenwechsel offen
+  await page.goto(`${BASE}#/einstellungen/scanner`);
+  await page.getByRole('heading', { name: 'Webcam (Kamera)' }).waitFor();
+  await cameraPanel.waitFor();
+  await page.getByRole('button', { name: 'Kamera schließen' }).first().click();
+  await cameraPanel.waitFor({ state: 'detached' });
 
   // ------------------------------------------------------------ Zustände und Kommentar
   log('Zustände und Kommentar');

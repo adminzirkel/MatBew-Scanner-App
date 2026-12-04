@@ -1,11 +1,14 @@
 import { materialIdent } from '../../../shared/materialInfo';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { normalizeScan, parseMaterialCode, formatCode } from '../../../shared/qrCode';
 import type { ScanLookup } from '../../../shared/types';
+import { listCameras } from '../../components/CameraPanel';
 import { Icon } from '../../components/Icons';
 import { apiGet } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { beep, useScanHandler, useScanner, type ScanEvent } from '../../hooks/useScanner';
+
+const SOURCE_LABELS: Record<ScanEvent['source'], string> = { keyboard: 'Tastatur-Modus', serial: 'COM-Port', camera: 'Kamera', manual: 'manuell' };
 
 const SERIAL_STATE: Record<string, { label: string; tone: string }> = {
   off: { label: 'Aus', tone: 'muted' },
@@ -17,8 +20,13 @@ const SERIAL_STATE: Record<string, { label: string; tone: string }> = {
 };
 
 export function ScannerSettings() {
-  const { settings, updateSettings, serialState, serialPortName, serialError, connectSerial, forgetSerial } = useScanner();
+  const { settings, updateSettings, serialState, serialPortName, serialError, connectSerial, forgetSerial, cameraOpen, setCameraOpen } = useScanner();
   const [log, setLog] = useState<{ scan: ScanEvent; result: string; ok: boolean }[]>([]);
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  // Kameraliste; Namen kennt Windows erst nach der ersten Freigabe, deshalb nach dem Öffnen neu laden
+  useEffect(() => {
+    void listCameras().then(setCameras);
+  }, [cameraOpen]);
 
   // Testbereich: jeder Scan wird hier angezeigt (diese Seite empfängt die Scans)
   useScanHandler(async (scan) => {
@@ -60,7 +68,7 @@ export function ScannerSettings() {
                 <div>
                   <strong>{l.result}</strong>
                   <small className="muted">
-                    {l.scan.source === 'serial' ? 'COM-Port' : l.scan.source === 'keyboard' ? 'Tastatur-Modus' : 'manuell'}
+                    {SOURCE_LABELS[l.scan.source]}
                     {l.scan.msPerChar ? ` · ${l.scan.msPerChar.toFixed(0)} ms je Zeichen` : ''} · <span className="mono">{l.scan.raw.slice(0, 60)}</span> ·{' '}
                     {formatDateTime(new Date(l.scan.at).toISOString())}
                   </small>
@@ -144,6 +152,50 @@ export function ScannerSettings() {
             </div>
           </>
         )}
+      </section>
+
+      <section className="card camera-settings">
+        <div className="card-head">
+          <h2>Webcam (Kamera)</h2>
+          <span className={`badge badge-${cameraOpen ? 'ok' : 'muted'}`}>{cameraOpen ? 'Geöffnet' : 'Aus'}</span>
+        </div>
+        <p className="muted small">
+          Ohne Handscanner geht es auch mit einer Webcam: oben rechts auf das Kamerasymbol klicken und Etikett (QR-Code) oder Strichcode vor die Kamera halten. Das Kamerafenster bleibt
+          offen, während Sie weiterarbeiten. Die Bilder werden nur auf diesem Rechner ausgewertet und nicht gespeichert.
+        </p>
+        <div className="form-grid">
+          <label className="field">
+            <span>Kamera</span>
+            <select value={settings.cameraId ?? ''} onChange={(e) => updateSettings({ cameraId: e.target.value || null })}>
+              <option value="">Standardkamera</option>
+              {cameras.map((c, i) => (
+                <option key={c.deviceId || i} value={c.deviceId}>
+                  {c.label || `Kamera ${i + 1}`}
+                </option>
+              ))}
+            </select>
+            <small className="hint">
+              {cameras.length === 0 ? 'Keine Kamera gefunden.' : `${cameras.length} ${cameras.length === 1 ? 'Kamera' : 'Kameras'} angeschlossen.`} Namen erscheinen nach dem ersten
+              Öffnen.
+            </small>
+          </label>
+          <div className="field">
+            <span>Darstellung</span>
+            <label className="check">
+              <input type="checkbox" checked={settings.cameraMirror} onChange={(e) => updateSettings({ cameraMirror: e.target.checked })} />
+              <span>Kamerabild spiegeln (für Kameras, die zum Benutzer zeigen)</span>
+            </label>
+          </div>
+        </div>
+        <div className="row">
+          <button type="button" className="btn btn-primary" onClick={() => setCameraOpen(!cameraOpen)}>
+            <Icon name="camera" /> {cameraOpen ? 'Kamera schließen' : 'Kamera öffnen und testen'}
+          </button>
+        </div>
+        <p className="muted small">
+          Erkannt werden QR-Codes, Data Matrix und gängige Strichcodes (Code 128, Code 39, EAN). Bei Problemen: Etikett näher an die Kamera halten, für gutes Licht sorgen, und in
+          Windows unter Datenschutz → Kamera den Zugriff für Desktop-Apps erlauben.
+        </p>
       </section>
 
       <section className="card">

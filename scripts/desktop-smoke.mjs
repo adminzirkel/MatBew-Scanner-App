@@ -45,7 +45,8 @@ async function launch(env) {
   delete e.NODE_OPTIONS; // in Electron nicht erlaubte Optionen der Umgebung
   const app = await electron.launch({
     executablePath: packaged ?? electronPath,
-    args: packaged ? ['--no-sandbox'] : [root, '--no-sandbox'],
+    // simulierte Kamera und Mikrofon (Chromium), um die Freigaben zu prüfen
+    args: [...(packaged ? [] : [root]), '--no-sandbox', '--use-fake-device-for-media-stream'],
     env: e,
   });
   const page = await app.firstWindow();
@@ -83,6 +84,18 @@ try {
   check(blocked === 'gesperrt', 'Keine Verbindungen ins Internet');
   const servers = await run.app.evaluate(() => process._getActiveHandles().filter((h) => h?.constructor?.name === 'Server').length);
   check(servers === 0, 'Kein Netzwerkdienst geöffnet');
+  const media = await page.evaluate(async () => {
+    const tryMedia = (constraints) =>
+      navigator.mediaDevices.getUserMedia(constraints).then(
+        (s) => {
+          s.getTracks().forEach((t) => t.stop());
+          return 'erlaubt';
+        },
+        (e) => e.name,
+      );
+    return { video: await tryMedia({ video: true }), audio: await tryMedia({ audio: true }) };
+  });
+  check(media.video === 'erlaubt' && media.audio === 'NotAllowedError', `Kamera zum Scannen erlaubt, Mikrofon gesperrt (${media.video}/${media.audio})`);
 
   console.log('2) Einrichtung und Daten');
   await page.getByText('Organisation und Administrator').waitFor();

@@ -5,6 +5,7 @@ import { ROLE_LABELS, type ScanLookup } from '../../shared/types';
 import { apiGet, errorText } from '../lib/api';
 import { useCan, useSession } from '../lib/session';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
+import { CameraPanel } from './CameraPanel';
 import { Icon, type IconName } from './Icons';
 import { Modal } from './Modal';
 import { DuePill, StatusPill, useStatusIssues } from './StatusIssues';
@@ -91,7 +92,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
   const staff = useCan('staff');
   const lookup = useScanLookup();
   const [search, setSearch] = useState('');
-  const { portChoice, choosePort } = useScanner();
+  const { portChoice, choosePort, cameraOpen, setCameraOpen } = useScanner();
   const theme = useTheme();
   const { due } = useStatusIssues();
   const dueTotal = due.soon + due.overdue;
@@ -175,11 +176,22 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
             <DuePill due={due} />
             <StatusPill />
             <ScannerIndicator />
+            <button
+              type="button"
+              className={`icon-btn camera-btn ${cameraOpen ? 'active' : ''}`}
+              onClick={() => setCameraOpen(!cameraOpen)}
+              title={cameraOpen ? 'Kamera schließen' : 'Mit der Webcam scannen'}
+              aria-label={cameraOpen ? 'Kamera schließen' : 'Mit Kamera scannen'}
+              aria-pressed={cameraOpen}
+            >
+              <Icon name="camera" />
+            </button>
           </div>
         </header>
         {offline && <div className="offline-banner">{offline}</div>}
         <main className="content">{children}</main>
       </div>
+      {cameraOpen && <CameraPanel />}
       {portChoice && (
         <Modal title="Seriellen Scanner auswählen" onClose={() => choosePort(null)}>
           {portChoice.length === 0 ? (
