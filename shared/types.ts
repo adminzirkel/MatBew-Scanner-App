@@ -1,3 +1,6 @@
+import type { HolidayRegion } from './holidays';
+import type { RepeatRule } from './recurrence';
+
 /**
  * Datentypen, die Datenserver und Oberfläche gemeinsam nutzen (Antworten der Schnittstelle).
  * Zeitpunkte sind ISO-Zeichenketten in UTC, Kalenderdaten „JJJJ-MM-TT“.
@@ -487,6 +490,8 @@ export interface AppSettings {
   /** Automatisch abmelden nach so vielen Minuten ohne Bedienung (0 = nie). */
   autoLogoutMinutes: number;
   issueSheet: IssueSheetSettings;
+  /** Feiertage im Kalender: '' = keine, 'DE' = bundesweit, sonst Kürzel des Bundeslands. */
+  holidayRegion: HolidayRegion;
 }
 
 export interface Meta {
@@ -526,6 +531,29 @@ export interface DashboardData {
 export type ScanLookup =
   | { kind: 'material'; material: Material; via: 'code' | 'old-code' | 'number' | 'serial' | 'supply' }
   | { kind: 'unknown'; raw: string };
+
+/** Bereiche des Änderungsprotokolls (Filter), je Bereich die Einträge mit diesen `entity`-Werten. */
+export const AUDIT_AREAS = {
+  issue: { label: 'Ausgabe und Leihe', entities: ['issue'] },
+  material: { label: 'Material und Prüfungen', entities: ['material'] },
+  workshop: { label: 'Werkstatt', entities: ['workshop'] },
+  stocktake: { label: 'Inventur', entities: ['stocktake'] },
+  calendar: { label: 'Kalender', entities: ['calendar'] },
+  master: {
+    label: 'Stammdaten und Einstellungen',
+    entities: ['category', 'location', 'vehicle', 'inspection-type', 'accessory-type', 'field', 'label-layout', 'settings'],
+  },
+  user: { label: 'Benutzer und Anmeldung', entities: ['user'] },
+  backup: { label: 'Datensicherung', entities: ['backup', 'server'] },
+} as const;
+
+export type AuditArea = keyof typeof AUDIT_AREAS;
+
+/** Bereich eines Protokolleintrags. */
+export function auditArea(entity: string): AuditArea | null {
+  for (const [key, area] of Object.entries(AUDIT_AREAS)) if ((area.entities as readonly string[]).includes(entity)) return key as AuditArea;
+  return null;
+}
 
 export interface AuditEntry {
   id: number;
@@ -786,3 +814,119 @@ export interface WorkshopDocumentInput {
   data: string;
   kind?: WorkshopDocumentKind;
 }
+
+// ---------------------------------------------------------------------------
+// Kalender
+// ---------------------------------------------------------------------------
+
+/** Verknüpfung eines Termins mit einer Aufgabe: „Jetzt prüfen“ bzw. „Inventur beginnen“. */
+export type CalendarLink =
+  | { type: 'inspection'; typeId: number; vehicleId: number | null; categoryId: number | null }
+  | { type: 'stocktake'; locationId: number | null };
+
+/** Einzelner Termin einer Reihe, der abgesagt oder geändert wurde. */
+export interface CalendarException {
+  /** Ursprünglicher Tag des Termins in der Reihe. */
+  occurrence: string;
+  cancelled: boolean;
+  /** Geändert: Tag des Termins (null = wie in der Reihe). */
+  date: string | null;
+  endDate: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  title: string | null;
+  location: string | null;
+  note: string | null;
+}
+
+export interface CalendarEventInput {
+  title: string;
+  /** Erster Tag (bei Reihen: erster Termin). */
+  date: string;
+  /** Letzter Tag bei mehrtägigen Terminen, sonst null. */
+  endDate: string | null;
+  /** „HH:MM“, null = ganztägig. */
+  startTime: string | null;
+  endTime: string | null;
+  location: string;
+  note: string;
+  color: string;
+  repeat: RepeatRule | null;
+  /** Erinnerung so viele Tage vorher (0 = am selben Tag), null = keine. */
+  reminderDays: number | null;
+  link: CalendarLink | null;
+}
+
+export interface CalendarEvent extends CalendarEventInput {
+  id: number;
+  exceptions: CalendarException[];
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+/** Ein Termin, wie er im Kalender steht (bei Reihen: ein einzelner Termin). */
+export interface CalendarOccurrence {
+  eventId: number;
+  /** Ursprünglicher Tag in der Reihe (Schlüssel für „nur diesen Termin“). */
+  occurrence: string;
+  date: string;
+  endDate: string;
+  startTime: string | null;
+  endTime: string | null;
+  title: string;
+  location: string;
+  note: string;
+  color: string;
+  recurring: boolean;
+  /** Einzeln geändert (verschoben oder anderer Text). */
+  changed: boolean;
+  repeatText: string;
+  reminderDays: number | null;
+  link: CalendarLink | null;
+}
+
+/** Fristen eines Tages, zusammengefasst. */
+export interface CalendarDueIssue {
+  id: number;
+  number: string;
+  kind: IssueKind;
+  recipients: string;
+  openLines: number;
+}
+
+export interface CalendarDueInspections {
+  typeId: number;
+  typeName: string;
+  count: number;
+}
+
+export interface CalendarDay {
+  date: string;
+  holidays: string[];
+  events: CalendarOccurrence[];
+  issues: CalendarDueIssue[];
+  inspections: CalendarDueInspections[];
+}
+
+export interface CalendarRange {
+  from: string;
+  to: string;
+  today: string;
+  days: CalendarDay[];
+  /** Überfällig (Frist vor heute) – erscheint am heutigen Tag. */
+  overdue: {
+    issues: (CalendarDueIssue & { dueAt: string })[];
+    inspections: (CalendarDueInspections & { never: number })[];
+  };
+}
+
+/** Termine für Kopfleiste und Startseite. */
+export interface CalendarStatus {
+  today: CalendarOccurrence[];
+  /** Kommende Termine, an die heute erinnert wird. */
+  reminders: CalendarOccurrence[];
+}
+
+export type CalendarEditScope = 'this' | 'following' | 'all';

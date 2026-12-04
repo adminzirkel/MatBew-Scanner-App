@@ -4,7 +4,8 @@
  */
 import { useEffect } from 'react';
 import { Link } from 'react-router';
-import type { StatusIssue } from '../../shared/types';
+import type { CalendarOccurrence, CalendarStatus, StatusIssue } from '../../shared/types';
+import { shortDate } from '../domain/calendarView';
 import { apiPost, errorText, useApi } from '../lib/api';
 import { useCan } from '../lib/session';
 import { Icon } from './Icons';
@@ -16,9 +17,11 @@ export interface DueCounts {
   overdue: number;
 }
 
-/** Hinweise laden; alle 5 Minuten neu (Sicherungen laufen auch ohne Änderungen im Hintergrund). */
-export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; reload: () => void } {
-  const { data, reload } = useApi<{ issues: StatusIssue[]; due?: DueCounts }>('/status');
+const NO_CALENDAR: CalendarStatus = { today: [], reminders: [] };
+
+/** Hinweise und Termine laden; alle 5 Minuten neu (Sicherungen laufen auch ohne Änderungen im Hintergrund). */
+export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; calendar: CalendarStatus; reload: () => void } {
+  const { data, reload } = useApi<{ issues: StatusIssue[]; due?: DueCounts; calendar?: CalendarStatus }>('/status');
   useEffect(() => {
     const timer = setInterval(reload, 5 * 60_000);
     window.addEventListener('focus', reload);
@@ -27,7 +30,34 @@ export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; relo
       window.removeEventListener('focus', reload);
     };
   }, [reload]);
-  return { issues: data?.issues ?? [], due: data?.due ?? { soon: 0, overdue: 0 }, reload };
+  return { issues: data?.issues ?? [], due: data?.due ?? { soon: 0, overdue: 0 }, calendar: data?.calendar ?? NO_CALENDAR, reload };
+}
+
+function occurrenceLine(o: CalendarOccurrence): string {
+  return `${shortDate(o.date)}${o.startTime ? ` ${o.startTime} Uhr` : ''}: ${o.title}${o.location ? ` (${o.location})` : ''}`;
+}
+
+/** Termine heute und Erinnerungen an kommende Termine in der Kopfleiste. */
+export function CalendarPill({ calendar }: { calendar: CalendarStatus }) {
+  const { today, reminders } = calendar;
+  if (!today.length && !reminders.length) return null;
+  const first = today[0] ?? reminders[0]!;
+  let text: string;
+  if (today.length === 1) text = `Heute: ${today[0]!.startTime ? `${today[0]!.startTime} ` : ''}${today[0]!.title}`;
+  else if (today.length > 1) text = `${today.length} Termine heute`;
+  else if (reminders.length === 1) text = `${shortDate(first.date)}: ${first.title}`;
+  else text = `${reminders.length} Termine demnächst`;
+  const title = [
+    ...(today.length ? ['Heute:', ...today.map(occurrenceLine)] : []),
+    ...(reminders.length ? ['Erinnerung:', ...reminders.map(occurrenceLine)] : []),
+  ].join('\n');
+  const target = today.length ? '/kalender' : `/kalender?monat=${first.date.slice(0, 7)}&tag=${first.date}`;
+  return (
+    <Link to={target} className="scanner-pill tone-info calendar-pill" title={title}>
+      <Icon name="calendar" size={16} />
+      <span>{text}</span>
+    </Link>
+  );
 }
 
 /** Erinnerung in der Kopfleiste: Ausgabelisten neu unterschreiben, Leihen zurückfordern. */

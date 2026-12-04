@@ -53,7 +53,9 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
 ## Aufbau
 
 - `shared/`: Typen, Rollen, QR-Code-Format, Etiketten-Layout, CSV. Wird von Server und Oberfläche
-  gemeinsam genutzt.
+  gemeinsam genutzt. `recurrence.ts`: Wiederholungen (`RepeatRule`, `occurrences`, `describeRepeat`),
+  alle Tage als „JJJJ-MM-TT“ in UTC gerechnet. `holidays.ts`: Feiertage je Bundesland (Osterformel,
+  ohne Internet), Einstellung `holidayRegion` (Vorgabe `DE` = bundesweit).
 - `server/`: Datenkern, läuft im Electron-Hauptprozess (Aufruf nur über IPC).
   - `core.ts`: Datenordner, Datenbank öffnen und migrieren, Sicherungen und Zeitplan,
     Änderungsstand (`revision`, für „Sicherung beim Beenden“).
@@ -116,6 +118,13 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   - `stocktakes.ts`: Inventur. Beim Beginnen wird das Material im Umfang festgehalten
     (`stocktake_items`); solange sie läuft, gelten die aktuellen Materialdaten, beim Abschluss
     werden sie eingefroren. Der Zustand je Position kommt aus `itemState()`.
+  - `calendar.ts`: Kalender (Migration 8: `calendar_events`, `calendar_exceptions`). Gespeichert
+    werden nur eigene Termine; Fristen (Ausgabelisten, Leihen, Prüfungen) und Feiertage werden in
+    `calendarRange` berechnet, Überfälliges steht am heutigen Tag. Reihen speichern nur die Regel
+    (`repeat_rule`) und `last_date` (NULL = endlos) für die Abfrage; einzelne Termine sind Ausnahmen
+    (abgesagt oder geändert, Schlüssel ist der ursprüngliche Tag `occurrence`). Ändern/Löschen mit
+    `scope` `this`/`following` (teilt die Reihe)/`all`. Lesen ab `viewer`, Schreiben nur `admin`,
+    Protokoll mit Bereich `calendar`. `GET /status` liefert `calendar` (heute, Erinnerungen).
   - `importer.ts`: CSV-Import (Material). Felder und Spaltenzuordnung in
     `shared/importSpec.ts`, CSV lesen in `shared/csv.ts`. `…/check`-Routen sind `readOnly`
     (kein neuer Änderungsstand). Der Import läuft in einer Transaktion, vorher wird gesichert.
@@ -150,6 +159,15 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     `lib/documents.ts`. Fotos werden vor dem Speichern auf 2400 px verkleinert.
   - `components/SheetGrid.tsx`: bearbeitbare Ausgabeliste wie in Excel (Ausfüllkästchen ziehen,
     Doppelklick bis zum Ende, Strg+D, markierte Zeilen gemeinsam ändern).
+  - Kalender: `pages/CalendarPage.tsx` (`#/kalender?ansicht=liste&monat=JJJJ-MM&tag=…`, Filter in
+    localStorage), `components/EventDialog.tsx` (bei Reihen zuerst den Umfang wählen),
+    `components/CalendarSheet.tsx` (Monat A4 quer mit 10 mm Rand, Liste A4 hoch),
+    `domain/calendarView.ts`. Verknüpfte Termine führen zu `#/pruefungen?ansicht=pruefen&pruefart=`
+    bzw. `#/inventur?neu=1&lagerort=`. `CalendarPill` in der Kopfleiste, „Nächste Termine“ auf der
+    Startseite.
+  - Änderungsprotokoll (`pages/settings/AuditLog.tsx`): Filter nach Bereich (`AUDIT_AREAS` in
+    `shared/types.ts`, Zuordnung über `audit_log.entity`) und Zeitraum, `GET /audit?area=&from=&to=`.
+    Neue `entity`-Werte in `AUDIT_AREAS` eintragen.
   - `styles.css`: gesamtes Design. Farben als CSS-Variablen, heller und dunkler Modus.
 
 ## Wichtige Regeln im Code
@@ -167,6 +185,12 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   (de-DE).
 - Maße von Etiketten und Bögen sind in mm angegeben. Damit Rundungen keine Leerseiten erzeugen,
   sind Etikettenseiten 0,3 mm und A4-Seiten 0,5 mm kürzer.
+
+## Merkliste (Ideen für später, noch nicht umsetzen)
+
+- Werkstatt: Feld „voraussichtlich zurück am“ am Auftrag, das dann im Kalender erscheint. Bis dahin
+  trägt der Nutzer den Abholtermin selbst als Termin ein.
+- Fahrzeugbeladung (erstmal nicht).
 
 ## CI
 

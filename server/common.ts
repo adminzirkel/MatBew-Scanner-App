@@ -1,6 +1,7 @@
 /**
  * Gemeinsame Bausteine der Dienste: Kontext (wer ändert was), Zähler, Protokolle, Einstellungen.
  */
+import { isHolidayRegion } from '../shared/holidays';
 import type { AppSettings, MovementType } from '../shared/types';
 import { nowIso, type DB } from './db';
 import { parseJson } from './validate';
@@ -97,6 +98,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     unitName: '',
     formCode: 'Bw-2522/V-02.04',
   },
+  holidayRegion: 'DE',
 };
 
 export function getSettings(db: DB): AppSettings {
@@ -105,6 +107,7 @@ export function getSettings(db: DB): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
+    holidayRegion: isHolidayRegion(stored.holidayRegion) ? stored.holidayRegion : DEFAULT_SETTINGS.holidayRegion,
     issueSheet: {
       title: stored.issueSheet?.title && stored.issueSheet.title !== 'Materialausgabe' ? stored.issueSheet.title : DEFAULT_SETTINGS.issueSheet.title,
       unitName: stored.issueSheet?.unitName ?? DEFAULT_SETTINGS.issueSheet.unitName,

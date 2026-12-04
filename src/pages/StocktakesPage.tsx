@@ -1,6 +1,6 @@
 /** Inventur: laufende und abgeschlossene Bestandsaufnahmen, neue Inventur beginnen. */
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { STOCKTAKE_STATUS_LABELS, type Stocktake, type StocktakeDetail } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
@@ -24,7 +24,14 @@ export function StocktakesPage() {
   const staff = useCan('staff');
   const navigate = useNavigate();
   const [all, setAll] = useState(false);
-  const [starting, setStarting] = useState(false);
+  // aus dem Kalender: „Inventur beginnen“ mit vorgewähltem Lagerort (?neu=1&lagerort=…)
+  const [params, setParams] = useSearchParams();
+  const [starting, setStarting] = useState(() => staff && params.get('neu') === '1');
+  const closeStart = () => {
+    setStarting(false);
+    // sonst öffnet sich der Dialog beim Neuladen wieder
+    if (params.has('neu')) setParams({}, { replace: true });
+  };
   const { data, error, loading } = useApi<Stocktake[]>(`/stocktakes${all ? '?all=1' : ''}`);
   const list = data ?? [];
   const running = list.filter((s) => s.status === 'open');
@@ -117,15 +124,21 @@ export function StocktakesPage() {
         )}
       </section>
 
-      {starting && <StartDialog onClose={() => setStarting(false)} onStarted={(id) => navigate(`/inventur/${id}`)} />}
+      {starting && (
+        <StartDialog
+          initialLocation={params.get('neu') === '1' ? (params.get('lagerort') ?? '') : undefined}
+          onClose={closeStart}
+          onStarted={(id) => navigate(`/inventur/${id}`)}
+        />
+      )}
     </div>
   );
 }
 
-function StartDialog({ onClose, onStarted }: { onClose: () => void; onStarted: (id: number) => void }) {
+function StartDialog({ initialLocation, onClose, onStarted }: { initialLocation?: string; onClose: () => void; onStarted: (id: number) => void }) {
   const { meta } = useSession();
   const toast = useToast();
-  const [location, setLocation] = useState<string>(meta.locations[0] ? String(meta.locations[0].id) : '');
+  const [location, setLocation] = useState<string>(initialLocation ?? (meta.locations[0] ? String(meta.locations[0].id) : ''));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 

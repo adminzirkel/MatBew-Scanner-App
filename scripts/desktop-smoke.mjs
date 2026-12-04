@@ -1,8 +1,8 @@
 /**
  * Test des echten Programms (Electron): Einrichtung, Material anlegen, Daten nur im lokalen
  * Datenordner, kein Netzwerkdienst, keine Verbindungen ins Internet, Sicherungen nur auf Laufwerken
- * dieses Rechners, CSV-Import, Wiederherstellen aus einer Datei, Sicherung beim Beenden und Neustart
- * mit erhaltenen Daten.
+ * dieses Rechners, CSV-Import, Wiederherstellen aus einer Datei, Sicherung beim Beenden, Neustart
+ * mit erhaltenen Daten und eine Terminreihe im Kalender.
  *
  *   npm run build && xvfb-run -a npm run desktop:smoke      (Linux mit virtuellem Bildschirm)
  *   MATBEW_DESKTOP_EXE=<Pfad>  testet ein fertig gepacktes Programm statt „electron .“
@@ -227,13 +227,37 @@ try {
   await page.getByRole('button', { name: 'Anmelden' }).click();
   await page.getByText('Guten').first().waitFor();
   await page.evaluate(() => (location.hash = '#/material'));
-  await page.getByText('Wärmebildkamera').waitFor();
+  // erst die Materialseite abwarten (auf der Startseite steht das Material mehrfach)
+  await page.getByRole('heading', { name: 'Material', exact: true }).waitFor();
+  await page.locator('.content table').getByText('Wärmebildkamera').first().waitFor();
   await page.evaluate(() => (location.hash = '#/ausgaben'));
   await page.getByText('Fw Vogel').first().waitFor();
   await page.evaluate(() => (location.hash = '#/inventur'));
   // der ausgegebene Schraubstock wird in der Inventur nicht als offen gezählt
   await page.locator('.stocktake-card').getByText('1 von 1 erfasst', { exact: false }).waitFor();
   check(true, 'Daten nach dem Neustart vorhanden (auch die laufende Inventur)');
+  const calendar = await page.evaluate(async () => {
+    const token = sessionStorage.getItem('matbew-sitzung');
+    const local = (n) => {
+      const d = new Date();
+      d.setDate(d.getDate() + n);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    };
+    const weekday = ((new Date(`${local(0)}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+    const created = await window.matbew.api(
+      'POST',
+      '/calendar/events',
+      { title: 'Prüfung der Kammer', date: local(0), startTime: '09:00', repeat: { freq: 'weekly', interval: 2, weekdays: [weekday] } },
+      token,
+    );
+    const range = await window.matbew.api('GET', `/calendar?from=${local(0)}&to=${local(27)}`, undefined, token);
+    return {
+      status: created.status,
+      days: (range.body?.days ?? []).filter((d) => d.events.length).map((d) => d.date),
+      expected: [local(0), local(14)],
+    };
+  });
+  check(calendar.status === 200 && calendar.days.join() === calendar.expected.join(), `Kalender: Terminreihe alle 2 Wochen (${calendar.days.join(', ')})`);
   await run.app.close();
   run = null;
 

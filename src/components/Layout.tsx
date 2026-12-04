@@ -8,7 +8,7 @@ import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { CameraPanel } from './CameraPanel';
 import { Icon, type IconName } from './Icons';
 import { Modal } from './Modal';
-import { DuePill, StatusPill, useStatusIssues } from './StatusIssues';
+import { CalendarPill, DuePill, StatusPill, useStatusIssues } from './StatusIssues';
 import { useToast } from './Toast';
 import { toggleTheme, useTheme } from '../lib/theme';
 
@@ -21,7 +21,12 @@ interface NavItem {
 }
 
 const NAV: { title?: string; items: NavItem[] }[] = [
-  { items: [{ to: '/', label: 'Übersicht', icon: 'dashboard', end: true }] },
+  {
+    items: [
+      { to: '/', label: 'Übersicht', icon: 'dashboard', end: true },
+      { to: '/kalender', label: 'Kalender', icon: 'calendar' },
+    ],
+  },
   {
     title: 'Ausgabe',
     items: [
@@ -97,7 +102,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
   const [search, setSearch] = useState('');
   const { portChoice, choosePort, cameraOpen, setCameraOpen } = useScanner();
   const theme = useTheme();
-  const { due } = useStatusIssues();
+  const { due, calendar } = useStatusIssues();
   const dueTotal = due.soon + due.overdue;
 
   useScanHandler((scan) => void lookup(scan.raw));
@@ -133,6 +138,11 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
                   <NavLink key={it.to} to={it.to} end={it.end} className="nav-link">
                     <Icon name={it.icon} />
                     <span>{it.label}</span>
+                    {it.to === '/kalender' && calendar.today.length > 0 && (
+                      <span className="nav-badge info" title="Termine heute">
+                        {calendar.today.length}
+                      </span>
+                    )}
                     {it.to === '/ausgaben' && dueTotal > 0 && (
                       <span className={`nav-badge ${due.overdue ? 'danger' : ''}`} title="Fristen laufen ab">
                         {dueTotal}
@@ -176,6 +186,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
             />
           </form>
           <div className="topbar-right">
+            <CalendarPill calendar={calendar} />
             <DuePill due={due} />
             <StatusPill />
             <ScannerIndicator />

@@ -5,7 +5,7 @@
 import { toCsv } from '../shared/csv';
 import { formatDate } from '../shared/labelLayout';
 import { accessoryCount, accessoryTypesFor, kindLabel } from '../shared/materialInfo';
-import { MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type AccessoryQty, type MovementType, type Role } from '../shared/types';
+import { AUDIT_AREAS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type AccessoryQty, type AuditArea, type MovementType, type Role } from '../shared/types';
 import {
   authenticate,
   changeOwnPassword,
@@ -21,6 +21,7 @@ import {
   type SessionUser,
 } from './auth';
 import { checkBackupFolder, PasswordRequiredError } from './backup';
+import { calendarRange, calendarStatus, createEvent, deleteEvent, getEvent, restoreOccurrence, updateEvent } from './calendar';
 import { audit, getSettings, saveSettings, type Ctx } from './common';
 import type { Core } from './core';
 import { nowIso } from './db';
@@ -350,6 +351,19 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     return item;
   });
   add('GET', '/workshop/workshops', 'viewer', () => listWorkshops(db()));
+
+  // Kalender: Termine anlegen und ändern dürfen nur Administratoren
+  add('GET', '/calendar', 'viewer', ({ query }) =>
+    calendarRange(db(), str(query.get('from'), { required: 'Beginn', max: 10 }), str(query.get('to'), { required: 'Ende', max: 10 })),
+  );
+  add('GET', '/calendar/events/:id', 'viewer', ({ params }) => getEvent(db(), id(params.id)));
+  add('POST', '/calendar/events', 'admin', ({ body, ctx }) => createEvent(ctx, body));
+  add('PUT', '/calendar/events/:id', 'admin', ({ params, body, ctx }) => updateEvent(ctx, id(params.id), body));
+  add('DELETE', '/calendar/events/:id', 'admin', ({ params, query, ctx }) => {
+    deleteEvent(ctx, id(params.id), query.get('scope') ?? undefined, query.get('occurrence') ?? undefined);
+    return { ok: true };
+  });
+  add('POST', '/calendar/events/:id/restore', 'admin', ({ params, body, ctx }) => restoreOccurrence(ctx, id(params.id), obj(body).occurrence));
 
   // Prüfungen: fällig, per Scan durchführen, Prüfprotokoll
   const inspectionFilter = (query: URLSearchParams) => ({
@@ -701,15 +715,41 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('GET', '/audit', 'admin', ({ query }) => {
     const search = str(query.get('search'), { max: 200 });
     const limit = int(query.get('limit'), 'Anzahl', { fallback: 500, min: 1, max: 10000 });
-    const p = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const areaKey = query.get('area') ?? '';
+    const from = optDate(query.get('from'), 'Von');
+    const to = optDate(query.get('to'), 'Bis');
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (search) {
+      const p = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push(`(summary LIKE ? ESCAPE '\\' OR user_name LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\')`);
+      args.push(p, p, p);
+    }
+    if (areaKey) {
+      if (!Object.prototype.hasOwnProperty.call(AUDIT_AREAS, areaKey)) throw badRequest('Bereich unbekannt.');
+      const entities = AUDIT_AREAS[areaKey as AuditArea].entities;
+      where.push(`entity IN (${entities.map(() => '?').join(',')})`);
+      args.push(...entities);
+    }
+    // Tage in Ortszeit, gespeichert wird in UTC
+    if (from) {
+      where.push('at >= ?');
+      args.push(new Date(`${from}T00:00:00`).toISOString());
+    }
+    if (to) {
+      const end = new Date(`${to}T00:00:00`);
+      end.setDate(end.getDate() + 1);
+      where.push('at < ?');
+      args.push(end.toISOString());
+    }
     return (
       db()
         .prepare(
           `SELECT id, at, user_name, action, entity, entity_id, summary, client FROM audit_log
-           ${search ? `WHERE summary LIKE ? ESCAPE '\\' OR user_name LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\'` : ''}
+           ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
            ORDER BY id DESC LIMIT ?`,
         )
-        .all(...(search ? [p, p, p, limit] : [limit])) as {
+        .all(...args, limit) as {
         id: number;
         at: string;
         user_name: string;
@@ -741,7 +781,11 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     'auth',
     () => {
       const due = dueIssues(db());
-      return { issues: core.issues(), due: { soon: due.filter((d) => !d.overdue).length, overdue: due.filter((d) => d.overdue).length } };
+      return {
+        issues: core.issues(),
+        due: { soon: due.filter((d) => !d.overdue).length, overdue: due.filter((d) => d.overdue).length },
+        calendar: calendarStatus(db()),
+      };
     },
     { allowPasswordChange: true },
   );
