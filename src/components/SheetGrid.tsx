@@ -18,6 +18,8 @@ export interface GridRow {
   unit: string;
   /** Menge änderbar (nur Mengenartikel). */
   quantityEditable: boolean;
+  /** Datum änderbar (bei Vormerkungen steht der Ausgabetag fest). */
+  dateEditable?: boolean;
   sheetName: string;
   sheetNumber: string;
   recipient: string;
@@ -43,7 +45,8 @@ const SUGGESTIONS_ID = 'recipient-suggestions';
 
 const qtyText = (n: number) => String(n).replace('.', ',');
 const cellValue = (row: GridRow, field: GridField) => (field === 'quantity' ? qtyText(row.quantity) : row[field]);
-const fieldEditable = (row: GridRow, field: GridField) => field !== 'quantity' || row.quantityEditable;
+const fieldEditable = (row: GridRow, field: GridField) =>
+  field === 'quantity' ? row.quantityEditable : field === 'sheetDate' ? row.dateEditable !== false : true;
 
 interface FillState {
   from: number;

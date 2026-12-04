@@ -37,6 +37,7 @@ export interface CalendarFilters {
   events: boolean;
   issues: boolean;
   loans: boolean;
+  reservations: boolean;
   inspections: boolean;
   holidays: boolean;
 }
@@ -45,11 +46,12 @@ export const FILTER_LABELS: Record<keyof CalendarFilters, string> = {
   events: 'Termine',
   issues: 'Ausgabelisten',
   loans: 'Leihen',
+  reservations: 'Vormerkungen',
   inspections: 'Prüfungen',
   holidays: 'Feiertage',
 };
 
-export const ALL_FILTERS: CalendarFilters = { events: true, issues: true, loans: true, inspections: true, holidays: true };
+export const ALL_FILTERS: CalendarFilters = { events: true, issues: true, loans: true, reservations: true, inspections: true, holidays: true };
 
 const FILTER_KEY = 'matbew.calendar.filters';
 
@@ -79,10 +81,12 @@ export interface ShownDay {
   events: CalendarOccurrence[];
   issues: CalendarDay['issues'];
   loans: CalendarDay['issues'];
+  reservations: CalendarDay['reservations'];
   inspections: CalendarDay['inspections'];
   overdue: {
     issues: CalendarRange['overdue']['issues'];
     loans: CalendarRange['overdue']['issues'];
+    reservations: CalendarRange['overdue']['reservations'];
     inspections: CalendarRange['overdue']['inspections'];
   } | null;
 }
@@ -95,6 +99,7 @@ export function applyFilters(range: CalendarRange, filters: CalendarFilters): Ma
         ? {
             issues: filters.issues ? range.overdue.issues.filter((i) => i.kind !== 'loan') : [],
             loans: filters.loans ? range.overdue.issues.filter((i) => i.kind === 'loan') : [],
+            reservations: filters.reservations ? (range.overdue.reservations ?? []) : [],
             inspections: filters.inspections ? range.overdue.inspections : [],
           }
         : null;
@@ -104,15 +109,16 @@ export function applyFilters(range: CalendarRange, filters: CalendarFilters): Ma
       events: filters.events ? d.events : [],
       issues: filters.issues ? d.issues.filter((i) => i.kind !== 'loan') : [],
       loans: filters.loans ? d.issues.filter((i) => i.kind === 'loan') : [],
+      reservations: filters.reservations ? (d.reservations ?? []) : [],
       inspections: filters.inspections ? d.inspections : [],
-      overdue: overdue && (overdue.issues.length || overdue.loans.length || overdue.inspections.length) ? overdue : null,
+      overdue: overdue && (overdue.issues.length || overdue.loans.length || overdue.reservations.length || overdue.inspections.length) ? overdue : null,
     });
   }
   return out;
 }
 
 export function isEmptyDay(d: ShownDay): boolean {
-  return !d.holidays.length && !d.events.length && !d.issues.length && !d.loans.length && !d.inspections.length && !d.overdue;
+  return !d.holidays.length && !d.events.length && !d.issues.length && !d.loans.length && !d.reservations.length && !d.inspections.length && !d.overdue;
 }
 
 export const inspectionCount = (list: { count: number }[]) => list.reduce((sum, i) => sum + i.count, 0);
@@ -187,3 +193,9 @@ export function linkTarget(link: CalendarLink): { to: string; label: string } {
 }
 
 export const issuesText = (n: number, loan: boolean) => (loan ? `${n} ${n === 1 ? 'Leihe' : 'Leihen'}` : `${n} ${n === 1 ? 'Ausgabeliste' : 'Ausgabelisten'}`);
+
+export const reservationsText = (n: number) => `${n} ${n === 1 ? 'Vormerkung' : 'Vormerkungen'}`;
+
+/** „Ausgabe · OFw Muster · 3 Zeilen“ */
+export const reservationLine = (r: { kind: string; recipients: string; lines: number; purpose?: string }) =>
+  [r.kind === 'loan' ? 'Leihe' : 'Ausgabe', r.recipients, r.purpose, `${r.lines} ${r.lines === 1 ? 'Zeile' : 'Zeilen'}`].filter(Boolean).join(' · ');

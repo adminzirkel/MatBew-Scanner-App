@@ -31,6 +31,8 @@ export function sampleMaterial(meta: Meta): Material {
     hasPhoto: false,
     issuedQty: 0,
     loanedQty: 0,
+    reservation: null,
+    reservedQty: 0,
     labelPrintedAt: null,
     lastSeenAt: null,
     createdAt: now,

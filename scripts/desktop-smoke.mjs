@@ -258,6 +258,33 @@ try {
     };
   });
   check(calendar.status === 200 && calendar.days.join() === calendar.expected.join(), `Kalender: Terminreihe alle 2 Wochen (${calendar.days.join(', ')})`);
+  const reserved = await page.evaluate(async () => {
+    const token = sessionStorage.getItem('matbew-sitzung');
+    const local = (n) => {
+      const d = new Date();
+      d.setDate(d.getDate() + n);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    };
+    const camera = (await window.matbew.api('GET', '/materials?search=Wärmebildkamera', undefined, token)).body[0];
+    const created = await window.matbew.api(
+      'POST',
+      '/reservations',
+      { kind: 'issue', plannedDate: local(2), returnDate: null, unitName: '', purpose: 'Übung', note: '', lines: [{ materialId: camera.id, quantity: 1, recipient: 'Fw Vogel' }] },
+      token,
+    );
+    const detail = await window.matbew.api('GET', `/materials/${camera.id}`, undefined, token);
+    const range = await window.matbew.api('GET', `/calendar?from=${local(2)}&to=${local(2)}`, undefined, token);
+    return {
+      status: created.status,
+      number: created.body?.number,
+      material: detail.body?.material?.reservation?.number,
+      calendar: (range.body?.days?.[0]?.reservations ?? []).map((r) => r.number),
+    };
+  });
+  check(
+    reserved.status === 200 && reserved.material === reserved.number && reserved.calendar.includes(reserved.number),
+    `Vormerkung: am Gerät und im Kalender (${JSON.stringify(reserved)})`,
+  );
   await run.app.close();
   run = null;
 

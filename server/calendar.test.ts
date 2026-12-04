@@ -207,7 +207,7 @@ describe('Kalender', () => {
     expect(r.overdue.issues.map((i) => [i.number, i.dueAt])).toEqual([[old.number, addDays(today, -2)]]);
     expect(r.overdue.inspections).toEqual([{ typeId: check.id, typeName: 'Sichtprüfung', count: 2, never: 1 }]);
     // ohne den heutigen Tag im Zeitraum kein Überfälliges
-    expect((await range(t, addDays(today, 1), addDays(today, 7))).overdue).toEqual({ issues: [], inspections: [] });
+    expect((await range(t, addDays(today, 1), addDays(today, 7))).overdue).toEqual({ issues: [], inspections: [], reservations: [] });
   });
 
   it('zeigt Feiertage des gewählten Bundeslands', async () => {

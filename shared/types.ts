@@ -90,6 +90,10 @@ export interface Material {
   issuedQty: number;
   /** Davon verliehen (offene Leihen). */
   loanedQty: number;
+  /** Nächste offene Vormerkung (früheste zuerst). Das Material bleibt bis zur Ausgabe verfügbar. */
+  reservation: MaterialReservation | null;
+  /** Vorgemerkte Menge über alle offenen Vormerkungen. */
+  reservedQty: number;
   labelPrintedAt: string | null;
   /** Zuletzt bei einer Inventur vorgefunden. */
   lastSeenAt: string | null;
@@ -99,7 +103,19 @@ export interface Material {
 
 export type MaterialInput = Omit<
   Material,
-  'id' | 'number' | 'code' | 'hasPhoto' | 'issuedQty' | 'loanedQty' | 'labelPrintedAt' | 'lastSeenAt' | 'createdAt' | 'updatedAt' | 'inspectionDue'
+  | 'id'
+  | 'number'
+  | 'code'
+  | 'hasPhoto'
+  | 'issuedQty'
+  | 'loanedQty'
+  | 'reservation'
+  | 'reservedQty'
+  | 'labelPrintedAt'
+  | 'lastSeenAt'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'inspectionDue'
 > & {
   /** Prüfungen des Materials; fehlt die Angabe, gelten beim Anlegen die Vorgaben der Kategorie. */
   inspections?: MaterialInspectionInput[];
@@ -329,6 +345,105 @@ export interface DueIssue {
   overdue: boolean;
 }
 
+/**
+ * Vormerkung: Ausgabe oder Leihe für einen späteren Tag. Das Material bleibt bis zur Ausgabe im Bestand
+ * und verfügbar, wird aber als vorgemerkt angezeigt. Am Tag wird daraus die Ausgabeliste bzw. Leihe.
+ */
+export type ReservationStatus = 'open' | 'issued' | 'cancelled';
+
+export const RESERVATION_STATUS_LABELS: Record<ReservationStatus, string> = {
+  open: 'Vorgemerkt',
+  issued: 'Ausgegeben',
+  cancelled: 'Storniert',
+};
+
+export interface ReservationLine {
+  id: number;
+  /** null, wenn das Material inzwischen gelöscht wurde. */
+  materialId: number | null;
+  materialName: string;
+  /** Kennung beim Vormerken (Seriennummer, sonst Versorgungsnummer). */
+  materialIdent: string;
+  unit: string;
+  quantity: number;
+  recipient: string;
+  /** Bezeichnung und Versorgungsnummer für die Ausgabeliste. */
+  sheetName: string;
+  sheetNumber: string;
+  accessories: AccessoryQty[];
+}
+
+export interface Reservation {
+  id: number;
+  /** z. B. „VM-2026-0001“ */
+  number: string;
+  kind: IssueKind;
+  /** Geplanter Ausgabetag. */
+  plannedDate: string;
+  /** Leihe: Rückgabe bis (Pflicht); Ausgabe: voraussichtlich zurück (optional). */
+  returnDate: string | null;
+  unitName: string;
+  purpose: string;
+  note: string;
+  /** Alle Empfänger, durch Komma getrennt. */
+  recipients: string;
+  status: ReservationStatus;
+  /** Daraus entstandene Ausgabe bzw. Leihe. */
+  issueId: number | null;
+  issueNumber: string;
+  lines: ReservationLine[];
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  updatedBy: string;
+  closedAt: string | null;
+  closedBy: string;
+}
+
+export interface ReservationLineInput {
+  materialId: number;
+  quantity: number;
+  recipient: string;
+  sheetName?: string;
+  sheetNumber?: string;
+  accessories?: AccessoryQty[];
+}
+
+export interface ReservationInput {
+  kind: IssueKind;
+  plannedDate: string;
+  returnDate: string | null;
+  unitName: string;
+  purpose: string;
+  note: string;
+  lines: ReservationLineInput[];
+}
+
+/** Hinweis am Material: nächste offene Vormerkung. */
+export interface MaterialReservation {
+  id: number;
+  number: string;
+  kind: IssueKind;
+  plannedDate: string;
+  returnDate: string | null;
+  recipient: string;
+  quantity: number;
+}
+
+/** Vorgemerktes Material, das bei einer Ausgabe betroffen wäre. */
+export interface ReservationConflict {
+  reservationId: number;
+  number: string;
+  kind: IssueKind;
+  plannedDate: string;
+  returnDate: string | null;
+  recipient: string;
+  materialId: number;
+  materialIdent: string;
+  materialName: string;
+  quantity: number;
+}
+
 /** Offene Ausgabeposition mit Angaben zur Ausgabe – für Übersichten. */
 export interface OpenLine extends IssueLine {
   issueNumber: string;
@@ -520,6 +635,8 @@ export interface DashboardData {
     inspectionDue: number;
     lowStock: number;
     openIssues: number;
+    /** Material mit offener Vormerkung. */
+    reserved: number;
   };
   openLines: OpenLine[];
   /** Listen und Leihen mit ablaufender oder abgelaufener Frist (fälligste zuerst). */
@@ -534,7 +651,7 @@ export type ScanLookup =
 
 /** Bereiche des Änderungsprotokolls (Filter), je Bereich die Einträge mit diesen `entity`-Werten. */
 export const AUDIT_AREAS = {
-  issue: { label: 'Ausgabe und Leihe', entities: ['issue'] },
+  issue: { label: 'Ausgabe, Leihe und Vormerkung', entities: ['issue', 'reservation'] },
   material: { label: 'Material und Prüfungen', entities: ['material'] },
   workshop: { label: 'Werkstatt', entities: ['workshop'] },
   stocktake: { label: 'Inventur', entities: ['stocktake'] },
@@ -902,12 +1019,27 @@ export interface CalendarDueInspections {
   count: number;
 }
 
+/** Vormerkung im Kalender (am geplanten Ausgabetag). */
+export interface CalendarReservation {
+  id: number;
+  number: string;
+  kind: IssueKind;
+  recipients: string;
+  purpose: string;
+  /** Anzahl Zeilen (Geräte bzw. Positionen). */
+  lines: number;
+  plannedDate: string;
+  returnDate: string | null;
+}
+
 export interface CalendarDay {
   date: string;
   holidays: string[];
   events: CalendarOccurrence[];
   issues: CalendarDueIssue[];
   inspections: CalendarDueInspections[];
+  /** Offene Vormerkungen mit diesem Ausgabetag. */
+  reservations: CalendarReservation[];
 }
 
 export interface CalendarRange {
@@ -919,7 +1051,16 @@ export interface CalendarRange {
   overdue: {
     issues: (CalendarDueIssue & { dueAt: string })[];
     inspections: (CalendarDueInspections & { never: number })[];
+    /** Vormerkungen, deren Ausgabetag vorbei ist, die aber nicht ausgegeben wurden. */
+    reservations: CalendarReservation[];
   };
+}
+
+/** Offene Vormerkungen für Kopfleiste und Menü. */
+export interface ReservationsDue {
+  overdue: CalendarReservation[];
+  today: CalendarReservation[];
+  tomorrow: CalendarReservation[];
 }
 
 /** Termine für Kopfleiste und Startseite. */

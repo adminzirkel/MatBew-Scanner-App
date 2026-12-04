@@ -41,6 +41,8 @@ function toInput(d: MaterialDetail): MaterialInput {
     hasPhoto: _h,
     issuedQty: _q,
     loanedQty: _lq,
+    reservation: _r,
+    reservedQty: _rq,
     labelPrintedAt: _l,
     lastSeenAt: _ls,
     createdAt: _ca,

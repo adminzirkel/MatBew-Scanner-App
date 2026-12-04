@@ -490,7 +490,7 @@ async function main() {
   await page.goto(`${BASE}#/material`);
   const statusFilter = page.getByLabel('Zustand');
   const labels = await statusFilter.locator('option').allTextContents();
-  if (labels.join('|') !== 'Alle Zustände|Verfügbar|Ausgegeben (MAL)|Leihe|Instandsetzung|Ausgemustert') throw new Error(`Zustandsfilter: ${labels.join('|')}`);
+  if (labels.join('|') !== 'Alle Zustände|Verfügbar|Ausgegeben (MAL)|Leihe|Vorgemerkt|Instandsetzung|Ausgemustert') throw new Error(`Zustandsfilter: ${labels.join('|')}`);
   await statusFilter.selectOption('loan');
   // gefilterte Liste abwarten: nicht verliehenes Material verschwindet
   await page.locator('.table tbody tr').filter({ hasText: 'Akkuschrauber 18 V' }).waitFor({ state: 'detached', timeout: 5000 });
@@ -756,6 +756,94 @@ async function main() {
   const calRows = await page.locator('.table tbody tr').count();
   if (calRows !== 2) throw new Error(`Journal „Kalender“: erwartet 2 Einträge, gefunden ${calRows}`);
   await shot(page, 'journal-kalender');
+
+  // ------------------------------------------------------------ Vormerkung: anlegen, Anzeige am Gerät, Kalender, Warnung, Ausgabe per Scan
+  log('Vormerkung');
+  const resDate = await localDate(3);
+  const resRadio = { ...base, name: 'Handfunkgerät HRT', categoryId: cat('Funkgerät'), manufacturer: 'Sepura', model: 'SC20' };
+  await api('POST', '/materials', { material: { ...resRadio, serialNumber: 'SC20-90001' } });
+  await api('POST', '/materials', { material: { ...resRadio, serialNumber: 'SC20-90002' } });
+  const [resA] = await api('GET', '/materials?search=SC20-90001');
+  const [resB] = await api('GET', '/materials?search=SC20-90002');
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.getByLabel('Ausgabe am').fill(resDate);
+  await page.getByRole('heading', { name: 'Ausgabe vormerken' }).waitFor();
+  await page.getByLabel('Zweck / Einsatz').fill('Übung West');
+  await page.evaluate(() => document.activeElement?.blur());
+  await scan(`MB1.${resA.code}`);
+  await page.getByLabel('Empfänger Zeile 1', { exact: true }).fill('OFw Vormerk');
+  await page.evaluate(() => document.activeElement?.blur());
+  await shot(page, 'vormerken');
+  await page.getByRole('button', { name: 'Vormerken' }).click();
+  await page.getByRole('heading', { name: /Vormerkung VM-\d{4}-0001 angelegt/ }).waitFor();
+  const [reservation] = await api('GET', '/reservations');
+  if (reservation.plannedDate !== resDate || reservation.lines[0].materialId !== resA.id || reservation.lines[0].recipient !== 'OFw Vormerk') {
+    throw new Error(`Vormerkung falsch angelegt: ${JSON.stringify(reservation)}`);
+  }
+  // Das Gerät bleibt verfügbar und ist als vorgemerkt gekennzeichnet
+  const resShort = `${resDate.slice(8, 10)}.${resDate.slice(5, 7)}.`;
+  await page.goto(`${BASE}#/material/${resA.id}`);
+  await page.locator('.badge-reserved').getByText(`Vorgemerkt ${resShort}`).first().waitFor();
+  await page.getByRole('region', { name: 'Vormerkungen' }).getByRole('link', { name: reservation.number }).waitFor();
+  await shot(page, 'material-vorgemerkt');
+  const resADetail = await api('GET', `/materials/${resA.id}`);
+  if (resADetail.material.status !== 'active' || resADetail.material.reservation?.id !== reservation.id) throw new Error(`Vorgemerktes Gerät: ${JSON.stringify(resADetail.material)}`);
+  await page.goto(`${BASE}#/material?status=reserved`);
+  await page.locator('.table').getByText('SC20-90001').waitFor();
+  if (await page.locator('.table').getByText('SC20-90002').count()) throw new Error('Filter „Vorgemerkt“ zeigt nicht vorgemerktes Material');
+  await page.goto(`${BASE}#/vormerkungen`);
+  await page.locator('.table').getByText('OFw Vormerk').waitFor();
+  await shot(page, 'vormerkungen');
+  // im Kalender am Ausgabetag
+  await page.goto(`${BASE}#/kalender?monat=${resDate.slice(0, 7)}&tag=${resDate}`);
+  await page.locator('.cal-chip.kind-reservations').first().waitFor();
+  await panel.getByRole('link', { name: reservation.number }).waitFor();
+  await panel.getByText('Ausgabe · OFw Vormerk · Übung West · 1 Zeile').waitFor();
+  await shot(page, 'kalender-vormerkung');
+  await page.goto(`${BASE}#/`);
+  await page.getByRole('region', { name: 'Nächste Termine' }).getByText(`${reservation.number} · OFw Vormerk`).waitFor();
+
+  // normale Ausgabe des vorgemerkten Geräts: Warnung und Rückfrage (hier abgebrochen)
+  await page.goto(`${BASE}#/ausgabe`);
+  await page.getByRole('heading', { name: 'Material ausgeben' }).waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${resA.code}`);
+  await page.getByText(`SC20-90001 ist vorgemerkt: ${reservation.number}`).first().waitFor();
+  let reservedQuestion = '';
+  page.once('dialog', (d) => {
+    reservedQuestion = d.message();
+    void d.dismiss();
+  });
+  await page.getByRole('button', { name: 'Ausgabe buchen' }).click();
+  await page.waitForTimeout(500);
+  if (!/Vorgemerktes Material/.test(reservedQuestion) || !reservedQuestion.includes(reservation.number)) throw new Error(`Rückfrage bei vorgemerktem Material fehlt: „${reservedQuestion}“`);
+  if ((await api('GET', `/materials/${resA.id}`)).material.issuedQty) throw new Error('Vorgemerktes Gerät trotz Abbruch ausgegeben');
+
+  // ausgeben: anderes Gerät derselben Kategorie per Scan statt des vorgemerkten
+  await page.goto(`${BASE}#/vormerkungen/${reservation.id}`);
+  page.once('dialog', (d) => void d.accept());
+  await page.getByRole('button', { name: 'Jetzt ausgeben' }).click();
+  await page.getByRole('heading', { name: `Vormerkung ${reservation.number} ausgeben` }).waitFor();
+  await page.locator('.handover-box').getByText('0 von 1 gescannt').waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${resB.code}`);
+  await page.getByText('SC20-90002 statt SC20-90001 eingetragen.').first().waitFor();
+  await page.locator('.handover-box').getByText('1 von 1 gescannt').waitFor();
+  if ((await page.getByLabel('Empfänger Zeile 1', { exact: true }).inputValue()) !== 'OFw Vormerk') throw new Error('Ausgabe der Vormerkung: Empfänger nicht übernommen');
+  await shot(page, 'vormerkung-ausgeben');
+  await page.getByRole('button', { name: 'Ausgabe buchen' }).click();
+  await page.getByText(`aus Vormerkung ${reservation.number}`).waitFor();
+  const resDone = await api('GET', `/reservations/${reservation.id}`);
+  const resAAfter = await api('GET', `/materials/${resA.id}`);
+  const resBAfter = await api('GET', `/materials/${resB.id}`);
+  if (resDone.status !== 'issued' || !resDone.issueId || resAAfter.material.reservation || resAAfter.material.issuedQty || resBAfter.material.issuedQty !== 1) {
+    throw new Error(`Ausgabe der Vormerkung falsch: ${JSON.stringify({ resDone, a: resAAfter.material, b: resBAfter.material })}`);
+  }
+  await page.goto(`${BASE}#/einstellungen/protokoll`);
+  await page.getByLabel('Bereich').selectOption('issue');
+  await page.locator('.table tbody tr').filter({ hasText: `Vormerkung ${reservation.number} ausgegeben als` }).waitFor();
+  await page.locator('.table tbody tr').filter({ hasText: 'Ausgabe vorgemerkt' }).waitFor();
 
   // ------------------------------------------------------------ Weitere Seiten
   log('Weitere Seiten');

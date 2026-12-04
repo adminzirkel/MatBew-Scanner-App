@@ -19,6 +19,7 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
   { value: 'available', label: 'Verfügbar' },
   { value: 'issued', label: 'Ausgegeben (MAL)' },
   { value: 'loan', label: 'Leihe' },
+  { value: 'reserved', label: 'Vorgemerkt' },
   { value: 'repair', label: 'Instandsetzung' },
   { value: 'retired', label: 'Ausgemustert' },
 ];

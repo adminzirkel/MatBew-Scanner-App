@@ -443,6 +443,45 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (event_id, occurrence)
   );
   `,
+  // 9: Vormerkungen – Ausgabe oder Leihe für einen späteren Tag; der Bestand wird erst bei der Ausgabe gebucht
+  `
+  CREATE TABLE reservations (
+    id INTEGER PRIMARY KEY,
+    number TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'issue' CHECK (kind IN ('issue', 'loan')),
+    planned_date TEXT NOT NULL,
+    return_date TEXT,
+    unit_name TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    recipients TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'issued', 'cancelled')),
+    issue_id INTEGER REFERENCES issues(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    closed_at TEXT,
+    closed_by TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX reservations_status ON reservations(status, planned_date);
+
+  CREATE TABLE reservation_lines (
+    id INTEGER PRIMARY KEY,
+    reservation_id INTEGER NOT NULL REFERENCES reservations(id) ON DELETE CASCADE,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    material_name TEXT NOT NULL DEFAULT '',
+    material_ident TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT '',
+    quantity REAL NOT NULL DEFAULT 1,
+    recipient TEXT NOT NULL DEFAULT '',
+    sheet_name TEXT NOT NULL DEFAULT '',
+    sheet_number TEXT NOT NULL DEFAULT '',
+    accessories TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE INDEX reservation_lines_reservation ON reservation_lines(reservation_id);
+  CREATE INDEX reservation_lines_material ON reservation_lines(material_id);
+  `,
 ];
 
 /**

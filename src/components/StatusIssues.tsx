@@ -4,7 +4,7 @@
  */
 import { useEffect } from 'react';
 import { Link } from 'react-router';
-import type { CalendarOccurrence, CalendarStatus, StatusIssue } from '../../shared/types';
+import type { CalendarOccurrence, CalendarReservation, CalendarStatus, ReservationsDue, StatusIssue } from '../../shared/types';
 import { shortDate } from '../domain/calendarView';
 import { apiPost, errorText, useApi } from '../lib/api';
 import { useCan } from '../lib/session';
@@ -18,10 +18,11 @@ export interface DueCounts {
 }
 
 const NO_CALENDAR: CalendarStatus = { today: [], reminders: [] };
+const NO_RESERVATIONS: ReservationsDue = { overdue: [], today: [], tomorrow: [] };
 
 /** Hinweise und Termine laden; alle 5 Minuten neu (Sicherungen laufen auch ohne Änderungen im Hintergrund). */
-export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; calendar: CalendarStatus; reload: () => void } {
-  const { data, reload } = useApi<{ issues: StatusIssue[]; due?: DueCounts; calendar?: CalendarStatus }>('/status');
+export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; calendar: CalendarStatus; reservations: ReservationsDue; reload: () => void } {
+  const { data, reload } = useApi<{ issues: StatusIssue[]; due?: DueCounts; calendar?: CalendarStatus; reservations?: ReservationsDue }>('/status');
   useEffect(() => {
     const timer = setInterval(reload, 5 * 60_000);
     window.addEventListener('focus', reload);
@@ -30,7 +31,13 @@ export function useStatusIssues(): { issues: StatusIssue[]; due: DueCounts; cale
       window.removeEventListener('focus', reload);
     };
   }, [reload]);
-  return { issues: data?.issues ?? [], due: data?.due ?? { soon: 0, overdue: 0 }, calendar: data?.calendar ?? NO_CALENDAR, reload };
+  return {
+    issues: data?.issues ?? [],
+    due: data?.due ?? { soon: 0, overdue: 0 },
+    calendar: data?.calendar ?? NO_CALENDAR,
+    reservations: data?.reservations ?? NO_RESERVATIONS,
+    reload,
+  };
 }
 
 function occurrenceLine(o: CalendarOccurrence): string {
@@ -55,6 +62,35 @@ export function CalendarPill({ calendar }: { calendar: CalendarStatus }) {
   return (
     <Link to={target} className="scanner-pill tone-info calendar-pill" title={title}>
       <Icon name="calendar" size={16} />
+      <span>{text}</span>
+    </Link>
+  );
+}
+
+function reservationLine(r: CalendarReservation): string {
+  return `${r.number} (${shortDate(r.plannedDate)}): ${r.lines} ${r.lines === 1 ? 'Zeile' : 'Zeilen'}${r.recipients ? ` an ${r.recipients}` : ''}`;
+}
+
+/** Vormerkungen in der Kopfleiste: nicht abgeholt, heute und morgen auszugeben. */
+export function ReservationPill({ reservations }: { reservations: ReservationsDue }) {
+  const { overdue, today, tomorrow } = reservations;
+  const first = overdue[0] ?? today[0] ?? tomorrow[0];
+  if (!first) return null;
+  const n = (k: number) => `${k} ${k === 1 ? 'Vormerkung' : 'Vormerkungen'}`;
+  const text = overdue.length ? `${n(overdue.length)} nicht ausgegeben` : today.length ? `Heute ${n(today.length)} ausgeben` : `Morgen ${n(tomorrow.length)}`;
+  const title = [
+    ...(overdue.length ? ['Nicht ausgegeben:', ...overdue.map(reservationLine)] : []),
+    ...(today.length ? ['Heute:', ...today.map(reservationLine)] : []),
+    ...(tomorrow.length ? ['Morgen:', ...tomorrow.map(reservationLine)] : []),
+  ].join('\n');
+  const all = [...overdue, ...today, ...tomorrow];
+  return (
+    <Link
+      to={all.length === 1 ? `/vormerkungen/${first.id}` : '/vormerkungen'}
+      className={`scanner-pill tone-${overdue.length ? 'warn' : 'info'} reservation-pill`}
+      title={title}
+    >
+      <Icon name="bookmark" size={16} />
       <span>{text}</span>
     </Link>
   );

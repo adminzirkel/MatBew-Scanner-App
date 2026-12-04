@@ -11,6 +11,7 @@ import { CalendarPage } from './pages/CalendarPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { IssueDetailPage } from './pages/IssueDetailPage';
 import { IssuePage } from './pages/IssuePage';
+import { ReservationDetailPage, ReservationsPage } from './pages/ReservationsPage';
 import { IssuesPage } from './pages/IssuesPage';
 import { ImportPage } from './pages/ImportPage';
 import { InspectionsPage } from './pages/InspectionsPage';
@@ -166,6 +167,8 @@ export function App() {
               <Route path="/kalender" element={<CalendarPage />} />
               <Route path="/ausgabe" element={<IssuePage key="issue" kind="issue" />} />
               <Route path="/leihe" element={<IssuePage key="loan" kind="loan" />} />
+              <Route path="/vormerkungen" element={<ReservationsPage />} />
+              <Route path="/vormerkungen/:id" element={<ReservationDetailPage />} />
               <Route path="/ruecknahme" element={<ReturnPage />} />
               <Route path="/ausgaben" element={<IssuesPage />} />
               <Route path="/ausgaben/:id" element={<IssueDetailPage />} />

@@ -1,12 +1,12 @@
 /**
- * Kalender: eigene Termine (auch wiederkehrend), Fristen der Ausgabelisten und Leihen, fällige
- * Prüfungen und Feiertage – je Tag zusammengefasst. Monatsansicht mit Tagesdetails und Liste.
+ * Kalender: eigene Termine (auch wiederkehrend), Fristen der Ausgabelisten und Leihen, Vormerkungen,
+ * fällige Prüfungen und Feiertage – je Tag zusammengefasst. Monatsansicht mit Tagesdetails und Liste.
  * Termine anlegen und ändern dürfen Administratoren, ansehen alle.
  */
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { addDays, diffDays, isDate, isoWeek, WEEKDAY_SHORT } from '../../shared/recurrence';
-import type { CalendarOccurrence, CalendarRange, DueInspection } from '../../shared/types';
+import type { CalendarOccurrence, CalendarRange, CalendarReservation, DueInspection } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { CALENDAR_MONTH_PAGE, CalendarListSheet, CalendarMonthSheet } from '../components/CalendarSheet';
 import { EventDialog, type EventTarget } from '../components/EventDialog';
@@ -27,6 +27,8 @@ import {
   longDate,
   monthRange,
   monthTitle,
+  reservationLine,
+  reservationsText,
   saveFilters,
   shiftMonth,
   spanText,
@@ -34,6 +36,7 @@ import {
   type CalendarFilters,
   type ShownDay,
 } from '../domain/calendarView';
+import { handoverTarget } from '../domain/reservations';
 import { useApi } from '../lib/api';
 import { todayIso } from '../lib/format';
 import { A4_PAGE, printPages, savePdf } from '../lib/print';
@@ -128,7 +131,7 @@ export function CalendarPage() {
     <div className="page calendar-page">
       <PageHeader
         title="Kalender"
-        subtitle="Termine, Fristen der Ausgabelisten und Leihen, fällige Prüfungen und Feiertage – je Tag zusammengefasst."
+        subtitle="Termine, Fristen der Ausgabelisten und Leihen, Vormerkungen, fällige Prüfungen und Feiertage – je Tag zusammengefasst."
         actions={
           <>
             <button type="button" className="btn" onClick={() => void pdf()} disabled={!days}>
@@ -238,6 +241,7 @@ function dayLabel(d: ShownDay): string {
   if (d.events.length) parts.push(`${d.events.length} ${d.events.length === 1 ? 'Termin' : 'Termine'}`);
   if (d.issues.length) parts.push(`Frist: ${issuesText(d.issues.length, false)}`);
   if (d.loans.length) parts.push(`Rückgabe: ${issuesText(d.loans.length, true)}`);
+  if (d.reservations.length) parts.push(reservationsText(d.reservations.length));
   if (d.inspections.length) parts.push(`${inspectionCount(d.inspections)} Prüfungen fällig`);
   if (d.overdue) parts.push('Überfälliges');
   return parts.join(' – ');
@@ -282,7 +286,9 @@ function MonthGrid({
           {week.map((date, i) => {
             const d = days.get(date);
             if (!d) return <div key={date} className="cal-day" />;
-            const overdueCount = d.overdue ? d.overdue.issues.length + d.overdue.loans.length + inspectionCount(d.overdue.inspections) : 0;
+            const overdueCount = d.overdue
+              ? d.overdue.issues.length + d.overdue.loans.length + d.overdue.reservations.length + inspectionCount(d.overdue.inspections)
+              : 0;
             const chips = d.events.slice(0, MAX_CHIPS);
             const classes = [
               'cal-day',
@@ -324,6 +330,7 @@ function MonthGrid({
                 {d.events.length > MAX_CHIPS && <span className="cal-more">+ {d.events.length - MAX_CHIPS} weitere</span>}
                 {d.issues.length > 0 && <span className="cal-chip kind-issues">{issuesText(d.issues.length, false)}</span>}
                 {d.loans.length > 0 && <span className="cal-chip kind-loans">{issuesText(d.loans.length, true)}</span>}
+                {d.reservations.length > 0 && <span className="cal-chip kind-reservations">{reservationsText(d.reservations.length)}</span>}
                 {d.inspections.length > 0 && <span className="cal-chip kind-inspections">{inspectionCount(d.inspections)} Prüf.</span>}
               </button>
             );
@@ -369,7 +376,7 @@ function DayDetails({
   onNew?: () => void;
   compact?: boolean;
 }) {
-  const empty = !day.events.length && !day.issues.length && !day.loans.length && !day.inspections.length && !day.overdue;
+  const empty = !day.events.length && !day.issues.length && !day.loans.length && !day.reservations.length && !day.inspections.length && !day.overdue;
   return (
     <div className="cal-details">
       <div className="cal-details-head">
@@ -413,6 +420,17 @@ function DayDetails({
                 </span>
                 <span className="small muted">{i.openLines} offen</span>
               </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {day.reservations.length > 0 && (
+        <div className="cal-block">
+          <h3>Vormerkungen</h3>
+          <ul className="cal-due-list">
+            {day.reservations.map((r) => (
+              <ReservationItem key={r.id} r={r} today={today} />
             ))}
           </ul>
         </div>
@@ -511,6 +529,23 @@ function InspectionDue({ date, typeId, typeName, count }: { date: string; typeId
   );
 }
 
+function ReservationItem({ r, today }: { r: CalendarReservation; today: string }) {
+  const staff = useCan('staff');
+  return (
+    <li className="cal-due kind-reservations">
+      <Link to={`/vormerkungen/${r.id}`} className="mono">
+        {r.number}
+      </Link>
+      <span>{reservationLine(r)}</span>
+      {staff && r.plannedDate <= today && (
+        <Link to={handoverTarget(r)} className="btn btn-sm">
+          Jetzt ausgeben
+        </Link>
+      )}
+    </li>
+  );
+}
+
 function OverdueBlock({ day }: { day: ShownDay }) {
   const o = day.overdue!;
   return (
@@ -527,6 +562,18 @@ function OverdueBlock({ day }: { day: ShownDay }) {
               {i.recipients && ` · ${i.recipients}`}
             </span>
             <span className="small">seit {dateDe(i.dueAt)}</span>
+          </li>
+        ))}
+        {o.reservations.map((r) => (
+          <li key={`v${r.id}`} className="cal-due kind-overdue">
+            <Link to={`/vormerkungen/${r.id}`} className="mono">
+              {r.number}
+            </Link>
+            <span>
+              Vormerkung nicht ausgegeben
+              {r.recipients && ` · ${r.recipients}`}
+            </span>
+            <span className="small">seit {dateDe(r.plannedDate)}</span>
           </li>
         ))}
         {o.inspections.map((i) => (

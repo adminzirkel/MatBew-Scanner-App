@@ -5,22 +5,30 @@
  *
  * Material verleihen (kind="loan"): ein Entleiher für den ganzen Leihschein, Rückgabedatum ist Pflicht,
  * danach wird der Leihschein statt der Ausgabeliste gedruckt.
+ *
+ * Vormerken: Liegt „Ausgabe am“ in der Zukunft, wird nicht gebucht, sondern vorgemerkt. Das Material
+ * bleibt bis dahin verfügbar. `?vormerkung=ID` gibt eine Vormerkung aus (Geräte zur Bestätigung
+ * scannen, ein anderes Gerät derselben Kategorie ersetzt ein noch nicht gescanntes),
+ * `?vormerkung=ID&aendern=1` ändert sie.
  */
 import { accessoryCount, accessoryTypesFor, materialIdent } from '../../shared/materialInfo';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { sheetNumberFor } from '../../shared/issueSheet';
-import type { AccessoryType, Issue, IssueKind, Material, MaterialDetail, ScanLookup } from '../../shared/types';
+import { addDays } from '../../shared/recurrence';
+import type { AccessoryType, Issue, IssueKind, Material, MaterialDetail, Reservation, ScanLookup } from '../../shared/types';
 import { AccessoryPicker, type AccessoryOption } from '../components/AccessoryPicker';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
 import { MaterialSearch } from '../components/MaterialSearch';
+import { confirmDialog } from '../components/Modal';
 import { SheetGrid, type GridChange, type GridRow } from '../components/SheetGrid';
 import { useToast } from '../components/Toast';
 import { availability } from '../domain/availability';
+import { confirmReserved, editTarget, handoverTarget, reservedText, reservedTitle } from '../domain/reservations';
 import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
-import { apiGet, apiPost, errorText, useApi } from '../lib/api';
+import { apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
 import { formatDate, formatQuantity, todayIso } from '../lib/format';
 import { useCan, useSession } from '../lib/session';
 
@@ -34,7 +42,15 @@ interface CartLine {
   sheetDate: string;
   /** Mitgegebenes Zubehör je Zubehörart (z. B. FSP), Vorgabe 0. */
   accessories: Record<number, number>;
+  /** Beim Ausgeben einer Vormerkung: Zeile stammt aus der Vormerkung … */
+  reserved?: boolean;
+  /** … und das Gerät wurde gescannt. */
+  confirmed?: boolean;
+  /** Ersetzt dieses vorgemerkte Gerät (Kennung). */
+  replaces?: string;
 }
+
+type Mode = 'issue' | 'reserve' | 'edit' | 'handover';
 
 let nextKey = 1;
 
@@ -90,29 +106,52 @@ export function parseQuantity(value: string): number | null {
 }
 
 export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
+  const [params] = useSearchParams();
+  const reservationId = Number(params.get('vormerkung')) || null;
+  const edit = reservationId !== null && params.get('aendern') === '1';
+  // neu aufbauen, wenn eine andere Vormerkung geöffnet wird
+  return <IssueForm key={`${reservationId ?? 'neu'}-${edit ? 'aendern' : 'ausgeben'}`} kind={kind} reservationId={reservationId} edit={edit} />;
+}
+
+function IssueForm({ kind, reservationId, edit }: { kind: IssueKind; reservationId: number | null; edit: boolean }) {
   const loan = kind === 'loan';
   const { meta } = useSession();
   const staff = useCan('staff');
   const toast = useToast();
+  const navigate = useNavigate();
   const { settings } = useScanner();
   const [params] = useSearchParams();
   const { data: recipients } = useApi<string[]>('/recipients');
+  const today = todayIso();
+  const loanDays = meta.settings.defaultLoanDays ?? 14;
+  // MAL: nach der Frist (Vorgabe 6 Wochen) neu unterschreiben; Leihe: Standard-Leihdauer
+  const dueDays = loan ? loanDays : (meta.settings.issueDueWeeks ?? 6) * 7;
   const [cart, setCart] = useState<CartLine[]>([]);
   const [unitName, setUnitName] = useState(meta.settings.issueSheet.unitName);
   const [borrower, setBorrower] = useState('');
-  // MAL: nach der Frist (Vorgabe 6 Wochen) neu unterschreiben; Leihe: Standard-Leihdauer
-  const dueDays = loan ? (meta.settings.defaultLoanDays ?? 14) : (meta.settings.issueDueWeeks ?? 6) * 7;
-  const [dueAt, setDueAt] = useState(todayIso(dueDays));
+  // „Vormerken“ auf der Materialseite: Vorschlag morgen
+  const [plannedDate, setPlannedDate] = useState(() => (params.get('vormerken') && !reservationId ? todayIso(1) : today));
+  // Frist (MAL), Rückgabe (Leihe) bzw. beim Vormerken „voraussichtlich zurück“
+  const [dueAt, setDueAt] = useState(() => (params.get('vormerken') && !reservationId ? (loan ? todayIso(1 + loanDays) : '') : todayIso(dueDays)));
   const [purpose, setPurpose] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Issue | null>(null);
+  const [doneReservation, setDoneReservation] = useState<Reservation | null>(null);
+  const [reservation, setReservation] = useState<Reservation | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   // erzwingt nach einer ungültigen Eingabe das Zurücksetzen der Zellen
   const [gridVersion, setGridVersion] = useState(0);
   const [lastError, setLastError] = useState<string | null>(null);
   // aktueller Stand auch zwischen zwei schnellen Scans (vor dem nächsten Rendern)
   const cartRef = useRef(cart);
   cartRef.current = cart;
+
+  const handover = reservationId !== null && !edit;
+  const mode: Mode = edit ? 'edit' : handover ? 'handover' : plannedDate > today ? 'reserve' : 'issue';
+  const reserving = mode === 'reserve' || mode === 'edit';
+  // eine nicht abgeholte Vormerkung darf ihren alten Ausgabetag behalten
+  const minPlanned = edit && reservation && reservation.plannedDate < today ? reservation.plannedDate : today;
 
   const update = (next: CartLine[]) => {
     cartRef.current = next;
@@ -126,9 +165,21 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     recipient,
     sheetName: m.name,
     sheetNumber: sheetNumberFor(m),
-    sheetDate: todayIso(),
+    sheetDate: reserving ? plannedDate : todayIso(),
     accessories: {},
   });
+
+  const reject = (msg: string, silent: boolean) => {
+    setLastError(msg);
+    if (settings.beep && !silent) beep('error');
+    toast(msg, 'error');
+  };
+
+  const accept = (next: CartLine[], silent: boolean) => {
+    setLastError(null);
+    if (settings.beep && !silent) beep('ok');
+    update(next);
+  };
 
   const addMaterial = (m: Material, silent = false) => {
     const a = availability(m);
@@ -136,6 +187,35 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     const planned = current.filter((l) => l.material.id === m.id).reduce((sum, l) => sum + l.quantity, 0);
     const last = [...current].reverse().find((l) => l.material.id === m.id);
     const consumableLoan = loan && m.consumable;
+
+    if (mode === 'handover') {
+      // Vorgemerktes Gerät gescannt: bestätigen
+      const own = current.find((l) => l.material.id === m.id && l.reserved && !l.confirmed);
+      if (own) return accept(current.map((l) => (l.key === own.key ? { ...l, material: m, confirmed: true } : l)), silent);
+      // Anderes Gerät derselben Kategorie: ersetzt ein noch nicht gescanntes (Empfänger und Zubehör bleiben)
+      const target =
+        m.kind === 'single' && !last && a.available > 0 && m.categoryId !== null
+          ? current.find((l) => l.reserved && !l.confirmed && l.material.kind === 'single' && l.material.categoryId === m.categoryId)
+          : undefined;
+      if (target) {
+        const replaced: CartLine = { ...target, material: m, sheetName: m.name, sheetNumber: sheetNumberFor(m), confirmed: true, replaces: materialIdent(target.material) };
+        toast(`${materialIdent(m)} statt ${materialIdent(target.material)} eingetragen.`, 'info');
+        return accept(
+          current.map((l) => (l.key === target.key ? clampAccessories(replaced) : l)),
+          silent,
+        );
+      }
+    }
+
+    if (reserving) {
+      // Vormerken: Das Material bleibt bis zum Ausgabetag in der Kammer – nur Ausgemustertes geht nicht
+      if (consumableLoan) return reject(`${materialIdent(m)} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`, silent);
+      if (m.status === 'retired') return reject(`${materialIdent(m)} „${m.name}“ ist ausgemustert.`, silent);
+      if (m.kind === 'single' && last) return reject(`${materialIdent(m)} ist bereits in der Liste.`, silent);
+      if (m.kind === 'bulk' && planned + 1 > m.quantity) return reject(`${materialIdent(m)} „${m.name}“: Bestand ${formatQuantity(m.quantity)} ${m.unit}.`, silent);
+      return accept(last ? current.map((l) => (l.key === last.key ? { ...l, quantity: l.quantity + 1 } : l)) : [...current, newLine(m)], silent);
+    }
+
     if (consumableLoan || a.available <= 0 || (m.kind === 'single' && last) || planned + 1 > a.available) {
       const msg =
         m.kind === 'single' && last
@@ -143,15 +223,13 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
           : consumableLoan
             ? `${materialIdent(m)} „${m.name}“ ist Verbrauchsmaterial und kann nicht verliehen werden.`
             : `${materialIdent(m)} „${m.name}“: ${a.label} – kann nicht ${loan ? 'verliehen' : 'ausgegeben'} werden.`;
-      setLastError(msg);
-      if (settings.beep && !silent) beep('error');
-      toast(msg, 'error');
-      return;
+      return reject(msg, silent);
     }
-    setLastError(null);
-    if (settings.beep && !silent) beep('ok');
+    if (m.reservation && !(handover && m.reservation.id === reservationId)) {
+      toast(`${materialIdent(m)} ist vorgemerkt: ${reservedTitle(m.reservation)}`, 'warn');
+    }
     // Mengenartikel erneut gescannt: Menge der letzten Zeile erhöhen
-    update(last ? current.map((l) => (l.key === last.key ? { ...l, quantity: l.quantity + 1 } : l)) : [...current, newLine(m)]);
+    accept(last ? current.map((l) => (l.key === last.key ? { ...l, quantity: l.quantity + 1 } : l)) : [...current, newLine(m)], silent);
   };
 
   // Material aus der Adresse (z. B. „Ausgeben“ auf der Materialseite)
@@ -163,8 +241,74 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
       .catch(() => undefined);
   }, []); // eslint-disable-line
 
+  // Vormerkung laden: zum Ausgeben bzw. Ändern
+  useEffect(() => {
+    if (!reservationId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await apiGet<Reservation>(`/reservations/${reservationId}`);
+        if (cancelled) return;
+        if (r.kind !== kind) {
+          navigate(edit ? editTarget(r) : handoverTarget(r), { replace: true });
+          return;
+        }
+        if (r.status !== 'open') {
+          setLoadError(`Die Vormerkung ${r.number} ist ${r.status === 'issued' ? `schon ausgegeben (${r.issueNumber || 'Ausgabe'})` : 'storniert'}.`);
+          return;
+        }
+        const ids = r.lines.map((l) => l.materialId).filter((x): x is number => x !== null);
+        const materials = ids.length ? await apiGet<Material[]>(`/materials?ids=${ids.join(',')}`) : [];
+        if (cancelled) return;
+        const byId = new Map(materials.map((m) => [m.id, m]));
+        const lines: CartLine[] = r.lines.flatMap((l) => {
+          const m = l.materialId ? byId.get(l.materialId) : undefined;
+          if (!m) return [];
+          return [
+            {
+              key: nextKey++,
+              material: m,
+              quantity: l.quantity,
+              recipient: l.recipient,
+              sheetName: l.sheetName || m.name,
+              sheetNumber: l.sheetNumber || sheetNumberFor(m),
+              sheetDate: edit ? r.plannedDate : todayIso(),
+              accessories: Object.fromEntries(l.accessories.map((a) => [a.typeId, a.qty])),
+              reserved: !edit,
+              confirmed: false,
+            },
+          ];
+        });
+        const lost = r.lines.length - lines.length;
+        if (lost > 0) toast(`${lost} ${lost === 1 ? 'Material der Vormerkung gibt' : 'Materialien der Vormerkung gibt'} es nicht mehr.`, 'warn');
+        setReservation(r);
+        setUnitName(r.unitName);
+        setPurpose(r.purpose);
+        setNote(r.note);
+        if (loan) setBorrower(r.lines[0]?.recipient || r.recipients);
+        if (edit) {
+          setPlannedDate(r.plannedDate);
+          setDueAt(r.returnDate ?? '');
+        } else {
+          setDueAt(loan ? (r.returnDate && r.returnDate >= todayIso() ? r.returnDate : todayIso(loanDays)) : todayIso(dueDays));
+        }
+        update(lines);
+      } catch (err) {
+        if (!cancelled) setLoadError(errorText(err));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []); // eslint-disable-line
+
   useScanHandler(async (scan) => {
-    if (done) setDone(null);
+    if (done || doneReservation) {
+      // nach dem Ausgeben einer Vormerkung geht es mit einer neuen Seite weiter
+      if (reservationId) return;
+      setDone(null);
+      setDoneReservation(null);
+    }
     try {
       const r = await apiGet<ScanLookup>(`/scan?code=${encodeURIComponent(scan.raw)}`);
       if (r.kind === 'material') {
@@ -182,11 +326,11 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
   const optionsFor = (l: Pick<CartLine, 'material' | 'quantity'>) => accessoryOptions(meta.accessoryTypes, l.material, l.quantity);
 
   /** Zubehör höchstens so viel wie am Gerät (nach einer Mengenänderung). */
-  const clampAccessories = (l: CartLine): CartLine => {
+  function clampAccessories(l: CartLine): CartLine {
     const acc: Record<number, number> = {};
     for (const o of optionsFor(l)) if (l.accessories[o.typeId]) acc[o.typeId] = Math.min(l.accessories[o.typeId]!, o.max);
     return { ...l, accessories: acc };
-  };
+  }
 
   const setAccessory = (keys: number[], typeId: number, qty: number) => {
     update(
@@ -216,32 +360,82 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     update(next);
   };
 
+  /** Ausgabetag ändern: späterer Tag = vormerken. Frist bzw. Rückgabe passen sich an. */
+  const changePlanned = (value: string) => {
+    const date = value && value >= minPlanned ? value : minPlanned;
+    if (loan) {
+      if (!dueAt || dueAt < date || dueAt === addDays(plannedDate, loanDays)) setDueAt(addDays(date, loanDays));
+    } else if (!edit && date > today !== plannedDate > today) {
+      setDueAt(date > today ? '' : todayIso(dueDays));
+    }
+    setPlannedDate(date);
+    update(cartRef.current.map((l) => ({ ...l, sheetDate: date > today || edit ? date : todayIso() })));
+  };
+
+  const linesPayload = () =>
+    cartRef.current.map((l) => ({
+      materialId: l.material.id,
+      quantity: l.quantity,
+      recipient: loan ? borrower.trim() : l.recipient.trim(),
+      sheetName: l.sheetName,
+      sheetNumber: l.sheetNumber,
+      sheetDate: l.sheetDate,
+      accessories: Object.entries(l.accessories)
+        .filter(([, qty]) => qty > 0)
+        .map(([typeId, qty]) => ({ typeId: Number(typeId), qty })),
+    }));
+
+  const resetForm = () => {
+    update([]);
+    setPurpose('');
+    setNote('');
+    setBorrower('');
+  };
+
   const submit = async () => {
     setBusy(true);
     try {
+      if (reserving) {
+        const body = { kind, plannedDate, returnDate: dueAt || null, unitName, purpose, note, lines: linesPayload() };
+        if (edit && reservation) {
+          const r = await apiPut<Reservation>(`/reservations/${reservation.id}`, body);
+          toast(`Vormerkung ${r.number} gespeichert.`);
+          navigate(`/vormerkungen/${r.id}`);
+        } else {
+          const r = await apiPost<Reservation>('/reservations', body);
+          toast(`Vormerkung ${r.number} für ${formatDate(r.plannedDate)} angelegt.`);
+          setDoneReservation(r);
+          resetForm();
+        }
+        return;
+      }
+      if (mode === 'handover') {
+        const open = cartRef.current.filter((l) => l.reserved && !l.confirmed);
+        if (
+          open.length &&
+          !confirmDialog(
+            `${open.length === 1 ? 'Ein vorgemerktes Gerät wurde' : `${open.length} vorgemerkte Geräte wurden`} nicht gescannt: ${open
+              .slice(0, 10)
+              .map((l) => materialIdent(l.material))
+              .join(', ')}.\n\nTrotzdem so ausgeben?`,
+          )
+        )
+          return;
+      }
+      const items = cartRef.current.map((l) => ({ materialId: l.material.id, quantity: l.quantity }));
+      if (!(await confirmReserved(items, dueAt || null, reservation?.id ?? null))) return;
       const issue = await apiPost<Issue>('/issues', {
         kind,
         unitName,
         dueAt: dueAt || null,
         purpose,
         note,
-        lines: cart.map((l) => ({
-          materialId: l.material.id,
-          quantity: l.quantity,
-          recipient: loan ? borrower.trim() : l.recipient.trim(),
-          sheetName: l.sheetName,
-          sheetNumber: l.sheetNumber,
-          sheetDate: l.sheetDate,
-          accessories: Object.entries(l.accessories)
-            .filter(([, qty]) => qty > 0)
-            .map(([typeId, qty]) => ({ typeId: Number(typeId), qty })),
-        })),
+        lines: linesPayload(),
+        reservationId: reservation?.id ?? null,
+        ignoreReservations: true,
       });
       setDone(issue);
-      update([]);
-      setPurpose('');
-      setNote('');
-      setBorrower('');
+      resetForm();
       toast(`${loan ? 'Leihe' : 'Ausgabe'} ${issue.number} gebucht.`);
     } catch (err) {
       toast(errorText(err), 'error');
@@ -251,6 +445,22 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
   };
 
   if (!staff) return <div className="page"><p className="error-box">Für {loan ? 'das Verleihen' : 'die Ausgabe'} fehlt die Berechtigung.</p></div>;
+
+  if (loadError) {
+    return (
+      <div className="page narrow">
+        <p className="error-box">{loadError}</p>
+        <div className="row">
+          <Link to={reservationId ? `/vormerkungen/${reservationId}` : '/vormerkungen'} className="btn">
+            Zur Vormerkung
+          </Link>
+          <Link to={loan ? '/leihe' : '/ausgabe'} className="btn">
+            {loan ? 'Material verleihen' : 'Material ausgeben'}
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (done) {
     return (
@@ -271,12 +481,13 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
               </>
             )}
             {done.dueAt && <> · {loan ? 'Rückgabe' : 'neu unterschreiben'} bis {formatDate(done.dueAt)}</>}
+            {reservation && <> · aus Vormerkung {reservation.number}</>}
           </p>
           <div className="row center">
             <Link to={`/ausgaben/${done.id}?drucken=1`} className="btn btn-primary btn-lg">
               <Icon name="printer" /> {loan ? 'Leihschein drucken' : 'Ausgabeliste drucken'}
             </Link>
-            <button type="button" className="btn btn-lg" onClick={() => setDone(null)}>
+            <button type="button" className="btn btn-lg" onClick={() => (reservationId ? navigate(loan ? '/leihe' : '/ausgabe') : setDone(null))}>
               <Icon name="plus" /> {loan ? 'Nächste Leihe' : 'Nächste Ausgabe'}
             </button>
           </div>
@@ -290,14 +501,59 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
     );
   }
 
+  if (doneReservation) {
+    const r = doneReservation;
+    return (
+      <div className="page narrow">
+        <div className="card success-card">
+          <div className="success-icon reserved">
+            <Icon name="bookmark" size={34} />
+          </div>
+          <h1>Vormerkung {r.number} angelegt</h1>
+          <p>
+            {r.lines.length} {r.lines.length === 1 ? 'Zeile' : 'Zeilen'}
+            {r.recipients && (
+              <>
+                {' '}
+                für <strong>{r.recipients}</strong>
+              </>
+            )}{' '}
+            · {loan ? 'Leihe ab' : 'Ausgabe am'} <strong>{formatDate(r.plannedDate)}</strong>
+            {r.returnDate && <> · zurück bis {formatDate(r.returnDate)}</>}
+          </p>
+          <div className="row center">
+            <Link to={`/vormerkungen/${r.id}`} className="btn btn-primary btn-lg">
+              <Icon name="bookmark" /> Vormerkung ansehen
+            </Link>
+            <button type="button" className="btn btn-lg" onClick={() => setDoneReservation(null)}>
+              <Icon name="plus" /> Weitere Vormerkung
+            </button>
+          </div>
+          <p className="muted small">
+            Das Material bleibt bis dahin verfügbar und ist als vorgemerkt gekennzeichnet. Die Vormerkung steht im Kalender. Am Ausgabetag über „Jetzt ausgeben“ die{' '}
+            {loan ? 'Leihe' : 'Ausgabeliste'} buchen.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (reservationId && !reservation) return <div className="page"><p className="muted">Vormerkung wird geladen …</p></div>;
+
+  const reservedLines = cart.filter((l) => l.reserved);
+  const confirmedCount = reservedLines.filter((l) => l.confirmed).length;
+
   const rows: GridRow[] = cart.map((l, index) => {
     const a = availability(l.material);
     const options = optionsFor(l);
+    const r = l.material.reservation;
+    const otherReservation = r && !(reservation && r.id === reservation.id) ? r : null;
     return {
       key: l.key,
       quantity: l.quantity,
       unit: l.material.unit,
       quantityEditable: l.material.kind === 'bulk',
+      dateEditable: !reserving,
       sheetName: l.sheetName,
       sheetNumber: l.sheetNumber,
       recipient: l.recipient,
@@ -305,11 +561,30 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
       accessories: options.length ? (
         <AccessoryPicker options={options} value={l.accessories} label={`Zeile ${index + 1}`} onChange={(typeId, qty) => setAccessory([l.key], typeId, qty)} />
       ) : undefined,
+      status:
+        mode === 'handover' ? (
+          l.confirmed ? (
+            <span className="badge badge-ok">
+              <Icon name="check" size={12} /> gescannt
+            </span>
+          ) : l.reserved ? (
+            <span className="badge badge-muted">nicht gescannt</span>
+          ) : (
+            <span className="badge badge-partial">zusätzlich</span>
+          )
+        ) : undefined,
       sub: (
         <>
           {materialIdent(l.material)}
-          {l.material.kind === 'bulk' && <span>· verfügbar {formatQuantity(a.available)} {l.material.unit}</span>}
+          {l.replaces && <span>· statt {l.replaces}</span>}
+          {l.material.kind === 'bulk' && !reserving && <span>· verfügbar {formatQuantity(a.available)} {l.material.unit}</span>}
+          {(reserving || mode === 'handover') && a.available <= 0 && <span className="warn-text">· derzeit: {a.label}</span>}
           {l.material.consumable && <span>· Verbrauch</span>}
+          {otherReservation && (
+            <span className="reserved-text" title={reservedTitle(otherReservation)}>
+              · {reservedText(otherReservation)} ({otherReservation.number})
+            </span>
+          )}
         </>
       ),
       actions: (
@@ -339,19 +614,67 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
   });
   const withoutRecipient = cart.filter((l) => !l.recipient.trim()).length;
   const missing = loan ? [!borrower.trim() && 'Entleiher', !dueAt && 'Rückgabedatum'].filter(Boolean).join(' und ') : '';
+  const what = loan ? 'Leihe' : 'Ausgabe';
+  const title =
+    mode === 'reserve'
+      ? `${what} vormerken`
+      : mode === 'edit'
+        ? `Vormerkung ${reservation?.number ?? ''} ändern`
+        : mode === 'handover'
+          ? `Vormerkung ${reservation?.number ?? ''} ausgeben`
+          : loan
+            ? 'Material verleihen'
+            : 'Material ausgeben';
+  const subtitle =
+    mode === 'reserve' || mode === 'edit'
+      ? `Das Material wird für den ${formatDate(plannedDate)} vorgemerkt und bleibt bis dahin verfügbar. Gebucht wird erst bei der Ausgabe.`
+      : mode === 'handover'
+        ? `Geräte zur Bestätigung scannen und ${loan ? 'die Leihe' : 'die Ausgabe'} buchen – danach ${loan ? 'den Leihschein' : 'die Ausgabeliste'} drucken.`
+        : loan
+          ? 'Entleiher und Rückgabedatum eintragen, Material scannen, Leihe buchen – danach Leihschein drucken. Für einen späteren Tag: „Leihe ab“ ändern, dann wird vorgemerkt.'
+          : 'Material scannen, Empfänger eintragen, Ausgabe buchen – danach Ausgabeliste drucken. Für einen späteren Tag: „Ausgabe am“ ändern, dann wird vorgemerkt.';
 
   return (
     <div className="page">
       <PageHeader
-        title={loan ? 'Material verleihen' : 'Material ausgeben'}
-        subtitle={
-          loan
-            ? 'Entleiher und Rückgabedatum eintragen, Material scannen, Leihe buchen – danach Leihschein drucken.'
-            : 'Material scannen, Empfänger eintragen, Ausgabe buchen – danach Ausgabeliste drucken.'
+        title={title}
+        subtitle={subtitle}
+        actions={
+          reservation ? (
+            <Link to={`/vormerkungen/${reservation.id}`} className="btn">
+              <Icon name="bookmark" /> Zur Vormerkung
+            </Link>
+          ) : undefined
         }
       />
+      {mode === 'handover' && reservation && (
+        <div className="info-box handover-box">
+          <Icon name="bookmark" size={18} />
+          <div>
+            <strong>
+              Vorgemerkt für {formatDate(reservation.plannedDate)}
+              {reservation.plannedDate < today && ' (nicht abgeholt)'}
+            </strong>
+            <span>
+              {' '}
+              · angelegt von {reservation.createdBy}. Jedes Gerät zur Bestätigung scannen. Ein anderes Gerät derselben Kategorie ersetzt ein noch nicht gescanntes – Empfänger
+              und Zubehör bleiben.
+            </span>
+          </div>
+          <span className={`badge ${confirmedCount === reservedLines.length ? 'badge-ok' : 'badge-partial'}`}>
+            {confirmedCount} von {reservedLines.length} gescannt
+          </span>
+        </div>
+      )}
       <section className="card issue-head">
         <div className="form-grid">
+          {mode !== 'handover' && (
+            <label className="field">
+              <span>{loan ? 'Leihe ab' : 'Ausgabe am'}</span>
+              <input type="date" value={plannedDate} min={minPlanned} onChange={(e) => changePlanned(e.target.value)} />
+              <small className="hint">{reserving ? 'Späterer Tag: wird vorgemerkt.' : 'Heute = sofort buchen, später = vormerken.'}</small>
+            </label>
+          )}
           {loan && (
             <label className="field">
               <span>Entleiher *</span>
@@ -378,8 +701,8 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
             <input value={purpose} onChange={(e) => setPurpose(e.target.value)} placeholder="z. B. Übung Nord" />
           </label>
           <label className="field">
-            <span>{loan ? 'Rückgabe bis *' : 'Frist (neu unterschreiben bis)'}</span>
-            <input type="date" value={dueAt} min={todayIso()} onChange={(e) => setDueAt(e.target.value)} required={loan} />
+            <span>{loan ? 'Rückgabe bis *' : reserving ? 'Voraussichtlich zurück' : 'Frist (neu unterschreiben bis)'}</span>
+            <input type="date" value={dueAt} min={reserving ? plannedDate : todayIso()} onChange={(e) => setDueAt(e.target.value)} required={loan} />
           </label>
           <label className="field">
             <span>Bemerkung</span>
@@ -404,24 +727,33 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
           />
         ) : (
           <>
-            <SheetGrid key={gridVersion} rows={rows} editable loan={loan} onChange={applyChanges} suggestions={recipients ?? []} selectionActions={(keys, clear) => (
-              <>
-                <BulkAccessorySelect
-                  options={mergeOptions(cartRef.current.filter((l) => keys.includes(l.key)).map(optionsFor))}
-                  onPick={(typeId, qty) => setAccessory(keys, typeId, qty)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
-                    update(cartRef.current.filter((l) => !keys.includes(l.key)));
-                    clear();
-                  }}
-                >
-                  <Icon name="trash" /> Entfernen
-                </button>
-              </>
-            )} />
+            <SheetGrid
+              key={gridVersion}
+              rows={rows}
+              editable
+              loan={loan}
+              showStatus={mode === 'handover'}
+              onChange={applyChanges}
+              suggestions={recipients ?? []}
+              selectionActions={(keys, clear) => (
+                <>
+                  <BulkAccessorySelect
+                    options={mergeOptions(cartRef.current.filter((l) => keys.includes(l.key)).map(optionsFor))}
+                    onPick={(typeId, qty) => setAccessory(keys, typeId, qty)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => {
+                      update(cartRef.current.filter((l) => !keys.includes(l.key)));
+                      clear();
+                    }}
+                  >
+                    <Icon name="trash" /> Entfernen
+                  </button>
+                </>
+              )}
+            />
             <p className="muted small grid-hint">
               {loan
                 ? 'Bezeichnung, Versorgungsnummer und Datum lassen sich direkt in der Tabelle ändern. Alle Angaben bleiben auch nach dem Buchen änderbar.'
@@ -432,11 +764,12 @@ export function IssuePage({ kind = 'issue' }: { kind?: IssueKind }) {
         <div className="issue-submit">
           <div className="muted small">
             {cart.length} {cart.length === 1 ? 'Zeile' : 'Zeilen'}
+            {mode === 'handover' && reservedLines.length > 0 && ` · ${confirmedCount} von ${reservedLines.length} vorgemerkten gescannt`}
             {!loan && cart.length > 0 && withoutRecipient > 0 && ` · ${withoutRecipient} ohne Empfänger (bleibt für Handeintrag leer)`}
             {loan && missing && ` · Bitte ${missing} angeben.`}
           </div>
           <button type="button" className="btn btn-primary btn-lg" disabled={busy || cart.length === 0 || Boolean(missing)} onClick={() => void submit()}>
-            <Icon name="check" /> {loan ? 'Leihe buchen' : 'Ausgabe buchen'}
+            <Icon name={reserving ? 'bookmark' : 'check'} /> {mode === 'edit' ? 'Vormerkung speichern' : mode === 'reserve' ? 'Vormerken' : loan ? 'Leihe buchen' : 'Ausgabe buchen'}
           </button>
         </div>
       </section>

@@ -10,6 +10,7 @@ import {
   type MaterialDetail,
   type MaterialInspection,
   type MaterialStatus,
+  type Reservation,
 } from '../../shared/types';
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
@@ -19,6 +20,7 @@ import { ScaledLabel } from '../components/LabelView';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import { availability } from '../domain/availability';
+import { reservationState } from '../domain/reservations';
 import { apiDelete, apiGet, apiPost, apiPut, errorText, useApi } from '../lib/api';
 import { readImage } from '../lib/files';
 import { formatDate, formatDateTime, formatQuantity, relativeDays, todayIso } from '../lib/format';
@@ -145,6 +147,11 @@ export function MaterialDetailPage() {
                 <Icon name="loan" /> Verleihen
               </Link>
             )}
+            {staff && m.status !== 'retired' && (
+              <Link to={`/ausgabe?material=${m.id}&vormerken=1`} className="btn" title="Für einen späteren Tag vormerken">
+                <Icon name="bookmark" /> Vormerken
+              </Link>
+            )}
             {staff && avail.available > 0 && (
               <Link to={`/ausgabe?material=${m.id}`} className="btn btn-primary">
                 <Icon name="issue" /> Ausgeben
@@ -239,6 +246,7 @@ export function MaterialDetailPage() {
         </div>
 
         <div className="detail-main">
+          {m.reservation && <MaterialReservations materialId={m.id} />}
           {(m.notes || staff) && (
             <section className={`card comment-card${m.notes ? ' has-comment' : ''}`}>
               <div className="card-head">
@@ -628,5 +636,45 @@ function StockDialog({ material, onClose, onDone }: { material: Material; onClos
       </label>
       {error && <p className="error-box">{error}</p>}
     </Modal>
+  );
+}
+
+/** Offene Vormerkungen des Materials. */
+function MaterialReservations({ materialId }: { materialId: number }) {
+  const { data } = useApi<Reservation[]>(`/reservations?material=${materialId}`);
+  if (!data?.length) return null;
+  return (
+    <section className="card reservations-card" aria-label="Vormerkungen">
+      <div className="card-head">
+        <h2>
+          <Icon name="bookmark" size={18} /> Vorgemerkt
+        </h2>
+        <Link to="/vormerkungen" className="link">
+          Alle Vormerkungen
+        </Link>
+      </div>
+      <p className="small muted">Das Material ist verfügbar, aber für folgende Ausgabe vorgemerkt. Bitte bis dahin bereithalten.</p>
+      <ul className="due-list">
+        {data.map((r) => {
+          const line = r.lines.find((l) => l.materialId === materialId);
+          const state = reservationState(r);
+          return (
+            <li key={r.id}>
+              <span className={`badge badge-${state.tone}`}>{state.label}</span>
+              <div className="grow">
+                <div className="cell-main">
+                  <Link to={`/vormerkungen/${r.id}`}>{r.number}</Link>{' '}
+                  <span className="muted small">
+                    {r.kind === 'loan' ? 'Leihe' : 'Ausgabe'} am {formatDate(r.plannedDate)}
+                    {r.returnDate && ` bis ${formatDate(r.returnDate)}`}
+                  </span>
+                </div>
+                <div className="cell-sub">{[line?.recipient || r.recipients || 'ohne Empfänger', r.purpose].filter(Boolean).join(' · ')}</div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

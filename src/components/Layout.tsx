@@ -8,7 +8,7 @@ import { beep, useScanHandler, useScanner } from '../hooks/useScanner';
 import { CameraPanel } from './CameraPanel';
 import { Icon, type IconName } from './Icons';
 import { Modal } from './Modal';
-import { CalendarPill, DuePill, StatusPill, useStatusIssues } from './StatusIssues';
+import { CalendarPill, DuePill, ReservationPill, StatusPill, useStatusIssues } from './StatusIssues';
 import { useToast } from './Toast';
 import { toggleTheme, useTheme } from '../lib/theme';
 
@@ -32,6 +32,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
     items: [
       { to: '/ausgabe', label: 'Material ausgeben', icon: 'issue', staff: true },
       { to: '/leihe', label: 'Material verleihen', icon: 'loan', staff: true },
+      { to: '/vormerkungen', label: 'Vormerkungen', icon: 'bookmark' },
       { to: '/ruecknahme', label: 'Rücknahme', icon: 'return', staff: true },
       { to: '/ausgaben', label: 'Ausgabelisten', icon: 'list' },
       { to: '/empfaenger', label: 'Offen je Empfänger', icon: 'user' },
@@ -102,8 +103,9 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
   const [search, setSearch] = useState('');
   const { portChoice, choosePort, cameraOpen, setCameraOpen } = useScanner();
   const theme = useTheme();
-  const { due, calendar } = useStatusIssues();
+  const { due, calendar, reservations } = useStatusIssues();
   const dueTotal = due.soon + due.overdue;
+  const reservationsNow = reservations.overdue.length + reservations.today.length;
 
   useScanHandler((scan) => void lookup(scan.raw));
 
@@ -141,6 +143,11 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
                     {it.to === '/kalender' && calendar.today.length > 0 && (
                       <span className="nav-badge info" title="Termine heute">
                         {calendar.today.length}
+                      </span>
+                    )}
+                    {it.to === '/vormerkungen' && reservationsNow > 0 && (
+                      <span className={`nav-badge ${reservations.overdue.length ? 'warn' : 'info'}`} title="Vormerkungen heute auszugeben">
+                        {reservationsNow}
                       </span>
                     )}
                     {it.to === '/ausgaben' && dueTotal > 0 && (
@@ -186,6 +193,7 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
             />
           </form>
           <div className="topbar-right">
+            <ReservationPill reservations={reservations} />
             <CalendarPill calendar={calendar} />
             <DuePill due={due} />
             <StatusPill />

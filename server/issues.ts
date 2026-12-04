@@ -35,6 +35,7 @@ import {
 import { addMovement, audit, getSettings, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { appendMaterialComment, availableQty, getMaterial, likePattern, listMaterials } from './materials';
+import { checkIssueConflicts, checkReservationForIssue, closeReservation } from './reservations';
 import { badRequest, conflict, notFound, parseJson } from './validate';
 
 interface LineRow {
@@ -338,6 +339,10 @@ export interface IssueInput {
   purpose: string;
   note: string;
   lines: LineInput[];
+  /** Ausgabe einer Vormerkung: diese wird danach als ausgegeben abgeschlossen. */
+  reservationId?: number | null;
+  /** Vorgemerktes Material trotzdem ausgeben (nach Rückfrage). */
+  ignoreReservations?: boolean;
 }
 
 /** Prüft, ob die gewünschten Mengen ausgegeben werden können (mehrere Zeilen je Material möglich). */
@@ -388,7 +393,7 @@ function accessoryTypesOf(db: DB, categoryId: number | null): AccessoryType[] {
  * Zubehör einer Zeile prüfen: nur Zubehörarten der Kategorie, höchstens so viel, wie am Gerät ist.
  * Bereits zurückgegebenes Zubehör (`previous`) bleibt erhalten.
  */
-function buildAccessories(db: DB, m: Material, quantity: number, wanted: AccessoryQty[] | undefined, previous: LineAccessory[] = []): LineAccessory[] {
+export function buildAccessories(db: DB, m: Material, quantity: number, wanted: AccessoryQty[] | undefined, previous: LineAccessory[] = []): LineAccessory[] {
   const out: LineAccessory[] = [];
   const types = accessoryTypesOf(db, m.categoryId);
   for (const w of wanted ?? []) {
@@ -491,7 +496,9 @@ export function createIssue(ctx: Ctx, input: IssueInput): Issue {
   if (loan && input.lines.some((l) => !l.recipient.trim())) throw badRequest('Bitte den Entleiher angeben.');
   if (loan && !input.dueAt) throw badRequest('Bitte angeben, bis wann die Leihe zurückgegeben wird.');
   return transaction(ctx.db, () => {
+    const reservation = input.reservationId ? checkReservationForIssue(ctx.db, input.reservationId, input.kind) : null;
     const materials = checkIssuable(ctx, input.lines, input.kind);
+    checkIssueConflicts(ctx.db, input.lines, input.dueAt, reservation?.id ?? null, Boolean(input.ignoreReservations));
     const settings = getSettings(ctx.db);
     const at = nowIso();
     const year = at.slice(0, 4);
@@ -510,7 +517,14 @@ export function createIssue(ctx: Ctx, input: IssueInput): Issue {
     refreshIssue(ctx.db, issueId, at);
     const issue = getIssue(ctx.db, issueId);
     const what = loan ? `Leihe ${number}` : number;
-    audit(ctx, 'issue', 'issue', issueId, `${what}: ${countLabel(input.lines.length, 'Zeile', 'Zeilen')}${issue.recipients ? ` an ${issue.recipients}` : ''}`);
+    audit(
+      ctx,
+      'issue',
+      'issue',
+      issueId,
+      `${what}: ${countLabel(input.lines.length, 'Zeile', 'Zeilen')}${issue.recipients ? ` an ${issue.recipients}` : ''}${reservation ? ` (aus Vormerkung ${reservation.number})` : ''}`,
+    );
+    if (reservation) closeReservation(ctx, reservation, issue);
     return issue;
   });
 }
@@ -661,13 +675,14 @@ function changeQuantity(ctx: Ctx, issue: Issue, line: IssueLine, qty: number, at
 }
 
 /** Material nachträglich auf eine bestehende Ausgabeliste setzen. */
-export function addLines(ctx: Ctx, issueId: number, lines: LineInput[]): Issue {
+export function addLines(ctx: Ctx, issueId: number, lines: LineInput[], ignoreReservations = false): Issue {
   if (!lines.length) throw badRequest('Bitte mindestens ein Material hinzufügen.');
   return transaction(ctx.db, () => {
     const issue = getIssue(ctx.db, issueId);
     if (issue.lines.length + lines.length > 500) throw badRequest('Zu viele Zeilen (höchstens 500).');
     if (issue.kind === 'loan' && lines.some((l) => !l.recipient.trim())) throw badRequest('Bitte den Entleiher angeben.');
     const materials = checkIssuable(ctx, lines, issue.kind);
+    checkIssueConflicts(ctx.db, lines, issue.dueAt, null, ignoreReservations);
     const at = nowIso();
     insertLines(ctx, issue, lines, materials, at);
     refreshIssue(ctx.db, issueId, at);
@@ -1033,6 +1048,7 @@ export function dashboard(db: DB, today = todayIso()): DashboardData {
       inspectionDue: materials.filter((m) => m.inspectionDue && m.inspectionDue <= inspectionLimit).length,
       lowStock: materials.filter((m) => m.minQuantity !== null && m.kind === 'bulk' && m.quantity <= m.minQuantity).length,
       openIssues: (db.prepare('SELECT COUNT(*) AS n FROM issues WHERE closed_at IS NULL').get() as { n: number }).n,
+      reserved: materials.filter((m) => m.reservation).length,
     },
     openLines: openLines.slice(0, 200),
     due: due.slice(0, 50),

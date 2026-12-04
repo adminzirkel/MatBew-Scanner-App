@@ -5,7 +5,17 @@
 import { toCsv } from '../shared/csv';
 import { formatDate } from '../shared/labelLayout';
 import { accessoryCount, accessoryTypesFor, kindLabel } from '../shared/materialInfo';
-import { AUDIT_AREAS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type AccessoryQty, type AuditArea, type MovementType, type Role } from '../shared/types';
+import {
+  AUDIT_AREAS,
+  MATERIAL_STATUS_LABELS,
+  MOVEMENT_LABELS,
+  roleAllows,
+  type AccessoryQty,
+  type AuditArea,
+  type MovementType,
+  type ReservationInput,
+  type Role,
+} from '../shared/types';
 import {
   authenticate,
   changeOwnPassword,
@@ -66,6 +76,15 @@ import {
   setPhoto,
   updateMaterial,
 } from './materials';
+import {
+  cancelReservation,
+  createReservation,
+  getReservation,
+  issueConflicts,
+  listReservations,
+  reservationsDue,
+  updateReservation,
+} from './reservations';
 import {
   deleteAccessoryType,
   deleteCategory,
@@ -434,6 +453,8 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       purpose: str(b.purpose, { max: 300 }),
       note: str(b.note, { max: 2000 }),
       lines: parseLines(b.lines),
+      reservationId: optId(b.reservationId),
+      ignoreReservations: bool(b.ignoreReservations),
     });
   });
   add('PUT', '/issues/:id', 'staff', ({ params, body, ctx }) => {
@@ -484,7 +505,9 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
   add('POST', '/issues/:id/renew', 'staff', ({ params, body, ctx }) => renewIssue(ctx, id(params.id), renewInput(body)));
   // Mehrere Listen zu einer neuen Liste zusammenfassen
   add('POST', '/issues/renew', 'staff', ({ body, ctx }) => renewLines(ctx, renewInput(body)));
-  add('POST', '/issues/:id/lines', 'staff', ({ params, body, ctx }) => addLines(ctx, id(params.id), parseLines(obj(body).lines)));
+  add('POST', '/issues/:id/lines', 'staff', ({ params, body, ctx }) =>
+    addLines(ctx, id(params.id), parseLines(obj(body).lines), bool(obj(body).ignoreReservations)),
+  );
   add('DELETE', '/issues/:id/lines/:line', 'staff', ({ params, ctx }) => removeLine(ctx, id(params.id), id(params.line)));
   add('GET', '/recipients', 'viewer', () => listRecipients(db()));
   add('POST', '/returns', 'staff', ({ body, ctx }) => {
@@ -507,6 +530,49 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     openLinesFor(db(), { search: str(query.get('search'), { max: 200 }), recipient: str(query.get('recipient'), { max: 300 }) }),
   );
   add('GET', '/recipients/open', 'viewer', () => openRecipients(db()));
+
+  // ---------------------------------------------------------------- Vormerkungen
+  const reservationInput = (body: unknown): ReservationInput => {
+    const b = obj(body);
+    const plannedDate = optDate(b.plannedDate, 'Ausgabetag');
+    if (!plannedDate) throw badRequest('Bitte den Ausgabetag angeben.');
+    return {
+      kind: oneOf(b.kind, ['issue', 'loan'] as const, 'Art', 'issue'),
+      plannedDate,
+      returnDate: optDate(b.returnDate, 'Rückgabe'),
+      unitName: str(b.unitName, { max: 200 }),
+      purpose: str(b.purpose, { max: 300 }),
+      note: str(b.note, { max: 2000 }),
+      lines: parseLines(b.lines).map(({ sheetDate: _date, ...line }) => line),
+    };
+  };
+  add('GET', '/reservations', 'viewer', ({ query }) =>
+    listReservations(db(), {
+      status: oneOf(query.get('status'), ['open', 'issued', 'cancelled', 'all'] as const, 'Status', 'open'),
+      search: str(query.get('search'), { max: 200 }),
+      materialId: optId(query.get('material')),
+      limit: int(query.get('limit'), 'Anzahl', { fallback: 500, min: 1, max: 5000 }),
+    }),
+  );
+  add('GET', '/reservations/:id', 'viewer', ({ params }) => getReservation(db(), id(params.id)));
+  add('POST', '/reservations', 'staff', ({ body, ctx }) => createReservation(ctx, reservationInput(body)));
+  add('PUT', '/reservations/:id', 'staff', ({ params, body, ctx }) => updateReservation(ctx, id(params.id), reservationInput(body)));
+  add('POST', '/reservations/:id/cancel', 'staff', ({ params, body, ctx }) => cancelReservation(ctx, id(params.id), str(obj(body).reason, { max: 500 })));
+  // Vor dem Buchen: Ist Material davon vorgemerkt? (nur lesen)
+  add(
+    'POST',
+    '/reservations/conflicts',
+    'viewer',
+    ({ body }) => {
+      const b = obj(body);
+      const items = (Array.isArray(b.items) ? b.items : []).slice(0, 1000).map((i) => {
+        const o = obj(i);
+        return { materialId: id(o.materialId, 'Material'), quantity: num(o.quantity, 'Menge', { fallback: 1, min: 0, max: 1e9 }) };
+      });
+      return issueConflicts(db(), items, optDate(b.dueAt, 'Frist'), optId(b.reservationId));
+    },
+    { readOnly: true },
+  );
   add('GET', '/movements', 'viewer', ({ query }) =>
     listMovements(db(), {
       from: query.get('from') || null,
@@ -785,6 +851,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
         issues: core.issues(),
         due: { soon: due.filter((d) => !d.overdue).length, overdue: due.filter((d) => d.overdue).length },
         calendar: calendarStatus(db()),
+        reservations: reservationsDue(db()),
       };
     },
     { allowPasswordChange: true },
