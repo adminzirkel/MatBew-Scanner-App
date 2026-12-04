@@ -3,7 +3,7 @@
  * Datenserver (frische Testdaten) + Vite-Vorschau des Builds starten, dann die wichtigsten Abläufe
  * durchklicken – Einrichtung, Material anlegen, Ausgabe per Scanner-Eingabe, Ausgabeliste,
  * Rücknahme, Leihe, Prüfungen, Werkstatt, Listen zusammenfassen, Offen je Empfänger,
- * Bestandsnachweis, CSV-Import, Inventur, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
+ * Bestandsnachweis, Kalender, CSV-Import, Inventur, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
  * Die Webcam ersetzt eine Videodatei mit dem QR-Code eines Materials (Chromium „fake capture“).
  *
  *   npm run build && npm run e2e
@@ -668,6 +668,94 @@ async function main() {
   await page.locator('.workshop-history').getByText(order.number).waitFor();
   await page.locator('.workshop-history').getByText('Mangel: Akku lädt nicht').waitFor();
   await shot(page, 'material-werkstatt');
+
+  // ------------------------------------------------------------ Kalender: Reihe, einzelner Termin, Fristen, Druck, Journal
+  log('Kalender');
+  const localDate = (offset) =>
+    page.evaluate((n) => {
+      const d = new Date();
+      d.setDate(d.getDate() + n);
+      return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    }, offset);
+  const calToday = await localDate(0);
+  const calNext = await localDate(14);
+  const calMoved = await localDate(15);
+  const deDate = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+  await page.goto(`${BASE}#/kalender`);
+  await page.locator('.cal-month').waitFor();
+  await page.getByRole('button', { name: 'Neuer Termin' }).click();
+  const eventDialog = page.getByRole('dialog', { name: 'Neuer Termin' });
+  await eventDialog.getByLabel('Titel').fill('Prüfung der Kammer');
+  if ((await eventDialog.getByLabel('Datum').inputValue()) !== calToday) throw new Error('Neuer Termin: Datum nicht mit heute vorbelegt');
+  await eventDialog.getByLabel('Ganztägig (ohne Uhrzeit)').uncheck();
+  await eventDialog.getByLabel('Beginn', { exact: true }).fill('09:00');
+  await eventDialog.getByLabel('Ende (optional)').fill('10:30');
+  await eventDialog.getByLabel('Ort').fill('Kammer');
+  await eventDialog.getByLabel('Wiederholen').selectOption('weekly');
+  await eventDialog.getByLabel('Wiederholen alle … Wochen').fill('2');
+  await eventDialog.locator('.event-preview').getByText(/Alle 2 Wochen am \w+/).waitFor();
+  await eventDialog.getByLabel('Erinnerung').selectOption('1');
+  await eventDialog.getByLabel('Verknüpfen mit').selectOption('inspection');
+  await eventDialog.getByLabel('Prüfart').selectOption({ label: 'Sichtprüfung' });
+  await shot(page, 'kalender-termin');
+  await eventDialog.getByRole('button', { name: 'Speichern' }).click();
+  await page.getByText('Termin „Prüfung der Kammer“ angelegt.').waitFor();
+  const panel = page.locator('.cal-day-panel');
+  await panel.getByText('09:00–10:30 Uhr').waitFor();
+  await panel.getByRole('link', { name: 'Jetzt prüfen' }).waitFor();
+  await page.locator('.topbar').getByText('Heute: 09:00 Prüfung der Kammer').waitFor();
+  const series = await api('GET', `/calendar?from=${calToday}&to=${await localDate(41)}`);
+  const seriesDays = series.days.filter((d) => d.events.some((e) => e.title === 'Prüfung der Kammer')).map((d) => d.date);
+  if (seriesDays.join() !== [calToday, calNext, await localDate(28)].join()) throw new Error(`Reihe alle 2 Wochen: ${seriesDays.join()}`);
+
+  // nur einen Termin der Reihe um einen Tag verschieben
+  await page.goto(`${BASE}#/kalender?monat=${calNext.slice(0, 7)}&tag=${calNext}`);
+  await panel.getByRole('button', { name: '„Prüfung der Kammer“ bearbeiten' }).click();
+  await page.getByRole('button', { name: /Nur diesen Termin/ }).click();
+  const singleDialog = page.getByRole('dialog', { name: 'Einzelnen Termin bearbeiten' });
+  await singleDialog.getByLabel('Datum').fill(calMoved);
+  await singleDialog.getByRole('button', { name: 'Speichern' }).click();
+  await page.getByText(`Termin am ${deDate(calNext)} geändert.`).waitFor();
+  await panel.getByText('Prüfung der Kammer').waitFor({ state: 'detached' });
+  await page.goto(`${BASE}#/kalender?monat=${calMoved.slice(0, 7)}&tag=${calMoved}`);
+  await panel.getByText('einzeln geändert').waitFor();
+
+  // Frist einer Ausgabeliste am Tag der Frist
+  const openIssues = await api('GET', '/issues?status=open');
+  const dueIssue = openIssues.find((i) => i.dueAt && i.dueAt >= calToday && i.kind === 'issue');
+  if (!dueIssue) throw new Error('Kalender: keine offene Ausgabeliste mit Frist');
+  await page.goto(`${BASE}#/kalender?monat=${dueIssue.dueAt.slice(0, 7)}&tag=${dueIssue.dueAt}`);
+  await panel.getByRole('link', { name: dueIssue.number }).waitFor();
+  await panel.getByText('neu unterschreiben').first().waitFor();
+  await page.goto(`${BASE}#/kalender`);
+  await page.locator('.cal-day.today .cal-chip.kind-event').filter({ hasText: 'Prüfung der Kammer' }).waitFor();
+  await shot(page, 'kalender-monat');
+  const printedCal = await page.evaluate(() => window.__printed);
+  await page.getByRole('button', { name: 'Monat drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedCal, { timeout: 5000 });
+  if (!(await page.locator('.print-root .cal-sheet').count())) throw new Error('Kalender: Monatsblatt fehlt im Druck');
+  await page.getByRole('tab', { name: 'Liste' }).click();
+  await page.locator('.cal-list-day.today').getByText('Prüfung der Kammer').waitFor();
+  await shot(page, 'kalender-liste');
+
+  // Feiertage des Bundeslands (Einstellungen → Allgemein)
+  await page.goto(`${BASE}#/einstellungen/allgemein`);
+  await page.getByLabel('Feiertage').selectOption('BY');
+  await page.getByRole('button', { name: 'Speichern' }).last().click();
+  await page.getByText('Einstellungen gespeichert.').waitFor();
+  const nextYear = Number(calToday.slice(0, 4)) + 1;
+  await page.goto(`${BASE}#/kalender?monat=${nextYear}-01`);
+  await page.locator('.cal-month').getByText('Heilige Drei Könige').waitFor();
+
+  // Startseite und Journal
+  await page.goto(`${BASE}#/`);
+  await page.getByRole('region', { name: 'Nächste Termine' }).getByText('Prüfung der Kammer').waitFor();
+  await page.goto(`${BASE}#/einstellungen/protokoll`);
+  await page.getByLabel('Bereich').selectOption('calendar');
+  await page.locator('.table tbody tr').filter({ hasText: 'einzeln geändert, verschoben auf' }).waitFor();
+  const calRows = await page.locator('.table tbody tr').count();
+  if (calRows !== 2) throw new Error(`Journal „Kalender“: erwartet 2 Einträge, gefunden ${calRows}`);
+  await shot(page, 'journal-kalender');
 
   // ------------------------------------------------------------ Weitere Seiten
   log('Weitere Seiten');

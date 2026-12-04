@@ -63,13 +63,19 @@ MatBew installiert ist**, und werden automatisch gesichert.
   [Offen je Empfänger und Bestandsnachweis](#offen-je-empfänger-und-bestandsnachweis)).
 - **Bestandsnachweis**: Bestand gegliedert nach Kategorie, Fahrzeug oder Lagerort mit Zustand bzw.
   Verbleib, auf A4 mit Unterschriftsfeldern oder als PDF.
-- **Übersichten**: Startseite mit Kennzahlen und ablaufenden Fristen; **Ausgabelisten** mit den
+- **Kalender**: Eigene Termine, auch wiederkehrend (z. B. „Prüfung der Kammer“ alle 2 Wochen), und
+  automatisch eingetragene Fristen – Ausgabelisten, Leihen, fällige Prüfungen – sowie Feiertage, je
+  Tag zusammengefasst. Monatsansicht und Liste, Druck auf A4 (siehe [Kalender](#kalender)).
+- **Übersichten**: Startseite mit Kennzahlen, ablaufenden Fristen und den nächsten Terminen; **Ausgabelisten** mit den
   Ansichten offen, läuft ab, überfällig, ohne Unterschrift und abgeschlossen, jede Liste mit
   Knopf zum erneuten Drucken; außerdem eine Bewegungsliste (alle Aus-, Leih- und Rückgaben mit
   Empfänger, Export als CSV).
 - **Benutzer und Rechte**:
   - Rollen: Administrator, Lager (Ausgabe & Pflege), Nur lesen.
-  - Sperre nach Fehlversuchen, automatische Abmeldung, Änderungsprotokoll.
+  - Sperre nach Fehlversuchen, automatische Abmeldung.
+  - **Änderungsprotokoll** (Einstellungen → Protokoll): jede Buchung und jede Änderung mit Zeitpunkt
+    und Benutzer, filterbar nach Bereich (z. B. Ausgabe und Leihe, Werkstatt, Kalender) und
+    Zeitraum, als CSV speicherbar.
 - **Datensicherung**:
   - Automatisch, beim Beenden und auf Knopfdruck, wahlweise verschlüsselt.
   - Optional zusätzlich auf eine externe Festplatte an diesem Rechner (dann immer verschlüsselt).
@@ -377,6 +383,35 @@ verleihen**. Eine Leihe hat einen eigenen Nummernkreis (`L-2026-0001`, Präfix u
 Leihen stehen zusammen mit den Ausgabelisten unter **Ausgabelisten** (Filter „Leihen“) und bleiben dort
 änderbar, auch der Entleiher. Die Rücknahme läuft wie bei einer Ausgabe per Scan. Überfällige Leihen
 erscheinen auf der Startseite.
+
+## Kalender
+
+Der **Kalender** fasst alles mit Datum zusammen:
+
+- **Termine**: mit oder ohne Uhrzeit, auch über mehrere Tage, mit Ort, Notiz und Farbe. Ein Termin
+  kann sich wiederholen: täglich, alle N Wochen an gewählten Wochentagen, monatlich (am selben Tag
+  oder z. B. „am 2. Dienstag“) oder jährlich, ohne Ende, bis zu einem Datum oder für eine Anzahl
+  Termine.
+- **Fristen** (automatisch): Ausgabelisten, die neu unterschrieben werden müssen, Leihen mit
+  Rückgabedatum und fällige Prüfungen – je Tag zusammengefasst, z. B. „Sichtprüfung: 5 Geräte“.
+  Was schon überfällig ist, steht beim heutigen Tag.
+- **Feiertage**: gesetzliche Feiertage, ohne Internet berechnet. Vorgabe sind die bundesweiten
+  Feiertage, das Bundesland wird unter **Einstellungen → Allgemein** gewählt.
+
+Ein Klick auf einen Tag zeigt rechts alle Einträge mit Links zu den Ausgabelisten und den fälligen
+Geräten. Die **Liste** zeigt vier Wochen am Stück. Oben lässt sich auswählen, was angezeigt wird
+(Termine, Ausgabelisten, Leihen, Prüfungen, Feiertage). **Monat drucken** gibt den Monat auf A4 quer
+aus, **Liste drucken** die Termine auf A4 hoch, beides auch als PDF.
+
+Termine anlegen und ändern dürfen **Administratoren**, alle anderen sehen den Kalender. Bei einer
+Terminreihe fragt MatBew, was sich ändern soll: **nur dieser Termin** (z. B. verschieben oder
+absagen), **dieser und alle folgenden** (z. B. neue Uhrzeit ab sofort) oder **alle Termine der
+Reihe**. Abgesagte Termine lassen sich wiederherstellen. Jede Änderung steht im Änderungsprotokoll.
+
+Ein Termin kann mit einer **Prüfung** (Prüfart, optional Fahrzeug und Kategorie) oder einer
+**Inventur** (Lagerort) verknüpft werden. Am Termin erscheint dann **Jetzt prüfen** bzw. **Inventur
+beginnen**. Mit **Erinnerung** (z. B. 1 Tag vorher) erscheint der Termin vorab oben in der
+Kopfleiste; Termine des heutigen Tages stehen dort immer.
 
 ## Zustände und Kommentar
 

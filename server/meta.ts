@@ -4,6 +4,7 @@
  */
 import { LABEL_PRESETS, MAX_LABEL_MM, RESERVED_KEYS, sanitizeElements, slugKey } from '../shared/labelLayout';
 import type { AccessoryType, AppSettings, Category, FieldDef, FieldType, InspectionType, IntervalUnit, LabelLayout, Location, Meta, Vehicle } from '../shared/types';
+import { isHolidayRegion, type HolidayRegion } from '../shared/holidays';
 import { audit, DEFAULT_SETTINGS, getSettings, saveSettings, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { badRequest, bool, color, conflict, int, notFound, num, obj, oneOf, optImage, optNum, parseJson, str } from './validate';
@@ -370,7 +371,14 @@ export function parseSettings(body: unknown, current: AppSettings): AppSettings 
       unitName: text(sheet.unitName, cs.unitName, 200),
       formCode: text(sheet.formCode, cs.formCode, 60),
     },
+    holidayRegion: holidayRegion(b.holidayRegion, current.holidayRegion),
   };
+}
+
+function holidayRegion(value: unknown, current: HolidayRegion): HolidayRegion {
+  if (value === undefined) return current;
+  if (!isHolidayRegion(value)) throw badRequest('Bundesland für Feiertage ungültig.');
+  return value;
 }
 
 export function updateSettings(ctx: Ctx, body: unknown): AppSettings {

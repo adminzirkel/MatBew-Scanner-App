@@ -1,10 +1,12 @@
 import { materialIdent } from '../../shared/materialInfo';
 import { Link } from 'react-router';
-import { ISSUE_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type DashboardData, type DueIssue } from '../../shared/types';
+import { addDays } from '../../shared/recurrence';
+import { ISSUE_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, type CalendarOccurrence, type CalendarRange, type DashboardData, type DueIssue } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon, type IconName } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
 import { StatusCard } from '../components/StatusIssues';
+import { shortDate, timeText } from '../domain/calendarView';
 import { useApi } from '../lib/api';
 import { formatDate, formatDateTime, formatQuantity, relativeDays, todayIso } from '../lib/format';
 import { useCan, useSession } from '../lib/session';
@@ -65,6 +67,7 @@ export function DashboardPage() {
           </div>
 
           {data.due.length > 0 && <DueCard due={data.due} staff={staff} />}
+          <UpcomingCard today={today} />
 
           <div className="dash-grid">
             <section className="card span-2">
@@ -188,6 +191,48 @@ export function DashboardPage() {
         </>
       )}
     </div>
+  );
+}
+
+const UPCOMING_DAYS = 7;
+
+/** Eigene Termine der nächsten 7 Tage (nur wenn es welche gibt). */
+function UpcomingCard({ today }: { today: string }) {
+  const { data } = useApi<CalendarRange>(`/calendar?from=${today}&to=${addDays(today, UPCOMING_DAYS - 1)}`);
+  if (!data) return null;
+  const seen = new Set<string>();
+  const items: { o: CalendarOccurrence; date: string }[] = [];
+  for (const d of data.days) {
+    for (const o of d.events) {
+      const key = `${o.eventId}-${o.occurrence}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ o, date: d.date });
+    }
+  }
+  if (!items.length) return null;
+  return (
+    <section className="card upcoming-card" aria-label="Nächste Termine">
+      <div className="card-head">
+        <h2>Nächste Termine</h2>
+        <Link to="/kalender?ansicht=liste" className="link">
+          Kalender <Icon name="chevronRight" size={14} />
+        </Link>
+      </div>
+      <ul className="upcoming-list">
+        {items.slice(0, 8).map(({ o, date }) => (
+          <li key={`${o.eventId}-${o.occurrence}`}>
+            <Link to={`/kalender?monat=${date.slice(0, 7)}&tag=${date}`} style={{ ['--c' as string]: o.color }}>
+              <span className="upcoming-date">{date === today ? 'Heute' : shortDate(date)}</span>
+              <span className="upcoming-time">{timeText(o, date)}</span>
+              <strong>{o.title}</strong>
+              {o.location && <span className="muted">{o.location}</span>}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {items.length > 8 && <p className="small muted">und {items.length - 8} weitere</p>}
+    </section>
   );
 }
 

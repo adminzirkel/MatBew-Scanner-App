@@ -404,6 +404,45 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX workshop_documents_order ON workshop_documents(order_id);
   `,
+  // 8: Kalender – eigene Termine mit Wiederholung; Fristen werden nicht gespeichert, sondern berechnet
+  `
+  CREATE TABLE calendar_events (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT,
+    start_time TEXT,
+    end_time TEXT,
+    location TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '#2563eb',
+    repeat_rule TEXT,
+    -- letzter möglicher Tag der Reihe (für die Abfrage eines Zeitraums), NULL = ohne Ende
+    last_date TEXT,
+    reminder_days INTEGER,
+    link TEXT,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX calendar_events_dates ON calendar_events(start_date, last_date);
+  -- einzelne Termine einer Reihe: abgesagt oder geändert
+  CREATE TABLE calendar_exceptions (
+    event_id INTEGER NOT NULL REFERENCES calendar_events(id) ON DELETE CASCADE,
+    occurrence TEXT NOT NULL,
+    cancelled INTEGER NOT NULL DEFAULT 0,
+    -- geändert: alle Angaben dieses Termins (date nicht NULL), sonst gilt die Reihe
+    date TEXT,
+    end_date TEXT,
+    start_time TEXT,
+    end_time TEXT,
+    title TEXT,
+    location TEXT,
+    note TEXT,
+    PRIMARY KEY (event_id, occurrence)
+  );
+  `,
 ];
 
 /**

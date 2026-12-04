@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { HOLIDAY_REGIONS, type HolidayRegion } from '../../../shared/holidays';
 import type { AppSettings, ServerInfo } from '../../../shared/types';
 import { Icon } from '../../components/Icons';
 import { useToast } from '../../components/Toast';
@@ -149,6 +150,23 @@ export function GeneralSettings({ desktop }: { desktop: DesktopState | null }) {
             <span>Automatisch abmelden nach (Minuten)</span>
             <input type="number" min={0} max={1440} value={form.autoLogoutMinutes} onChange={(e) => set('autoLogoutMinutes', Math.max(0, Number(e.target.value) || 0))} />
             <small className="hint">0 = nie. Empfohlen an gemeinsam genutzten Ausgabeplätzen.</small>
+          </label>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Kalender</h2>
+        <div className="form-grid">
+          <label className="field">
+            <span>Feiertage</span>
+            <select value={form.holidayRegion} onChange={(e) => set('holidayRegion', e.target.value as HolidayRegion)}>
+              {(Object.keys(HOLIDAY_REGIONS) as HolidayRegion[]).map((key) => (
+                <option key={key} value={key}>
+                  {HOLIDAY_REGIONS[key]}
+                </option>
+              ))}
+            </select>
+            <small className="hint">Gesetzliche Feiertage im Kalender, ohne Internet berechnet. Vorgabe: nur bundesweite Feiertage.</small>
           </label>
         </div>
       </section>

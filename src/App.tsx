@@ -7,6 +7,7 @@ import { ScannerProvider } from './hooks/useScanner';
 import { apiGet, apiPost, getToken, RevisionContext, setApiListeners, setToken } from './lib/api';
 import { getDesktop, type DesktopState } from './lib/desktop';
 import { SessionContext, type SessionValue } from './lib/session';
+import { CalendarPage } from './pages/CalendarPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { IssueDetailPage } from './pages/IssueDetailPage';
 import { IssuePage } from './pages/IssuePage';
@@ -162,6 +163,7 @@ export function App() {
           <Layout offline={offline}>
             <Routes>
               <Route path="/" element={<DashboardPage />} />
+              <Route path="/kalender" element={<CalendarPage />} />
               <Route path="/ausgabe" element={<IssuePage key="issue" kind="issue" />} />
               <Route path="/leihe" element={<IssuePage key="loan" kind="loan" />} />
               <Route path="/ruecknahme" element={<ReturnPage />} />
