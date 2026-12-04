@@ -5,6 +5,8 @@ import type { Material } from '../../shared/types';
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
+import { StockReportDialog } from '../components/StockReport';
+import type { StockGrouping } from '../domain/stockGroups';
 import { useToast } from '../components/Toast';
 import { apiGet, errorText, useApi } from '../lib/api';
 import { saveTextFile } from '../lib/files';
@@ -34,6 +36,7 @@ export function MaterialsPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [report, setReport] = useState(false);
 
   const query = new URLSearchParams();
   if (search) query.set('search', search);
@@ -63,6 +66,18 @@ export function MaterialsPage() {
       return n;
     });
 
+  // Umfang des Bestandsnachweises in Worten
+  const scopeText =
+    [
+      STATUS_FILTERS.find((f) => f.value === status && f.value)?.label,
+      category && meta.categories.find((c) => String(c.id) === category)?.name,
+      location && `Lagerort ${meta.locations.find((l) => String(l.id) === location)?.name ?? ''}`,
+      vehicle && `Fahrzeug ${meta.vehicles.find((v) => String(v.id) === vehicle)?.name ?? ''}`,
+      search && `Suche „${search}“`,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Gesamter Bestand (ohne Ausgemustertes)';
+
   const exportCsv = async () => {
     try {
       const r = await apiGet<{ filename: string; content: string }>('/export/materials');
@@ -80,6 +95,9 @@ export function MaterialsPage() {
         subtitle={loading ? 'Lädt …' : `${materials.length} Einträge`}
         actions={
           <>
+            <button type="button" className="btn" onClick={() => setReport(true)} disabled={!materials.length}>
+              <Icon name="printer" /> Bestandsnachweis
+            </button>
             <button type="button" className="btn" onClick={() => void exportCsv()}>
               <Icon name="download" /> CSV-Export
             </button>
@@ -162,6 +180,15 @@ export function MaterialsPage() {
         </div>
       )}
 
+      {report && (
+        <StockReportDialog
+          materials={materials}
+          meta={meta}
+          scope={scopeText}
+          defaultGrouping={(vehicle ? 'vehicle' : location ? 'location' : 'category') as StockGrouping}
+          onClose={() => setReport(false)}
+        />
+      )}
       {error && <p className="error-box">{error}</p>}
       <div className="card flush">
         {!loading && materials.length === 0 ? (
@@ -200,7 +227,14 @@ export function MaterialsPage() {
                   </td>
                   <td className="mono nowrap">{materialIdent(m)}</td>
                   <td>
-                    <div className="cell-main">{m.name}</div>
+                    <div className="cell-main">
+                      {m.name}
+                      {m.kind === 'single' && m.unit === 'SE' && (
+                        <span className="badge badge-muted badge-inline" title="Satz (SE)">
+                          Satz
+                        </span>
+                      )}
+                    </div>
                     <div className="cell-sub">
                       {[m.manufacturer, m.model, m.serialNumber && m.supplyNumber && `VersNr ${m.supplyNumber}`]
                         .filter(Boolean)

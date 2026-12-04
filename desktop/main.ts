@@ -260,7 +260,7 @@ function state() {
   return { version: __APP_VERSION__, dataDir: dataDir(), error: coreError };
 }
 
-const FILE_NAME_RE = /^[\w äöüÄÖÜß.,()+-]{1,150}\.(csv|pdf|mbk|json|png)$/i;
+const FILE_NAME_RE = /^[\w äöüÄÖÜß.,()+-]{1,150}\.(csv|pdf|mbk|json|png|jpg|jpeg|webp)$/i;
 
 function registerIpc(): void {
   handle('mb:state', () => state());
@@ -295,6 +295,22 @@ function registerIpc(): void {
     else if (o.content instanceof Uint8Array) fs.writeFileSync(result.filePath, o.content);
     else throw new Error('Ungültiger Inhalt.');
     return result.filePath;
+  });
+
+  // Beleg (z. B. PDF der Werkstatt) im Standardprogramm öffnen, etwa zum Ansehen oder Drucken.
+  // Dafür kurz als Datei im Temp-Ordner abgelegt; der Ordner wird beim Beenden geleert.
+  handle('mb:open-document', async (_event, opts: unknown) => {
+    const o = (opts ?? {}) as { name?: unknown; content?: unknown };
+    if (!(o.content instanceof Uint8Array) || o.content.length > 64 * 1024 * 1024) throw new Error('Ungültiger Inhalt.');
+    const name = typeof o.name === 'string' && FILE_NAME_RE.test(o.name) ? o.name : '';
+    if (!/\.(pdf|jpe?g|png|webp)$/i.test(name)) throw new Error('Dateityp nicht erlaubt.');
+    const dir = path.join(documentTempDir(), randomUUID());
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, o.content);
+    const error = await shell.openPath(file);
+    if (error) throw new Error(error);
+    return true;
   });
 
   handle('mb:open-backup-file', async () => {
@@ -436,6 +452,18 @@ function setupSerial(): void {
 
 app.on('second-instance', () => showWindow());
 
+/** Temp-Ordner für geöffnete Belege (beim Start und Beenden geleert). */
+const documentTempDir = () => path.join(app.getPath('temp'), 'MatBew-Belege');
+const clearDocumentTemp = () => {
+  try {
+    fs.rmSync(documentTempDir(), { recursive: true, force: true });
+  } catch {
+    // Datei noch im Viewer geöffnet – beim nächsten Start erneut
+  }
+};
+
+app.on('will-quit', clearDocumentTemp);
+
 app.on('before-quit', (event) => {
   if (!quitting) {
     event.preventDefault();
@@ -444,6 +472,7 @@ app.on('before-quit', (event) => {
 });
 
 app.whenReady().then(() => {
+  clearDocumentTemp();
   protocol.handle(SCHEME, (request) => {
     const url = new URL(request.url);
     if (url.host !== HOST) return new Response('Nicht gefunden', { status: 404 });

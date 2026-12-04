@@ -56,12 +56,14 @@ export function parseBoolDe(value: string): boolean {
   return /^(ja|j|x|1|true|wahr|yes|y)$/i.test(value.trim());
 }
 
-function parseKind(value: string, quantity: string): 'single' | 'bulk' {
+/** Art aus der Datei; „Satz“ bzw. „SE“ ist ein Einzelstück mit der Einheit SE. */
+function parseKind(value: string, quantity: string): { kind: 'single' | 'bulk'; set?: boolean } {
   const v = value.trim().toLowerCase();
-  if (!v) return quantity && Number(quantity) !== 1 ? 'bulk' : 'single';
-  if (/^(einzel|single|stück$|einzelstück)/.test(v)) return 'single';
-  if (/^(menge|bulk|mengenartikel|verbrauch)/.test(v)) return 'bulk';
-  throw badRequest(`Art: „${value}“ unbekannt (Einzelstück oder Mengenartikel).`);
+  if (!v) return { kind: quantity && Number(quantity) !== 1 ? 'bulk' : 'single' };
+  if (/^(satz|sätze|saetze|se)\b/.test(v)) return { kind: 'single', set: true };
+  if (/^(einzel|single|stück$|einzelstück|ea\b)/.test(v)) return { kind: 'single' };
+  if (/^(menge|bulk|mengenartikel|verbrauch)/.test(v)) return { kind: 'bulk' };
+  throw badRequest(`Art: „${value}“ unbekannt (Einzelstück, Satz oder Mengenartikel).`);
 }
 
 function parseStatus(value: string): string {
@@ -189,11 +191,12 @@ function planMaterials(
                   : '0'
                 : v;
       }
+      const kind = parseKind(g('kind'), quantity);
       const input = parseMaterialInput(db, {
         name: g('name'),
-        kind: parseKind(g('kind'), quantity),
+        kind: kind.kind,
         quantity,
-        unit: g('unit'),
+        unit: kind.set ? 'SE' : g('unit'),
         minQuantity: normalizeNumberDe(g('minQuantity')),
         consumable: parseBoolDe(g('consumable')),
         status: parseStatus(g('status')),

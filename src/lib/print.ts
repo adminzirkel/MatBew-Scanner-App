@@ -7,6 +7,9 @@ import { getDesktop } from './desktop';
 
 let pageSheet: CSSStyleSheet | null = null;
 
+/** DIN A4 hoch mit üblichem Rand (Protokolle, Nachweise). */
+export const A4_PAGE = { widthMm: 210, heightMm: 297, marginMm: 12 };
+
 export interface PageOptions {
   widthMm: number;
   heightMm: number;

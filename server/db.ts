@@ -334,6 +334,76 @@ export const MIGRATIONS: string[] = [
 
   UPDATE label_layouts SET elements = replace(elements, '"text":"{nummer}"', '"text":"{kennung}"');
   `,
+  // 7: Satz (SE) als Einheit, Prüfprotokoll, Werkstatt mit Übergabebelegen
+  `
+  UPDATE materials SET unit = 'SE' WHERE unit IN ('Satz', 'Sätze', 'se');
+  UPDATE materials SET unit = 'EA' WHERE kind = 'single' AND unit != 'SE';
+  UPDATE issue_lines SET unit = 'SE' WHERE unit IN ('Satz', 'Sätze', 'se');
+  UPDATE stocktake_items SET unit = 'SE' WHERE unit IN ('Satz', 'Sätze', 'se');
+
+  -- Prüfprotokoll: jede durchgeführte Prüfung mit Ergebnis (Werte vorher für „Rückgängig“)
+  CREATE TABLE inspection_records (
+    id INTEGER PRIMARY KEY,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    material_number TEXT NOT NULL,
+    material_ident TEXT NOT NULL DEFAULT '',
+    material_name TEXT NOT NULL,
+    type_id INTEGER REFERENCES inspection_types(id) ON DELETE SET NULL,
+    type_name TEXT NOT NULL,
+    done_on TEXT NOT NULL,
+    result TEXT NOT NULL CHECK (result IN ('passed', 'failed')),
+    next_due TEXT,
+    added INTEGER NOT NULL DEFAULT 0,
+    prev_last_done TEXT,
+    prev_next_due TEXT,
+    prev_status TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    user_name TEXT NOT NULL DEFAULT '',
+    at TEXT NOT NULL
+  );
+  CREATE INDEX inspection_records_done ON inspection_records(done_on);
+  CREATE INDEX inspection_records_material ON inspection_records(material_id, type_id);
+
+  -- Werkstatt: Abgabe mit Übergabebeleg, Rückkehr je Gerät
+  CREATE TABLE workshop_orders (
+    id INTEGER PRIMARY KEY,
+    number TEXT NOT NULL UNIQUE,
+    workshop TEXT NOT NULL DEFAULT '',
+    order_number TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    sent_at TEXT NOT NULL,
+    sent_by TEXT NOT NULL DEFAULT '',
+    closed_at TEXT
+  );
+  CREATE TABLE workshop_items (
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES workshop_orders(id) ON DELETE CASCADE,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    material_number TEXT NOT NULL,
+    material_ident TEXT NOT NULL DEFAULT '',
+    material_name TEXT NOT NULL,
+    defect TEXT NOT NULL DEFAULT '',
+    returned_at TEXT,
+    returned_by TEXT NOT NULL DEFAULT '',
+    outcome TEXT CHECK (outcome IN ('repaired', 'retired', 'other')),
+    return_note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX workshop_items_order ON workshop_items(order_id);
+  CREATE INDEX workshop_items_material ON workshop_items(material_id, returned_at);
+  -- Belege (Foto oder PDF) liegen in der Datenbank und sind damit in jeder Sicherung enthalten
+  CREATE TABLE workshop_documents (
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES workshop_orders(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'handover' CHECK (kind IN ('handover', 'return')),
+    file_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX workshop_documents_order ON workshop_documents(order_id);
+  `,
 ];
 
 /**

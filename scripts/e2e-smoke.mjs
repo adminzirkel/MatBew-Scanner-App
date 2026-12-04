@@ -2,7 +2,8 @@
  * Ende-zu-Ende-Rauchtest im Browser (Playwright/Chromium):
  * Datenserver (frische Testdaten) + Vite-Vorschau des Builds starten, dann die wichtigsten Abläufe
  * durchklicken – Einrichtung, Material anlegen, Ausgabe per Scanner-Eingabe, Ausgabeliste,
- * Rücknahme, CSV-Import, Inventur, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
+ * Rücknahme, Leihe, Prüfungen, Werkstatt, Listen zusammenfassen, Offen je Empfänger,
+ * Bestandsnachweis, CSV-Import, Inventur, Etiketten, Einstellungen – und Bildschirmfotos ablegen.
  * Die Webcam ersetzt eine Videodatei mit dem QR-Code eines Materials (Chromium „fake capture“).
  *
  *   npm run build && npm run e2e
@@ -500,6 +501,173 @@ async function main() {
   await page.locator('.table').getByText('Messgerät Isolation').waitFor();
   await page.locator('.cell-comment').getByText('Messspitze locker, Anzeige flackert').waitFor();
   await shot(page, 'materialliste-instandsetzung');
+
+  // ------------------------------------------------------------ Satz (SE)
+  log('Satz');
+  await page.goto(`${BASE}#/material/neu`);
+  await page.getByLabel('Bezeichnung *').fill('Werkzeugsatz Funk');
+  await page.getByRole('button', { name: 'Satz (SE)' }).click();
+  await page.getByRole('textbox', { name: /^Seriennummer/ }).fill('WZS-1001');
+  await page.getByRole('button', { name: 'Anlegen' }).click();
+  await page.getByRole('heading', { name: 'Etiketten drucken' }).waitFor();
+  const kit = (await api('GET', '/materials?search=WZS-1001'))[0];
+  if (kit?.kind !== 'single' || kit.unit !== 'SE') throw new Error(`Satz falsch angelegt: ${JSON.stringify(kit)}`);
+  await page.goto(`${BASE}#/material?suche=WZS-1001`);
+  await page.locator('.table').getByText('Satz', { exact: true }).waitFor();
+
+  // ------------------------------------------------------------ Mehrere Listen zusammenfassen
+  log('Listen zusammenfassen');
+  const krueger = (materialId) => ({ unitName: '2./Beispielbataillon 1', dueAt: null, purpose: '', note: '', lines: [{ materialId, quantity: 1, recipient: 'OFw Krüger' }] });
+  const kitIssue = await api('POST', '/issues', krueger(kit.id));
+  const radioIssue = await api('POST', '/issues', krueger(radio3.id));
+  await page.goto(`${BASE}#/ausgaben/${kitIssue.id}`);
+  await page.locator('.sheet-preview .msheet').getByText('1 SE').waitFor();
+  await page.goto(`${BASE}#/ausgaben`);
+  await page.getByLabel(`${kitIssue.number} markieren`).check();
+  await page.getByLabel(`${radioIssue.number} markieren`).check();
+  await page.getByRole('button', { name: 'Zusammenfassen und neu unterschreiben' }).click();
+  const mergeDialog = page.getByRole('dialog', { name: /^Listen zusammenfassen/ });
+  await mergeDialog.getByText('Werkzeugsatz Funk').waitFor();
+  await shot(page, 'listen-zusammenfassen');
+  const printedMerge = await page.evaluate(() => window.__printed);
+  await mergeDialog.getByRole('button', { name: 'Neue Liste mit 2 Zeilen anlegen und drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedMerge, { timeout: 5000 });
+  await page.locator('.sheet-preview .msheet').getByText('Werkzeugsatz Funk').waitFor();
+  const oldKit = await api('GET', `/issues/${kitIssue.id}`);
+  const oldRadioIssue = await api('GET', `/issues/${radioIssue.id}`);
+  const merged = await api('GET', `/issues/${oldKit.lines[0].transferredTo}`);
+  if (merged.lines.length !== 2 || merged.renewedFromAll.length !== 2 || !oldKit.closedAt || oldRadioIssue.lines[0].transferredTo !== merged.id) {
+    throw new Error(`Zusammenfassen falsch: ${JSON.stringify({ merged, oldKit })}`);
+  }
+  await page.getByText(/zusammengefasst aus/).first().waitFor();
+  await page.getByRole('link', { name: radioIssue.number, exact: true }).waitFor();
+  await shot(page, 'listen-zusammengefasst');
+
+  // ------------------------------------------------------------ Offen je Empfänger
+  log('Offen je Empfänger');
+  await page.goto(`${BASE}#/empfaenger`);
+  await page.locator('.pick-list').getByRole('button', { name: /OFw Krüger/ }).click();
+  for (const name of ['Warnweste Gr. L', 'Werkzeugsatz Funk', 'Handfunkgerät HRT']) await page.locator('.table').getByText(name).first().waitFor();
+  const printedRecipient = await page.evaluate(() => window.__printed);
+  await page.getByRole('button', { name: 'Zum Abhaken drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedRecipient, { timeout: 5000 });
+  await shot(page, 'offen-je-empfaenger');
+  await page.emulateMedia({ media: 'print' });
+  await page.pdf({ path: path.join(shots, 'offen-je-empfaenger.pdf'), preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: 'screen' });
+
+  // ------------------------------------------------------------ Bestandsnachweis
+  log('Bestandsnachweis');
+  await page.goto(`${BASE}#/material`);
+  await page.getByText('Akkuschrauber 18 V').waitFor();
+  await page.getByRole('button', { name: 'Bestandsnachweis' }).click();
+  const stockDialog = page.getByRole('dialog', { name: 'Bestandsnachweis' });
+  await stockDialog.getByRole('button', { name: 'Fahrzeug', exact: true }).click();
+  await stockDialog.locator('.stock-groups').getByText('Y-123 456').waitFor();
+  await stockDialog.locator('.stock-groups').getByText('Ohne Fahrzeug').waitFor();
+  await shot(page, 'bestandsnachweis');
+  await page.emulateMedia({ media: 'print' });
+  const stockPdf = await page.pdf({ path: path.join(shots, 'bestandsnachweis.pdf'), preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: 'screen' });
+  const stockBox = stockPdf.toString('latin1').match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/);
+  if (!stockBox || Number(stockBox[1]) >= Number(stockBox[2])) throw new Error('Bestandsnachweis: erwartet A4 hoch');
+  const printedStock = await page.evaluate(() => window.__printed);
+  await stockDialog.getByRole('button', { name: 'Drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedStock, { timeout: 5000 });
+
+  // ------------------------------------------------------------ Prüfungen per Scan
+  log('Prüfungen');
+  await page.goto(`${BASE}#/pruefungen`);
+  await page.locator('.table').getByText('Messgerät Isolation').waitFor();
+  await page.getByLabel('Prüfart', { exact: true }).selectOption({ label: 'E-Prüfung' });
+  await shot(page, 'pruefungen-faellig');
+  await page.getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await page.getByRole('heading', { name: 'Prüfen', exact: true }).waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${meter.code}`);
+  await page.locator('.scan-result-ok').getByText(/Messgerät Isolation“: E-Prüfung eingetragen, nächste/).waitFor();
+  await scan(`MB1.${meter.code}`);
+  await page.locator('.scan-result-warn').getByText(/bereits eingetragen/).waitFor();
+  await shot(page, 'pruefungen-scan');
+  const records = await api('GET', '/inspections/records');
+  const meterRecord = records.find((r) => r.materialId === meter.id);
+  const meterChecked = await api('GET', `/materials/${meter.id}`);
+  // die Prüfung auf der Materialseite (Sichtprüfung) steht ebenfalls im Protokoll
+  if (records.filter((r) => r.materialId === meter.id).length !== 1 || !records.some((r) => r.typeName === 'Sichtprüfung') || meterRecord?.result !== 'passed' || !(meterChecked.material.inspectionDue > '2026-01-01')) {
+    throw new Error(`Prüfung per Scan falsch: ${JSON.stringify({ records, due: meterChecked.material.inspectionDue })}`);
+  }
+  await page.getByRole('tab', { name: 'Prüfprotokoll' }).click();
+  await page.locator('.table').getByText('Messgerät Isolation').waitFor();
+  const printedProtocol = await page.evaluate(() => window.__printed);
+  await page.getByRole('button', { name: 'Prüfprotokoll drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedProtocol, { timeout: 5000 });
+  await shot(page, 'pruefprotokoll');
+  await page.emulateMedia({ media: 'print' });
+  await page.pdf({ path: path.join(shots, 'pruefprotokoll.pdf'), preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: 'screen' });
+
+  // ------------------------------------------------------------ Werkstatt: Abgabe mit Beleg, Rückkehr per Scan
+  log('Werkstatt');
+  await page.goto(`${BASE}#/material/${meter.id}`);
+  await page.getByRole('link', { name: 'An Werkstatt abgeben' }).click();
+  await page.getByRole('heading', { name: 'An Werkstatt abgeben' }).waitFor();
+  await page.locator('.table').getByText('Messgerät Isolation').waitFor();
+  // Mangel aus dem Kommentar vorbelegt
+  if ((await page.locator('input[aria-label^="Mangel "]').first().inputValue()) !== 'Messspitze locker, Anzeige flackert') throw new Error('Werkstatt: Mangel nicht aus dem Kommentar übernommen');
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${drill.code}`);
+  await page.getByLabel('Mangel MK-55821').fill('Akku lädt nicht');
+  await page.getByLabel('Werkstatt', { exact: true }).fill('Instandsetzung Nord');
+  await page.getByLabel('Auftragsnummer der Werkstatt').fill('WA-4711');
+  const photo = await QRCode.toBuffer('Übergabebeleg WA-4711', { type: 'png', width: 480 });
+  const pdfDoc = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n', 'latin1');
+  await page.getByTestId('document-file').setInputFiles([
+    { name: 'Beleg-Foto.png', mimeType: 'image/png', buffer: photo },
+    { name: 'Übergabebeleg.pdf', mimeType: 'application/pdf', buffer: pdfDoc },
+  ]);
+  await page.locator('.doc-thumbs li').nth(1).waitFor();
+  await shot(page, 'werkstatt-abgabe');
+  await page.getByRole('button', { name: 'An Werkstatt übergeben' }).click();
+  await page.getByRole('heading', { name: /Werkstattauftrag/ }).waitFor();
+  await page.getByText('Auftrag WA-4711').first().waitFor();
+  if ((await page.locator('.doc-list li').count()) !== 2) throw new Error('Werkstatt: erwartet 2 Belege am Auftrag');
+  const [order] = await api('GET', '/workshop/orders?status=open');
+  const meterInShop = await api('GET', `/materials/${meter.id}`);
+  const drillInShop = await api('GET', `/materials/${drill.id}`);
+  if (order?.items.length !== 2 || order.documents.length !== 2 || meterInShop.material.status !== 'repair' || drillInShop.material.status !== 'repair') {
+    throw new Error(`Werkstatt-Abgabe falsch: ${JSON.stringify(order)}`);
+  }
+  await shot(page, 'werkstatt-auftrag');
+  await page.getByRole('button', { name: 'Beleg Beleg-Foto.jpg anzeigen' }).click();
+  const docDialog = page.getByRole('dialog', { name: /Beleg-Foto\.jpg/ });
+  await docDialog.locator('.doc-view img').waitFor();
+  const printedDoc = await page.evaluate(() => window.__printed);
+  await docDialog.getByRole('button', { name: 'Drucken' }).click();
+  await page.waitForFunction((n) => window.__printed > n, printedDoc, { timeout: 5000 });
+  await shot(page, 'werkstatt-beleg');
+  await page.keyboard.press('Escape');
+  await docDialog.waitFor({ state: 'detached' });
+
+  await page.goto(`${BASE}#/werkstatt/rueckkehr`);
+  await page.getByRole('heading', { name: 'Rückkehr aus der Werkstatt' }).waitFor();
+  await page.getByText('In der Werkstatt (2)').waitFor();
+  await page.locator('body').click({ position: { x: 700, y: 120 } });
+  await scan(`MB1.${drill.code}`);
+  await page.getByLabel('Bemerkung MK-55821').fill('Akku getauscht');
+  await page.locator('.mini-list li').filter({ hasText: 'Messgerät Isolation' }).getByRole('button', { name: 'Zurück' }).click();
+  await shot(page, 'werkstatt-rueckkehr');
+  await page.getByRole('button', { name: 'Rückkehr buchen' }).click();
+  await page.getByText('2 Geräte aus der Werkstatt zurück.').waitFor();
+  const closedOrder = await api('GET', `/workshop/orders/${order.id}`);
+  const drillBack = await api('GET', `/materials/${drill.id}`);
+  const meterBack = await api('GET', `/materials/${meter.id}`);
+  if (!closedOrder.closedAt || drillBack.material.status !== 'active' || meterBack.material.status !== 'active') {
+    throw new Error(`Werkstatt-Rückkehr falsch: ${JSON.stringify({ closedOrder, drill: drillBack.material.status, meter: meterBack.material.status })}`);
+  }
+  await page.goto(`${BASE}#/material/${drill.id}`);
+  await page.locator('.workshop-history').getByText(order.number).waitFor();
+  await page.locator('.workshop-history').getByText('Mangel: Akku lädt nicht').waitFor();
+  await shot(page, 'material-werkstatt');
 
   // ------------------------------------------------------------ Weitere Seiten
   log('Weitere Seiten');

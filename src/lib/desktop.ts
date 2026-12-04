@@ -39,6 +39,8 @@ export interface MatBewDesktop {
   saveFile(opts: { defaultName: string; content: string | Uint8Array }): Promise<string | null>;
   /** Sicherungsdatei wählen – liefert nur eine Kennung, der Datenkern liest die Datei selbst. */
   openBackupFile(): Promise<{ name: string; size: number; picked: string } | null>;
+  /** Beleg im Standardprogramm öffnen (PDF-Viewer, Fotos). */
+  openDocument(opts: { name: string; content: Uint8Array }): Promise<boolean>;
   printers(): Promise<{ name: string; displayName: string; isDefault: boolean }[]>;
   print(opts: PrintOptions): Promise<{ ok: boolean; error?: string }>;
   printToPdf(opts: { defaultName: string; widthMm?: number; heightMm?: number; marginMm?: number; landscape?: boolean }): Promise<string | null>;

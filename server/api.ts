@@ -4,8 +4,8 @@
  */
 import { toCsv } from '../shared/csv';
 import { formatDate } from '../shared/labelLayout';
-import { accessoryCount, accessoryTypesFor } from '../shared/materialInfo';
-import { MATERIAL_KIND_LABELS, MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type AccessoryQty, type MovementType, type Role } from '../shared/types';
+import { accessoryCount, accessoryTypesFor, kindLabel } from '../shared/materialInfo';
+import { MATERIAL_STATUS_LABELS, MOVEMENT_LABELS, roleAllows, type AccessoryQty, type MovementType, type Role } from '../shared/types';
 import {
   authenticate,
   changeOwnPassword,
@@ -25,6 +25,7 @@ import { audit, getSettings, saveSettings, type Ctx } from './common';
 import type { Core } from './core';
 import { nowIso } from './db';
 import { checkMaterialImport, importMaterials } from './importer';
+import { dueInspections, listInspectionRecords, parseInspectionInput, performInspection, undoInspection } from './inspections';
 import {
   addLines,
   createIssue,
@@ -34,8 +35,11 @@ import {
   listMovements,
   listRecipients,
   openLinesFor,
+  openRecipients,
   removeLine,
   renewIssue,
+  renewLines,
+  type RenewInput,
   returnLines,
   dueIssues,
   updateIssue,
@@ -48,6 +52,7 @@ import {
   deleteMaterial,
   getMaterial,
   getPhoto,
+  listInspections,
   listMaterials,
   lookupScan,
   markLabelsPrinted,
@@ -55,7 +60,6 @@ import {
   parseMaterialInput,
   reissueCode,
   parseStatusValue,
-  recordInspection,
   setMaterialComment,
   setMaterialStatus,
   setPhoto,
@@ -82,8 +86,23 @@ import {
   seedDefaults,
   updateSettings,
 } from './meta';
+import {
+  addToWorkshopOrder,
+  addWorkshopDocument,
+  deleteWorkshopDocument,
+  getWorkshopDocument,
+  getWorkshopOrder,
+  listWorkshopOrders,
+  listWorkshops,
+  openWorkshopItem,
+  parseReturnInput,
+  parseSendInput,
+  returnFromWorkshop,
+  sendToWorkshop,
+  updateWorkshopOrder,
+} from './workshop';
 import { cancelStocktake, closeStocktake, getStocktake, listStocktakes, scanStocktake, setStocktakeCount, startStocktake } from './stocktakes';
-import { ApiError, badRequest, bool, id, int, num, obj, oneOf, optDate, optId, str } from './validate';
+import { ApiError, badRequest, bool, id, int, notFound, num, obj, oneOf, optDate, optId, str } from './validate';
 
 export interface ApiRequest {
   method: string;
@@ -302,9 +321,63 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     const b = obj(body);
     return changeStock(ctx, id(params.id), oneOf(b.mode, ['receive', 'count'] as const, 'Art'), num(b.quantity, 'Menge', { min: 0, max: 1e9 }), str(b.note, { max: 500 }));
   });
-  add('POST', '/materials/:id/inspections/:typeId/done', 'staff', ({ params, body, ctx }) =>
-    recordInspection(ctx, id(params.id), id(params.typeId), body),
+  add('POST', '/materials/:id/inspections/:typeId/done', 'staff', ({ params, body, ctx }) => {
+    performInspection(ctx, id(params.id), id(params.typeId), parseInspectionInput(body));
+    return listInspections(db(), id(params.id));
+  });
+  // Werkstatt: Abgabe mit Übergabebeleg, Rückkehr per Scan
+  add('GET', '/workshop/orders', 'viewer', ({ query }) =>
+    listWorkshopOrders(db(), {
+      status: query.get('status') ? oneOf(query.get('status'), ['open', 'closed', 'all'] as const, 'Status') : 'all',
+      search: str(query.get('search'), { max: 200 }),
+      materialId: optId(query.get('materialId')),
+    }),
   );
+  add('GET', '/workshop/orders/:id', 'viewer', ({ params }) => getWorkshopOrder(db(), id(params.id)));
+  add('POST', '/workshop/orders', 'staff', ({ body, ctx }) => sendToWorkshop(ctx, parseSendInput(body)));
+  add('PUT', '/workshop/orders/:id', 'staff', ({ params, body, ctx }) => updateWorkshopOrder(ctx, id(params.id), body));
+  add('POST', '/workshop/orders/:id/items', 'staff', ({ params, body, ctx }) => addToWorkshopOrder(ctx, id(params.id), parseSendInput(body).items));
+  add('POST', '/workshop/orders/:id/documents', 'staff', ({ params, body, ctx }) => addWorkshopDocument(ctx, id(params.id), body));
+  add('GET', '/workshop/documents/:id', 'viewer', ({ params }) => getWorkshopDocument(db(), id(params.id)));
+  add('DELETE', '/workshop/documents/:id', 'staff', ({ params, ctx }) => {
+    deleteWorkshopDocument(ctx, id(params.id));
+    return { ok: true };
+  });
+  add('POST', '/workshop/returns', 'staff', ({ body, ctx }) => returnFromWorkshop(ctx, parseReturnInput(body)));
+  add('GET', '/workshop/open-item', 'viewer', ({ query }) => {
+    const item = openWorkshopItem(db(), id(query.get('materialId'), 'Material'));
+    if (!item) throw notFound('Dieses Gerät ist nicht in der Werkstatt.');
+    return item;
+  });
+  add('GET', '/workshop/workshops', 'viewer', () => listWorkshops(db()));
+
+  // Prüfungen: fällig, per Scan durchführen, Prüfprotokoll
+  const inspectionFilter = (query: URLSearchParams) => ({
+    typeId: optId(query.get('typeId')),
+    vehicleId: optId(query.get('vehicleId')),
+    categoryId: optId(query.get('categoryId')),
+    locationId: optId(query.get('locationId')),
+  });
+  add('GET', '/inspections/due', 'viewer', ({ query }) =>
+    dueInspections(db(), { ...inspectionFilter(query), until: optDate(query.get('until'), 'Stichtag') }),
+  );
+  add('POST', '/inspections', 'staff', ({ body, ctx }) => {
+    const b = obj(body);
+    return performInspection(ctx, id(b.materialId, 'Material'), id(b.typeId, 'Prüfart'), parseInspectionInput(body));
+  });
+  add('GET', '/inspections/records', 'viewer', ({ query }) =>
+    listInspectionRecords(db(), {
+      ...inspectionFilter(query),
+      materialId: optId(query.get('materialId')),
+      from: optDate(query.get('from'), 'Von'),
+      to: optDate(query.get('to'), 'Bis'),
+      result: query.get('result') ? oneOf(query.get('result'), ['passed', 'failed'] as const, 'Ergebnis') : null,
+    }),
+  );
+  add('DELETE', '/inspections/records/:id', 'staff', ({ params, ctx }) => {
+    undoInspection(ctx, id(params.id));
+    return { ok: true };
+  });
   add('POST', '/materials/:id/new-code', 'staff', ({ params, ctx }) => reissueCode(ctx, id(params.id)));
   add('GET', '/materials/:id/photo', 'viewer', ({ params }) => ({ data: getPhoto(db(), id(params.id)) }));
   add('PUT', '/materials/:id/photo', 'staff', ({ params, body, ctx }) => {
@@ -383,17 +456,20 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
     );
   });
   // Neu unterschreiben: gewählte offene Zeilen in eine neue Ausgabeliste übernehmen
-  add('POST', '/issues/:id/renew', 'staff', ({ params, body, ctx }) => {
+  const renewInput = (body: unknown): RenewInput => {
     const b = obj(body);
-    const lineIds = Array.isArray(b.lineIds) ? b.lineIds.slice(0, 500).map((x) => id(x, 'Zeile')) : [];
-    return renewIssue(ctx, id(params.id), {
-      lineIds,
+    return {
+      lineIds: Array.isArray(b.lineIds) ? b.lineIds.slice(0, 1000).map((x) => id(x, 'Zeile')) : [],
+      issueIds: Array.isArray(b.issueIds) ? b.issueIds.slice(0, 100).map((x) => id(x, 'Liste')) : undefined,
       dueAt: b.dueAt === undefined ? undefined : optDate(b.dueAt, 'Frist'),
       unitName: b.unitName === undefined ? undefined : str(b.unitName, { max: 200 }),
       purpose: b.purpose === undefined ? undefined : str(b.purpose, { max: 300 }),
       note: b.note === undefined ? undefined : str(b.note, { max: 2000 }),
-    });
-  });
+    };
+  };
+  add('POST', '/issues/:id/renew', 'staff', ({ params, body, ctx }) => renewIssue(ctx, id(params.id), renewInput(body)));
+  // Mehrere Listen zu einer neuen Liste zusammenfassen
+  add('POST', '/issues/renew', 'staff', ({ body, ctx }) => renewLines(ctx, renewInput(body)));
   add('POST', '/issues/:id/lines', 'staff', ({ params, body, ctx }) => addLines(ctx, id(params.id), parseLines(obj(body).lines)));
   add('DELETE', '/issues/:id/lines/:line', 'staff', ({ params, ctx }) => removeLine(ctx, id(params.id), id(params.line)));
   add('GET', '/recipients', 'viewer', () => listRecipients(db()));
@@ -413,7 +489,10 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
       }),
     );
   });
-  add('GET', '/open-lines', 'viewer', ({ query }) => openLinesFor(db(), { search: str(query.get('search'), { max: 200 }) }));
+  add('GET', '/open-lines', 'viewer', ({ query }) =>
+    openLinesFor(db(), { search: str(query.get('search'), { max: 200 }), recipient: str(query.get('recipient'), { max: 300 }) }),
+  );
+  add('GET', '/recipients/open', 'viewer', () => openRecipients(db()));
   add('GET', '/movements', 'viewer', ({ query }) =>
     listMovements(db(), {
       from: query.get('from') || null,
@@ -513,7 +592,7 @@ export function createRouter(core: Core): (req: ApiRequest) => Promise<ApiRespon
         rows.map((m) => [
           m.number,
           m.name,
-          MATERIAL_KIND_LABELS[m.kind],
+          kindLabel(m),
           m.quantity,
           m.unit,
           m.issuedQty,

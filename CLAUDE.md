@@ -32,8 +32,9 @@ regeln die MatBew-Benutzerkonten.
   Spalte „Versorgungsnummer“ = Seriennummer, sonst Versorgungsnummer (`sheetNumberFor`).
 - **Kennung statt M-Nr** (Vorgabe des Nutzers): Angezeigt und auf Etiketten gedruckt wird
   `materialIdent()` (`shared/materialInfo.ts`): Seriennummer, sonst Versorgungsnummer. Die interne
-  Materialnummer (`materials.number`) bleibt nur als Rückfall und für Exporte. Einheit
-  standardmäßig „EA“, kein Kaufdatum/Preis (Spalten `purchase_date`, `price`, `inspection_due`
+  Materialnummer (`materials.number`) bleibt nur als Rückfall und für Exporte. Einzelstücke haben die
+  Einheit „EA“, ein **Satz** ist ein Einzelstück mit Einheit „SE“ (`singleUnit`, `kindLabel`; Import
+  erkennt „Satz“/„SE“). Kein Kaufdatum/Preis (Spalten `purchase_date`, `price`, `inspection_due`
   bleiben in der Datenbank, werden aber nicht mehr verwendet).
 
 ## Befehle
@@ -93,6 +94,21 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     (`dueIssues`, `GET /status` → `due`, `GET /issues?due=1`, Startseite, Kopfleiste, Menü).
     Neu unterschreiben: `POST /issues/:id/renew` übernimmt gewählte offene Zeilen in eine neue MAL
     (`issues.renewed_from`); alte Zeilen gelten als zurück mit `transferred_to`, Bewegungsart `renew`.
+    `POST /issues/renew` fasst Zeilen mehrerer Listen in **eine** neue MAL zusammen (`renewLines`);
+    `Issue.renewedFromAll` wird aus `transferred_to` der Quellzeilen berechnet.
+  - Offen je Empfänger: `GET /recipients/open`, `GET /open-lines?recipient=`. Empfänger werden in JS
+    verglichen (`recipientKey`), weil SQLite `NOCASE` keine Umlaute faltet. Keine Personentabelle.
+  - `inspections.ts`: Prüfungen durchführen (`inspection_records`, `performInspection`), auch beim
+    Scan auf `#/pruefungen` und bei „Prüfung durchgeführt“. Gleiches Gerät, Prüfart und Datum
+    ergibt `duplicate`. „Nicht bestanden“ setzt Instandsetzung und hängt den Mangel an den Kommentar.
+    `undoInspection` stellt den vorherigen Termin wieder her. Fällige Prüfungen über
+    `GET /inspections/due` (Filter Prüfart, Fahrzeug, Kategorie), Protokoll über
+    `GET /inspections/records`.
+  - `workshop.ts`: Werkstattaufträge (`workshop_orders`, `workshop_items`, `workshop_documents`),
+    Nummer `W-JJJJ-0001` (Zähler `workshop-JJJJ`, erst nach der Prüfung aller Geräte vergeben).
+    Abgabe setzt `repair`, Rückkehr `repaired` → `active` oder `retired`. Ändert jemand den Zustand
+    von Hand, schließt `releaseWorkshopItems` offene Einträge. Belege liegen als BLOB in der Datenbank
+    (nur PDF/JPEG/PNG/WebP mit Prüfung der Dateisignatur, höchstens 8 MB, 30 je Auftrag).
   - Leihe = Ausgabe mit `issues.kind = 'loan'`: eigener Zähler `loan-JJJJ` und Präfix `loanPrefix`,
     Bewegungsart `loan`, Entleiher in jeder Zeile (`recipient`), Rückgabedatum Pflicht, kein
     Verbrauchsmaterial. Gedruckt wird `src/components/LoanSheet.tsx` (A4 hoch) statt der
@@ -113,6 +129,8 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   - Fester Datenordner `C:\ProgramData\MatBew\Daten` (Tests: `MATBEW_DATA_DIR`). Programmeinstellungen
     stehen in `matbew-programm.json` in userData (serieller Port).
   - Protokoll `app://matbew`, IPC `mb:*`, Drucken/PDF, serieller Scanner, Sicherung beim Beenden.
+  - `mb:open-document` öffnet einen Beleg (PDF) im Standardprogramm. Die Datei wird dafür in einen
+    temporären Ordner geschrieben, der beim Start und beim Beenden geleert wird.
   - `desktop/preload.cjs` ist die einzige Brücke zur Oberfläche (`window.matbew`).
 - `src/`: React-Oberfläche (HashRouter, deutsche Pfade wie `#/ausgabe` oder `#/material/:id`).
   - `lib/api.ts`: `api()` und `useApi()`. Nach jeder erfolgreichen Änderung (POST/PUT/DELETE)
@@ -125,6 +143,11 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     Öffnen geladen). Scans laufen über `emit(…, 'camera')`. `desktop/main.ts` erlaubt `media` nur für
     Video, nie Audio. Im Oberflächentest ersetzt eine erzeugte Y4M-Datei die Kamera.
   - `components/AccessoryPicker.tsx`: Auswahl „0–3 FSP“ je Zeile (Ausgabe, Liste, Rücknahme).
+  - Drucke auf A4 hoch (`A4_PAGE` in `lib/print.ts`, gemeinsame Klassen `.sheet`):
+    `RecipientSheet.tsx` (Offen je Empfänger), `StockReport.tsx` (Bestandsnachweis, Gliederung in
+    `domain/stockGroups.ts`), `InspectionSheet.tsx` (Prüfprotokoll, Prüfliste).
+  - Belege: `components/Documents.tsx` (Webcam-Foto, Datei wählen, Ansicht, Druck) und
+    `lib/documents.ts`. Fotos werden vor dem Speichern auf 2400 px verkleinert.
   - `components/SheetGrid.tsx`: bearbeitbare Ausgabeliste wie in Excel (Ausfüllkästchen ziehen,
     Doppelklick bis zum Ende, Strg+D, markierte Zeilen gemeinsam ändern).
   - `styles.css`: gesamtes Design. Farben als CSS-Variablen, heller und dunkler Modus.

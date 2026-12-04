@@ -2,7 +2,7 @@
  * Material: anlegen, ändern, QR-Codes, Bestand, Zustand, Prüfungen, Suche per Scan.
  */
 import { randomBytes } from 'node:crypto';
-import { addInterval, intervalLabel } from '../shared/materialInfo';
+import { addInterval, singleUnit } from '../shared/materialInfo';
 import { codeFromRandom, normalizeScan, parseMaterialCode } from '../shared/qrCode';
 import type {
   CodeHistoryEntry,
@@ -20,6 +20,7 @@ import { MATERIAL_STATUS_LABELS } from '../shared/types';
 import { addMovement, audit, formatNumber, getSettings, nextCounter, type Ctx } from './common';
 import { nowIso, transaction, type DB } from './db';
 import { listMovements, openLinesFor } from './issues';
+import { releaseWorkshopItems } from './workshop';
 import {
   badRequest,
   bool,
@@ -261,7 +262,8 @@ export function parseMaterialInput(db: DB, body: unknown): MaterialInput {
     name: str(b.name, { required: 'Bezeichnung', max: 200 }),
     kind,
     quantity,
-    unit: str(b.unit, { max: 30 }) || 'EA',
+    // Einzelstück (EA) oder Satz (SE); Mengenartikel mit freier Einheit
+    unit: kind === 'single' ? singleUnit(str(b.unit, { max: 30 })) : str(b.unit, { max: 30 }) || 'EA',
     consumable: kind === 'bulk' && bool(b.consumable),
     minQuantity: kind === 'bulk' ? optNum(b.minQuantity, 'Mindestbestand', { min: 0, max: 1e9 }) : null,
     categoryId,
@@ -355,45 +357,6 @@ function defaultInspections(db: DB, categoryId: number | null): MaterialInspecti
   return (db.prepare('SELECT id, category_ids FROM inspection_types').all() as { id: number; category_ids: string }[])
     .filter((t) => parseJson<number[]>(t.category_ids, []).includes(categoryId))
     .map((t) => ({ typeId: t.id, lastDone: null, nextDue: null }));
-}
-
-/**
- * Prüfung durchgeführt: Datum eintragen, nächste Prüfung aus der Frist berechnen
- * (oder ausdrücklich angegeben) und im Verlauf vermerken.
- */
-export function recordInspection(ctx: Ctx, materialId: number, typeId: number, body: unknown): MaterialInspection[] {
-  const b = obj(body);
-  return transaction(ctx.db, () => {
-    const m = getMaterial(ctx.db, materialId);
-    const type = ctx.db.prepare('SELECT id, name, interval_value, interval_unit FROM inspection_types WHERE id = ?').get(typeId) as
-      | { id: number; name: string; interval_value: number; interval_unit: IntervalUnit }
-      | undefined;
-    if (!type) throw notFound('Prüfart nicht gefunden.');
-    const date = optDate(b.date, 'Prüfdatum') ?? nowIso().slice(0, 10);
-    const nextDue = optDate(b.nextDue, 'Nächste Prüfung') ?? addInterval(date, type.interval_value, type.interval_unit);
-    if (nextDue <= date) throw badRequest('Die nächste Prüfung muss nach dem Prüfdatum liegen.');
-    const note = str(b.note, { max: 500 });
-    ctx.db
-      .prepare(
-        `INSERT INTO material_inspections (material_id, type_id, last_done, next_due) VALUES (?, ?, ?, ?)
-         ON CONFLICT(material_id, type_id) DO UPDATE SET last_done = excluded.last_done, next_due = excluded.next_due`,
-      )
-      .run(materialId, typeId, date, nextDue);
-    ctx.db.prepare('UPDATE materials SET updated_at = ? WHERE id = ?').run(nowIso(), materialId);
-    const [y, mo, d] = nextDue.split('-');
-    addMovement(ctx, {
-      type: 'inspection',
-      materialId,
-      materialNumber: m.number,
-      materialName: m.name,
-      quantity: 0,
-      note: [`${type.name} am ${date.split('-').reverse().join('.')} (Frist ${intervalLabel(type.interval_value, type.interval_unit)}, nächste ${d}.${mo}.${y})`, note]
-        .filter(Boolean)
-        .join(' – '),
-    });
-    audit(ctx, 'inspection', 'material', materialId, `${m.number}: ${type.name} durchgeführt`);
-    return listInspections(ctx.db, materialId);
-  });
 }
 
 /** Ein Material anlegen (ohne Protokolleintrag – den schreibt der Aufrufer). */
@@ -526,6 +489,7 @@ export function updateMaterial(ctx: Ctx, id: number, input: MaterialInput): Mate
         quantity: 0,
         note: `${MATERIAL_STATUS_LABELS[before.status]} → ${MATERIAL_STATUS_LABELS[input.status]}`,
       });
+      releaseWorkshopItems(ctx.db, id, input.status, ctx.userName, nowIso());
     }
     audit(ctx, 'update', 'material', id, `${before.number} „${input.name}“ geändert`);
     return getMaterial(ctx.db, id);
@@ -563,6 +527,7 @@ export function setMaterialStatus(ctx: Ctx, id: number, status: MaterialStatus, 
         at,
       });
       audit(ctx, 'status', 'material', id, `${m.number}: ${MATERIAL_STATUS_LABELS[status]}`);
+      releaseWorkshopItems(ctx.db, id, status, ctx.userName, at);
     } else {
       audit(ctx, 'update', 'material', id, `${m.number}: Kommentar geändert`);
     }

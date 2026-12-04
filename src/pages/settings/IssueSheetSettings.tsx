@@ -51,6 +51,7 @@ function sampleIssue(settings: AppSettings): Issue {
     closedAt: null,
     renewedFrom: null,
     renewedFromNumber: '',
+    renewedFromAll: [],
     lines: [
       line(1, n(12), 'Funkgerät HRT 7000', 'SN-2025-0815', 'OFw Muster'),
       line(2, n(13), 'Akku für Funkgerät', '6140-12-345-6789', 'OFw Muster'),

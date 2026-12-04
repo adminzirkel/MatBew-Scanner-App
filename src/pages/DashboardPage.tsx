@@ -122,6 +122,11 @@ export function DashboardPage() {
             <section className="card">
               <div className="card-head">
                 <h2>Benötigt Aufmerksamkeit</h2>
+                {data.totals.inspectionDue > 0 && (
+                  <Link to="/pruefungen" className="link">
+                    Prüfungen fällig <Icon name="chevronRight" size={14} />
+                  </Link>
+                )}
               </div>
               {data.attention.length === 0 ? (
                 <Empty title="Alles in Ordnung" text="Nichts in Instandsetzung, keine fälligen Prüfungen, kein Mindestbestand unterschritten." />
