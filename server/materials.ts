@@ -72,6 +72,7 @@ interface MaterialRow {
   has_photo: number;
   next_reservation: string | null;
   reserved_qty: number;
+  ident_shared: number;
 }
 
 /**
@@ -91,7 +92,9 @@ export const MATERIAL_SELECT = `
        FROM reservation_lines rl JOIN reservations r ON r.id = rl.reservation_id
        WHERE rl.material_id = m.id AND r.status = 'open' ORDER BY r.planned_date, r.id LIMIT 1) AS next_reservation,
     COALESCE((SELECT SUM(rl.quantity) FROM reservation_lines rl JOIN reservations r ON r.id = rl.reservation_id
-              WHERE rl.material_id = m.id AND r.status = 'open'), 0) AS reserved_qty
+              WHERE rl.material_id = m.id AND r.status = 'open'), 0) AS reserved_qty,
+    (m.serial_number = '' AND m.supply_number != '' AND EXISTS (
+       SELECT 1 FROM materials o WHERE o.supply_number = m.supply_number AND o.id != m.id AND o.serial_number = '')) AS ident_shared
   FROM materials m`;
 
 export function toMaterial(row: MaterialRow): Material {
@@ -123,6 +126,7 @@ export function toMaterial(row: MaterialRow): Material {
     loanedQty: Math.round(row.loaned_qty * 1000) / 1000,
     reservation: row.next_reservation ? parseJson<MaterialReservation | null>(row.next_reservation, null) : null,
     reservedQty: Math.round((row.reserved_qty ?? 0) * 1000) / 1000,
+    identShared: row.ident_shared === 1,
     labelPrintedAt: row.label_printed_at,
     lastSeenAt: row.last_seen_at ?? null,
     createdAt: row.created_at,

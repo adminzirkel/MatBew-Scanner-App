@@ -53,11 +53,8 @@ export function WorkshopPage() {
         actions={
           staff && (
             <>
-              <Link to="/werkstatt/rueckkehr" className="btn">
-                <Icon name="return" /> Rückkehr erfassen
-              </Link>
-              <Link to="/werkstatt/abgabe" className="btn btn-primary">
-                <Icon name="wrench" /> An Werkstatt abgeben
+              <Link to="/werkstatt/erfassen" className="btn btn-primary">
+                <Icon name="scan" /> Abgabe & Rückkehr
               </Link>
             </>
           )
@@ -208,11 +205,11 @@ function WorkshopOrderDetail({ id }: { id: string }) {
               <button type="button" className="btn" onClick={() => setEditing(true)}>
                 <Icon name="edit" /> Bearbeiten
               </button>
-              <Link to={`/werkstatt/abgabe?auftrag=${order.id}`} className="btn">
+              <Link to={`/werkstatt/erfassen?auftrag=${order.id}`} className="btn">
                 <Icon name="plus" /> Weitere Geräte
               </Link>
               {open.length > 0 && (
-                <Link to={`/werkstatt/rueckkehr?auftrag=${order.id}`} className="btn btn-primary">
+                <Link to={`/werkstatt/erfassen?rueckkehr=${order.id}`} className="btn btn-primary">
                   <Icon name="return" /> Rückkehr erfassen
                 </Link>
               )}
@@ -226,7 +223,7 @@ function WorkshopOrderDetail({ id }: { id: string }) {
           <table className="table">
             <thead>
               <tr>
-                <th>SN / VersNr</th>
+                <th>Kennung</th>
                 <th>Bezeichnung</th>
                 <th>Mangel</th>
                 <th>Status</th>
@@ -331,10 +328,10 @@ function EditDialog({ order, onClose }: { order: WorkshopOrder; onClose: () => v
 }
 
 /** Werkstatt-Verlauf eines Geräts (Materialseite) mit Belegen. */
-export function MaterialWorkshopCard({ materialId }: { materialId: number }) {
+/** Werkstattaufträge eines Materials (Daten von der Materialseite, die sie auch für das Menü braucht). */
+export function MaterialWorkshopCard({ materialId, orders: data, onChanged: reload }: { materialId: number; orders: WorkshopOrder[]; onChanged: () => void }) {
   const staff = useCan('staff');
-  const { data, reload } = useApi<WorkshopOrder[]>(`/workshop/orders?materialId=${materialId}`);
-  if (!data?.length) return null;
+  if (!data.length) return null;
   return (
     <section className="card">
       <div className="card-head">

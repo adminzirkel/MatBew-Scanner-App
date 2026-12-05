@@ -94,6 +94,11 @@ export interface Material {
   reservation: MaterialReservation | null;
   /** Vorgemerkte Menge über alle offenen Vormerkungen. */
   reservedQty: number;
+  /**
+   * Die Kennung ist nicht eindeutig: keine Seriennummer und die Versorgungsnummer hat noch ein
+   * anderes Material ohne Seriennummer. Dann steht zusätzlich die Materialnummer dabei.
+   */
+  identShared: boolean;
   labelPrintedAt: string | null;
   /** Zuletzt bei einer Inventur vorgefunden. */
   lastSeenAt: string | null;
@@ -111,6 +116,7 @@ export type MaterialInput = Omit<
   | 'loanedQty'
   | 'reservation'
   | 'reservedQty'
+  | 'identShared'
   | 'labelPrintedAt'
   | 'lastSeenAt'
   | 'createdAt'

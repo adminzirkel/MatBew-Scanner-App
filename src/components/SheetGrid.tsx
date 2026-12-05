@@ -63,6 +63,7 @@ export function SheetGrid({
   showStatus,
   selectionActions,
   loan = false,
+  hideDate = false,
 }: {
   rows: GridRow[];
   editable: boolean;
@@ -71,6 +72,8 @@ export function SheetGrid({
   showStatus?: boolean;
   /** Leihe: ohne Empfängerspalte (Entleiher steht oben). */
   loan?: boolean;
+  /** Ohne Datumsspalte (bei der Ausgabe gilt für alle Zeilen „Ausgabe am“). */
+  hideDate?: boolean;
   /** Weitere Aktionen für markierte Zeilen (z. B. entfernen). */
   selectionActions?: (keys: number[], clear: () => void) => ReactNode;
 }) {
@@ -148,7 +151,7 @@ export function SheetGrid({
     lastClicked.current = index;
   };
 
-  const fields = loan ? LOAN_FIELDS : FIELDS;
+  const fields = (loan ? LOAN_FIELDS : FIELDS).filter((f) => !(hideDate && f === 'sheetDate'));
   const inFill = (row: number, field: GridField) =>
     fill !== null && fill.field === field && row >= Math.min(fill.from, fill.to) && row <= Math.max(fill.from, fill.to);
 
@@ -163,6 +166,7 @@ export function SheetGrid({
           count={selectedKeys.length}
           suggestionsId={SUGGESTIONS_ID}
           withRecipient={!loan}
+          withDate={!hideDate}
           onApply={(field, value) => emit(selectedKeys.map((key) => ({ key, field, value })))}
           onClear={clearSelection}
         >
@@ -194,7 +198,7 @@ export function SheetGrid({
             <th>Versorgungsnummer</th>
             {withAccessories && <th className="col-acc">Zubehör</th>}
             {!loan && <th>Empfänger (Dienstgrad, Name)</th>}
-            <th className="col-date">{loan ? 'Leihdatum' : 'Ausgabe'}</th>
+            {!hideDate && <th className="col-date">{loan ? 'Leihdatum' : 'Ausgabe'}</th>}
             {showStatus && <th>Status</th>}
             {editable && <th className="col-actions" />}
           </tr>
@@ -214,13 +218,6 @@ export function SheetGrid({
                 </td>
               )}
               {fields.flatMap((field) => [
-                ...(field === (loan ? 'sheetDate' : 'recipient') && withAccessories
-                  ? [
-                      <td key="acc" className="grid-cell grid-acc">
-                        {row.accessories ?? null}
-                      </td>,
-                    ]
-                  : []),
                 <Cell
                   key={field}
                   row={row}
@@ -237,6 +234,14 @@ export function SheetGrid({
                   onStartFill={(e, value) => startFill(e, i, field, value)}
                   onFillToEnd={(value) => applyRange(i, rows.length - 1, field, value)}
                 />,
+                // Zubehör steht direkt hinter der Versorgungsnummer
+                ...(field === 'sheetNumber' && withAccessories
+                  ? [
+                      <td key="acc" className="grid-cell grid-acc">
+                        {row.accessories ?? null}
+                      </td>,
+                    ]
+                  : []),
               ])}
               {showStatus && <td>{row.status}</td>}
               {editable && <td className="col-actions">{row.actions}</td>}
@@ -388,6 +393,7 @@ function SelectionBar({
   count,
   suggestionsId,
   withRecipient,
+  withDate,
   onApply,
   onClear,
   children,
@@ -395,6 +401,7 @@ function SelectionBar({
   count: number;
   suggestionsId: string;
   withRecipient: boolean;
+  withDate: boolean;
   onApply: (field: GridField, value: string) => void;
   onClear: () => void;
   children?: ReactNode;
@@ -420,18 +427,20 @@ function SelectionBar({
           </button>
         </form>
       )}
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onApply('sheetDate', date);
-        }}
-      >
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Datum für markierte Zeilen" />
-        <button type="submit" className="btn btn-sm">
-          Datum setzen
-        </button>
-      </form>
+      {withDate && (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onApply('sheetDate', date);
+          }}
+        >
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Datum für markierte Zeilen" />
+          <button type="submit" className="btn btn-sm">
+            Datum setzen
+          </button>
+        </form>
+      )}
       {children}
       <button type="button" className="btn btn-sm btn-ghost" onClick={onClear}>
         <Icon name="x" /> Markierung aufheben

@@ -419,23 +419,6 @@ svg {
   color: #93c5fd;
 }
 
-.nav-badge {
-  margin-left: auto;
-  min-width: 20px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: #d97706;
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 700;
-  text-align: center;
-  line-height: 18px;
-}
-
-.nav-badge.danger {
-  background: #dc2626;
-}
-
 .sidebar-foot {
   border-top: 1px solid rgba(148, 163, 184, 0.15);
   padding-top: 12px;
@@ -1951,6 +1934,76 @@ h1 .badge {
   overflow: hidden;
 }
 
+.ident-extra {
+  margin-left: 6px;
+  font-size: 0.78em;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.label-preview.small-preview {
+  padding: 12px 8px;
+  margin-bottom: 8px;
+}
+
+.label-preview.small-preview:hover {
+  text-decoration: none;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.code-history {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+/* Menü „Weitere“ (seltene Aktionen) */
+.more-menu {
+  position: relative;
+}
+
+.more-panel {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 60;
+  min-width: 260px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.more-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.more-item:hover,
+.more-item:focus-visible {
+  text-decoration: none;
+  background: var(--surface-2);
+}
+
+.more-item.danger {
+  color: var(--danger-text);
+}
+
 .material-photo {
   width: 100%;
   max-height: 260px;
@@ -3086,6 +3139,16 @@ h1 .badge {
   color: var(--muted);
   font-weight: 600;
   font-size: 0.92rem;
+}
+
+button.page-tab {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.92rem;
+  cursor: pointer;
 }
 
 .page-tab:hover {
@@ -4458,10 +4521,6 @@ body.camera-open .toasts {
 
 .rot-90 {
   transform: rotate(90deg);
-}
-
-.nav-badge.info {
-  background: var(--primary);
 }
 
 .scanner-pill.tone-info {

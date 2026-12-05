@@ -273,7 +273,8 @@ async function main() {
   if ((await cellValue('Versorgungsnummer Zeile 1')) !== 'MK-55821') throw new Error('Seriennummer nicht in der Spalte Versorgungsnummer');
   if ((await cellValue('Versorgungsnummer Zeile 2')) !== '5820-12-345-6789') throw new Error('Versorgungsnummer nicht übernommen');
   if ((await cellValue('Menge Zeile 3')) !== '2') throw new Error('Zweiter Scan der Warnweste hat die Menge nicht erhöht');
-  if (!(await cellValue('Datum der Ausgabe Zeile 4'))) throw new Error('Ausgabedatum fehlt');
+  // das Datum ist der Buchungstag: beim Buchen keine eigene Spalte (änderbar auf der gebuchten Liste)
+  if (await page.getByLabel('Datum der Ausgabe Zeile 4', { exact: true }).count()) throw new Error('Ausgabe: Datumsspalte sollte ausgeblendet sein');
   // Empfänger in Zeile 1 eintragen und mit dem Ausfüllkästchen bis Zeile 3 herunterziehen
   await page.getByLabel('Empfänger Zeile 1', { exact: true }).fill('OFw Krüger');
   const handle = await page.locator('.fill-handle').boundingBox();
@@ -326,6 +327,7 @@ async function main() {
     booked.lines[1].recipient !== 'StUffz Beispiel' ||
     booked.lines[0].recipient !== 'OFw Krüger' ||
     booked.dueAt !== in6Weeks ||
+    !booked.lines[3].sheetDate ||
     booked.lines[1].accessories[0]?.qty !== 2
   ) {
     throw new Error(`Ausgabeliste nicht korrigiert: ${JSON.stringify(booked)}`);
@@ -373,7 +375,8 @@ async function main() {
   // Änderung kam direkt über die Schnittstelle: Kopfleiste neu laden
   await page.reload();
   await page.getByRole('region', { name: 'Heute zu tun' }).locator(`li[data-due="${booked.number}"]`).getByText('in 3 Tagen').waitFor();
-  await page.locator('.nav-link', { hasText: 'Übersichten' }).locator('.nav-badge').getByText('1').waitFor();
+  // keine Zahlen mehr im Menü – Hinweise stehen nur noch in der Kopfleiste
+  if (await page.locator('.nav-link .nav-badge').count()) throw new Error('Menü zeigt noch Zahlen');
   await shot(page, 'uebersicht-fristen');
   // Kopfleiste: ein Feld „Hinweise“, Aufklappliste führt zur Ansicht „Läuft ab“
   await page.getByRole('button', { name: /^Hinweise:/ }).click();
@@ -536,6 +539,14 @@ async function main() {
   if (kit?.kind !== 'single' || kit.unit !== 'SE') throw new Error(`Satz falsch angelegt: ${JSON.stringify(kit)}`);
   await page.goto(`${BASE}#/material?suche=WZS-1001`);
   await page.locator('.table').getByText('Satz', { exact: true }).waitFor();
+  // gleiche Versorgungsnummer ohne Seriennummer: Hinweis „Kennung nicht eindeutig“
+  await page.goto(`${BASE}#/material/neu`);
+  await page.getByLabel('Bezeichnung *').fill('Zweites Messgerät');
+  await page.getByRole('textbox', { name: /^Versorgungsnummer/ }).fill('5820-12-345-6789');
+  await page.getByRole('note', { name: 'Kennung nicht eindeutig' }).waitFor();
+  await shot(page, 'material-kennung-doppelt');
+  await page.getByRole('textbox', { name: /^Seriennummer/ }).fill('ZM-1');
+  await page.getByRole('note', { name: 'Kennung nicht eindeutig' }).waitFor({ state: 'detached' });
 
   // ------------------------------------------------------------ Mehrere Listen zusammenfassen
   log('Listen zusammenfassen');
@@ -603,7 +614,9 @@ async function main() {
   await page.locator('.table').getByText('Messgerät Isolation').waitFor();
   await page.getByLabel('Prüfart', { exact: true }).selectOption({ label: 'E-Prüfung' });
   await shot(page, 'pruefungen-faellig');
-  await page.getByRole('button', { name: 'Jetzt prüfen' }).click();
+  await page.getByLabel('Zeitraum').selectOption({ label: 'Alle Termine' });
+  await page.locator('.table').getByText('Messgerät Isolation').waitFor();
+  await page.getByRole('tab', { name: 'Prüfen (Scan)' }).click();
   await page.getByRole('heading', { name: 'Prüfen', exact: true }).waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${meter.code}`);
@@ -631,9 +644,10 @@ async function main() {
   // ------------------------------------------------------------ Werkstatt: Abgabe mit Beleg, Rückkehr per Scan
   log('Werkstatt');
   await page.goto(`${BASE}#/material/${meter.id}`);
-  await page.getByRole('link', { name: 'An Werkstatt abgeben' }).click();
-  await page.getByRole('heading', { name: 'An Werkstatt abgeben' }).waitFor();
-  await page.locator('.table').getByText('Messgerät Isolation').waitFor();
+  await page.getByRole('button', { name: 'Weitere' }).click();
+  await page.getByRole('menuitem', { name: 'An Werkstatt abgeben' }).click();
+  await page.getByRole('heading', { name: 'Werkstatt: Abgabe & Rückkehr' }).waitFor();
+  await page.getByRole('region', { name: 'Abgabe' }).getByText('Messgerät Isolation').waitFor();
   // Mangel aus dem Kommentar vorbelegt
   if ((await page.locator('input[aria-label^="Mangel "]').first().inputValue()) !== 'Messspitze locker, Anzeige flackert') throw new Error('Werkstatt: Mangel nicht aus dem Kommentar übernommen');
   await page.locator('body').click({ position: { x: 700, y: 120 } });
@@ -670,12 +684,13 @@ async function main() {
   await page.keyboard.press('Escape');
   await docDialog.waitFor({ state: 'detached' });
 
+  // alte Adresse leitet auf die gemeinsame Seite um; der Scan erkennt das Gerät in der Werkstatt
   await page.goto(`${BASE}#/werkstatt/rueckkehr`);
-  await page.getByRole('heading', { name: 'Rückkehr aus der Werkstatt' }).waitFor();
+  await page.getByRole('heading', { name: 'Werkstatt: Abgabe & Rückkehr' }).waitFor();
   await page.getByText('In der Werkstatt (2)').waitFor();
   await page.locator('body').click({ position: { x: 700, y: 120 } });
   await scan(`MB1.${drill.code}`);
-  await page.getByLabel('Bemerkung MK-55821').fill('Akku getauscht');
+  await page.getByRole('region', { name: 'Rückkehr' }).getByLabel('Bemerkung MK-55821').fill('Akku getauscht');
   await page.locator('.mini-list li').filter({ hasText: 'Messgerät Isolation' }).getByRole('button', { name: 'Zurück' }).click();
   await shot(page, 'werkstatt-rueckkehr');
   await page.getByRole('button', { name: 'Rückkehr buchen' }).click();

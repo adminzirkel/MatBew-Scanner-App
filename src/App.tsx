@@ -28,7 +28,7 @@ import { SetupPage } from './pages/SetupPage';
 import { StocktakePage } from './pages/StocktakePage';
 import { StocktakesPage } from './pages/StocktakesPage';
 import { WorkshopOrderPage, WorkshopPage } from './pages/WorkshopPage';
-import { WorkshopReturnPage, WorkshopSendPage } from './pages/WorkshopScanPages';
+import { WorkshopScanPage } from './pages/WorkshopScanPages';
 
 interface Hello {
   app: string;
@@ -45,9 +45,13 @@ type Phase =
   | { kind: 'ready'; user: User; meta: Meta };
 
 /** Frühere Adressen (z. B. „#/ruecknahme?suche=…“) auf die neue Seite umleiten, Parameter bleiben. */
-function RedirectKeepingQuery({ to, add }: { to: string; add?: string }) {
+function RedirectKeepingQuery({ to, add, rename }: { to: string; add?: string; rename?: [from: string, to: string] }) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
+  if (rename && params.has(rename[0])) {
+    params.set(rename[1], params.get(rename[0]) ?? '');
+    params.delete(rename[0]);
+  }
   if (add) for (const [k, v] of new URLSearchParams(add)) params.set(k, v);
   const query = params.toString();
   return <Navigate to={`${to}${query ? `?${query}` : ''}`} replace />;
@@ -188,8 +192,9 @@ export function App() {
               <Route path="/material/:id/bearbeiten" element={<MaterialFormPage />} />
               <Route path="/pruefungen" element={<InspectionsPage />} />
               <Route path="/werkstatt" element={<WorkshopPage />} />
-              <Route path="/werkstatt/abgabe" element={<WorkshopSendPage />} />
-              <Route path="/werkstatt/rueckkehr" element={<WorkshopReturnPage />} />
+              <Route path="/werkstatt/erfassen" element={<WorkshopScanPage />} />
+              <Route path="/werkstatt/abgabe" element={<RedirectKeepingQuery to="/werkstatt/erfassen" />} />
+              <Route path="/werkstatt/rueckkehr" element={<RedirectKeepingQuery to="/werkstatt/erfassen" rename={['auftrag', 'rueckkehr']} />} />
               <Route path="/werkstatt/:id" element={<WorkshopOrderPage />} />
               <Route path="/inventur" element={<StocktakesPage />} />
               <Route path="/inventur/:id" element={<StocktakePage />} />

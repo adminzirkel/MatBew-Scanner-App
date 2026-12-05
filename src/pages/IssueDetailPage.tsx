@@ -241,24 +241,32 @@ function IssueDetail({ id }: { id: string }) {
     ) : (
       <span className="small">{lineAccessoryText(l) || <span className="muted">–</span>}</span>
     ),
-    sub: (
-      <>
-        <Link to={`/material/${l.materialId}`}>{l.sheetNumber || l.materialNumber}</Link>
-        {l.sheetName !== l.materialName && <span>· {l.materialName}</span>}
-      </>
-    ),
+    sub:
+      !l.sheetNumber || l.sheetName !== l.materialName ? (
+        <>
+          {!l.sheetNumber && <span>{l.materialNumber}</span>}
+          {!l.sheetNumber && l.sheetName !== l.materialName && ' · '}
+          {l.sheetName !== l.materialName && <span>{l.materialName}</span>}
+        </>
+      ) : undefined,
     status: (
       <>
         <LineStatus line={l} />
         {l.returnNote && <div className="cell-sub">{l.returnNote}</div>}
       </>
     ),
-    actions:
-      l.returnedQty === 0 && issue.lines.length > 1 ? (
-        <button type="button" className="icon-btn danger" onClick={() => void removeLine(l)} aria-label="Zeile entfernen" title="Zeile entfernen (Ausgabe stornieren)">
-          <Icon name="trash" />
-        </button>
-      ) : null,
+    actions: (
+      <span className="row-actions">
+        <Link to={`/material/${l.materialId}`} className="icon-btn" aria-label={`Material ${l.sheetNumber || l.materialNumber} öffnen`} title="Material öffnen">
+          <Icon name="box" />
+        </Link>
+        {l.returnedQty === 0 && issue.lines.length > 1 && (
+          <button type="button" className="icon-btn danger" onClick={() => void removeLine(l)} aria-label="Zeile entfernen" title="Zeile entfernen (Ausgabe stornieren)">
+            <Icon name="trash" />
+          </button>
+        )}
+      </span>
+    ),
     };
   });
 
@@ -351,7 +359,7 @@ function IssueDetail({ id }: { id: string }) {
           </div>
         )}
         {editable && (
-          <MaterialSearch placeholder="Material hinzufügen: QR-Code scannen oder Nummer / Bezeichnung suchen" onPick={(m) => void addMaterial(m.id)} />
+          <MaterialSearch placeholder="Material hinzufügen: scannen oder suchen (Seriennummer, Versorgungsnummer, Bezeichnung)" onPick={(m) => void addMaterial(m.id)} />
         )}
         <SheetGrid key={gridVersion} rows={rows} editable={editable} loan={loan} onChange={(c) => void saveLines(c)} suggestions={recipients ?? []} showStatus />
         {editable && (

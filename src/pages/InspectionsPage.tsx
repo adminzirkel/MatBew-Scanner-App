@@ -2,12 +2,12 @@
  * Prüfungen: fällige Prüfungen im Blick (filterbar nach Prüfart, Fahrzeug, Kategorie), Geräte
  * nacheinander scannen und als geprüft eintragen, Prüfprotokoll und Prüfliste drucken.
  */
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { DueInspection, InspectionRecord, InspectionResult, InspectionScanResult, Material, ScanLookup } from '../../shared/types';
 import { INSPECTION_RESULT_LABELS } from '../../shared/types';
 import { Empty } from '../components/Badges';
-import { Icon } from '../components/Icons';
+import { Icon, type IconName } from '../components/Icons';
 import { InspectionChecklistSheet, InspectionProtocolSheet } from '../components/InspectionSheet';
 import { PageHeader } from '../components/Layout';
 import { MaterialSearch } from '../components/MaterialSearch';
@@ -22,10 +22,10 @@ import { useCan, useSession } from '../lib/session';
 
 type Tab = 'faellig' | 'pruefen' | 'protokoll';
 
-const TABS: { key: Tab; label: string; staff?: boolean }[] = [
-  { key: 'faellig', label: 'Fällig' },
-  { key: 'pruefen', label: 'Prüfen (Scan)', staff: true },
-  { key: 'protokoll', label: 'Prüfprotokoll' },
+const TABS: { key: Tab; label: string; icon: IconName; staff?: boolean }[] = [
+  { key: 'faellig', label: 'Fällig', icon: 'bell' },
+  { key: 'pruefen', label: 'Prüfen (Scan)', icon: 'scan', staff: true },
+  { key: 'protokoll', label: 'Prüfprotokoll', icon: 'list' },
 ];
 
 const RANGES = [
@@ -84,21 +84,23 @@ export function InspectionsPage() {
         </section>
       ) : (
         <>
+          <div className="page-tabs" role="tablist" aria-label="Ansicht">
+            {TABS.filter((t) => !t.staff || staff).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={t.key === tab}
+                className={`page-tab${t.key === tab ? ' active' : ''}`}
+                onClick={() => setParam('ansicht', t.key === 'faellig' ? '' : t.key)}
+              >
+                <Icon name={t.icon} size={16} />
+                {t.label}
+              </button>
+            ))}
+          </div>
           <div className="toolbar">
-            <div className="segmented" role="tablist">
-              {TABS.filter((t) => !t.staff || staff).map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={t.key === tab}
-                  className={t.key === tab ? 'active' : ''}
-                  onClick={() => setParam('ansicht', t.key === 'faellig' ? '' : t.key)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
+            {tab === 'faellig' && <RangeSelect />}
             <select value={typeId} onChange={(e) => setParam('pruefart', e.target.value)} aria-label="Prüfart">
               <option value="">{tab === 'pruefen' ? 'Prüfart wählen …' : 'Alle Prüfarten'}</option>
               {meta.inspectionTypes.map((t) => (
@@ -126,7 +128,7 @@ export function InspectionsPage() {
               ))}
             </select>
           </div>
-          {tab === 'faellig' && <DueView filterQuery={filterQuery} scope={scope} place={place} onInspect={() => setParam('ansicht', 'pruefen')} />}
+          {tab === 'faellig' && <DueView filterQuery={filterQuery} scope={scope} place={place} />}
           {tab === 'pruefen' && <ScanView typeId={typeId ? Number(typeId) : null} filterQuery={filterQuery} place={place} />}
           {tab === 'protokoll' && <ProtocolView filterQuery={filterQuery} scope={scope} />}
         </>
@@ -152,23 +154,40 @@ function StateNote({ d }: { d: Pick<DueInspection, 'status' | 'issued'> }) {
   return null;
 }
 
-function DueView({
-  filterQuery,
-  scope,
-  place,
-  onInspect,
-}: {
-  filterQuery: URLSearchParams;
-  scope: string;
-  place: (d: DueInspection) => string;
-  onInspect: () => void;
-}) {
+/** Zeitraum der fälligen Prüfungen (Vorgabe: fällig in 30 Tagen). */
+function useRange() {
+  const [params] = useSearchParams();
+  return RANGES.find((r) => r.key === params.get('zeitraum')) ?? RANGES[1];
+}
+
+function RangeSelect() {
   const [params, setParams] = useSearchParams();
+  const range = useRange();
+  return (
+    <select
+      value={range.key}
+      aria-label="Zeitraum"
+      onChange={(e) => {
+        const next = new URLSearchParams(params);
+        if (e.target.value === '30') next.delete('zeitraum');
+        else next.set('zeitraum', e.target.value);
+        setParams(next, { replace: true });
+      }}
+    >
+      {RANGES.map((r) => (
+        <option key={r.key} value={r.key}>
+          {r.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function DueView({ filterQuery, scope, place }: { filterQuery: URLSearchParams; scope: string; place: (d: DueInspection) => string }) {
   const navigate = useNavigate();
   const toast = useToast();
-  const staff = useCan('staff');
   const { meta } = useSession();
-  const range = RANGES.find((r) => r.key === params.get('zeitraum')) ?? RANGES[1];
+  const range = useRange();
   const until = range.until();
   const q = new URLSearchParams(filterQuery);
   if (until) q.set('until', until);
@@ -185,23 +204,6 @@ function DueView({
   return (
     <>
       <div className="toolbar">
-        <div className="segmented">
-          {RANGES.map((r) => (
-            <button
-              key={r.key}
-              type="button"
-              className={r.key === range.key ? 'active' : ''}
-              onClick={() => {
-                const next = new URLSearchParams(params);
-                if (r.key === '30') next.delete('zeitraum');
-                else next.set('zeitraum', r.key);
-                setParams(next, { replace: true });
-              }}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
         <span className="muted small">
           {loading ? 'Lädt …' : `${due.length} ${due.length === 1 ? 'Prüfung' : 'Prüfungen'}${overdue ? `, davon ${overdue} überfällig oder noch nie geprüft` : ''}`}
         </span>
@@ -209,11 +211,6 @@ function DueView({
         <button type="button" className="btn" disabled={!due.length} onClick={() => void print()}>
           <Icon name="printer" /> Prüfliste drucken
         </button>
-        {staff && (
-          <button type="button" className="btn btn-primary" disabled={!due.length} onClick={onInspect}>
-            <Icon name="scan" /> Jetzt prüfen
-          </button>
-        )}
       </div>
       {error && <p className="error-box">{error}</p>}
       <section className="card flush">
@@ -223,12 +220,12 @@ function DueView({
           <table className="table hover">
             <thead>
               <tr>
-                <th>SN / VersNr</th>
+                <th>Kennung</th>
                 <th>Bezeichnung</th>
                 <th>Prüfart</th>
                 <th>Zuletzt</th>
                 <th>Fällig</th>
-                <th>Standort</th>
+                <th>Lagerort / Fahrzeug</th>
                 <th />
               </tr>
             </thead>
@@ -268,7 +265,6 @@ function ScanView({ typeId, filterQuery, place }: { typeId: number | null; filte
   const [date, setDate] = useState(todayIso());
   const [result, setResult] = useState<InspectionResult>('passed');
   const [note, setNote] = useState('');
-  const [code, setCode] = useState('');
   const [last, setLast] = useState<{ tone: Tone; text: string } | null>(null);
   const [done, setDone] = useState<InspectionRecord[]>([]);
   const busy = useRef(false);
@@ -329,12 +325,6 @@ function ScanView({ typeId, filterQuery, place }: { typeId: number | null; filte
 
   useScanHandler((s) => void byCode(s.raw));
 
-  const submitCode = (e: FormEvent) => {
-    e.preventDefault();
-    if (!code.trim()) return;
-    void byCode(code.trim());
-    setCode('');
-  };
 
   const undo = async (rec: InspectionRecord) => {
     if (!confirmDialog(`Prüfung von ${rec.materialIdent} „${rec.materialName}“ zurücknehmen?`)) return;
@@ -383,13 +373,7 @@ function ScanView({ typeId, filterQuery, place }: { typeId: number | null; filte
           <p className="warn-box">Bitte oben die Prüfart wählen, dann die Geräte nacheinander scannen.</p>
         ) : (
           <>
-            <form className="row" onSubmit={submitCode}>
-              <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Oder Seriennummer bzw. Code eintippen" aria-label="Seriennummer oder Code" />
-              <button type="submit" className="btn" disabled={!code.trim()}>
-                Eintragen
-              </button>
-            </form>
-            <MaterialSearch placeholder="Gerät suchen und als geprüft eintragen" onPick={(m: Material) => void run(() => inspect(m.id))} />
+            <MaterialSearch onPick={(m: Material) => void run(() => inspect(m.id))} />
           </>
         )}
         {last ? (
@@ -538,7 +522,7 @@ function ProtocolView({ filterQuery, scope }: { filterQuery: URLSearchParams; sc
             <thead>
               <tr>
                 <th>Geprüft</th>
-                <th>SN / VersNr</th>
+                <th>Kennung</th>
                 <th>Bezeichnung</th>
                 <th>Prüfart</th>
                 <th>Ergebnis</th>

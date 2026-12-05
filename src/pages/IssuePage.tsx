@@ -13,7 +13,7 @@
  * `?vormerkung=ID&aendern=1` ändert sie.
  */
 import { accessoryCount, accessoryTypesFor, materialIdent } from '../../shared/materialInfo';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { sheetNumberFor } from '../../shared/issueSheet';
 import { addDays } from '../../shared/recurrence';
@@ -104,6 +104,18 @@ export function mergeOptions(lists: AccessoryOption[][]): AccessoryOption[] {
 export function parseQuantity(value: string): number | null {
   const n = Number(value.trim().replace(',', '.'));
   return value.trim() !== '' && Number.isFinite(n) && n > 0 ? Math.round(n * 1000) / 1000 : null;
+}
+
+/** Zusatzzeile unter der Bezeichnung: Teile mit „·“ verbunden, leer = keine Zeile. */
+function subLine(parts: (ReactNode | false | null | undefined | '')[]): ReactNode {
+  const shown = parts.filter((p): p is Exclude<ReactNode, false | null | undefined | ''> => Boolean(p));
+  if (!shown.length) return undefined;
+  return shown.map((p, i) => (
+    <span key={i}>
+      {i > 0 && ' · '}
+      {p}
+    </span>
+  ));
 }
 
 export function IssuePage() {
@@ -676,20 +688,21 @@ function IssueForm({ initialKind, reservationId, edit }: { initialKind: IssueKin
             <span className="badge badge-partial">zusätzlich</span>
           )
         ) : undefined,
-      sub: (
-        <>
-          {materialIdent(l.material)}
-          {l.replaces && <span>· statt {l.replaces}</span>}
-          {l.material.kind === 'bulk' && !reserving && <span>· verfügbar {formatQuantity(a.available)} {l.material.unit}</span>}
-          {(reserving || mode === 'handover') && a.available <= 0 && <span className="warn-text">· derzeit: {a.label}</span>}
-          {l.material.consumable && <span>· Verbrauch</span>}
-          {otherReservation && (
-            <span className="reserved-text" title={reservedTitle(otherReservation)}>
-              · {reservedText(otherReservation)} ({otherReservation.number})
-            </span>
-          )}
-        </>
-      ),
+      sub: subLine([
+        // Kennung nur, wenn sie nicht schon in der Spalte „Versorgungsnummer“ steht
+        materialIdent(l.material) !== l.sheetNumber && materialIdent(l.material),
+        // Versorgungsnummer mehrfach vergeben: Materialnummer zur Unterscheidung
+        l.material.identShared && l.material.number,
+        l.replaces && `statt ${l.replaces}`,
+        l.material.kind === 'bulk' && !reserving && `verfügbar ${formatQuantity(a.available)} ${l.material.unit}`,
+        (reserving || mode === 'handover') && a.available <= 0 && <span className="warn-text">derzeit: {a.label}</span>,
+        l.material.consumable && 'Verbrauch',
+        otherReservation && (
+          <span className="reserved-text" title={reservedTitle(otherReservation)}>
+            {reservedText(otherReservation)} ({otherReservation.number})
+          </span>
+        ),
+      ]),
       actions: (
         <span className="row-actions">
           {l.material.kind === 'bulk' && !loan && (
@@ -846,7 +859,7 @@ function IssueForm({ initialKind, reservationId, edit }: { initialKind: IssueKin
         </div>
 
         <div className="sheet-search">
-          <MaterialSearch placeholder="Material über Nummer / Bezeichnung suchen und auf die Liste setzen" onPick={(m) => addMaterial(m, true)} />
+          <MaterialSearch onPick={(m) => addMaterial(m, true)} />
           <span className="scan-hint">
             <Icon name="scan" size={16} /> QR-Code scannen
           </span>
@@ -854,7 +867,7 @@ function IssueForm({ initialKind, reservationId, edit }: { initialKind: IssueKin
         {lastError && <p className="error-box small">{lastError}</p>}
         {cart.length === 0 ? (
           <p className="muted small empty-hint">
-            Noch kein Material auf der Liste. QR-Code eines Materials im Lager scannen oder oben suchen – Menge, Bezeichnung, Versorgungsnummer und Datum werden automatisch
+            Noch kein Material auf der Liste. QR-Code eines Materials im Lager scannen oder oben suchen – Menge, Bezeichnung und Versorgungsnummer werden automatisch
             eingetragen.{loan ? ' Verbrauchsmaterial kann nicht verliehen werden.' : ''}
           </p>
         ) : (
@@ -864,6 +877,7 @@ function IssueForm({ initialKind, reservationId, edit }: { initialKind: IssueKin
               rows={rows}
               editable
               loan={loan}
+              hideDate
               showStatus={mode === 'handover'}
               onChange={applyChanges}
               suggestions={recipients ?? []}

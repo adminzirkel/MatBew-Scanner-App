@@ -1,5 +1,5 @@
 /** Eine Inventur: scannen, Mengenartikel zählen, Abweichungen ansehen, abschließen und Protokoll drucken. */
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   STOCKTAKE_STATE_LABELS,
@@ -11,6 +11,7 @@ import {
 } from '../../shared/types';
 import { Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
+import { MaterialSearch } from '../components/MaterialSearch';
 import { PageHeader } from '../components/Layout';
 import { Modal, confirmDialog } from '../components/Modal';
 import { PrintPortal } from '../components/PrintPortal';
@@ -83,7 +84,6 @@ export function StocktakePage() {
   const { data, error } = useApi<StocktakeDetail>(`/stocktakes/${id}`);
   const [filter, setFilter] = useState<FilterKey>('all');
   const [search, setSearch] = useState('');
-  const [code, setCode] = useState('');
   const [last, setLast] = useState<{ tone: Tone; text: string } | null>(null);
   const [counting, setCounting] = useState<Counting | null>(null);
   const [closing, setClosing] = useState(false);
@@ -135,12 +135,6 @@ export function StocktakePage() {
 
   useScanHandler((s) => void scan({ code: s.raw }), Boolean(canEdit));
 
-  const submitCode = (e: FormEvent) => {
-    e.preventDefault();
-    if (!code.trim()) return;
-    void scan({ code: code.trim() });
-    setCode('');
-  };
 
   const reset = async (item: StocktakeItem) => {
     try {
@@ -233,12 +227,7 @@ export function StocktakePage() {
                 <Icon name="scan" size={16} /> QR-Code scannen
               </span>
             </div>
-            <form className="row" onSubmit={submitCode}>
-              <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Oder Nummer bzw. Code eintippen" aria-label="Nummer oder Code" />
-              <button type="submit" className="btn" disabled={!code.trim()}>
-                Erfassen
-              </button>
-            </form>
+            <MaterialSearch onPick={(m) => void scan({ materialId: m.id })} />
             {last ? (
               <p className={`scan-result scan-result-${last.tone}`} role="status">
                 <Icon name={last.tone === 'ok' ? 'check' : 'alert'} size={18} />

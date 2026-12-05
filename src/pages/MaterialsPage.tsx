@@ -4,6 +4,7 @@ import { materialIdent } from '../../shared/materialInfo';
 import type { Material } from '../../shared/types';
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
+import { Ident } from '../components/Ident';
 import { PageHeader } from '../components/Layout';
 import { StockReportDialog } from '../components/StockReport';
 import type { StockGrouping } from '../domain/stockGroups';
@@ -32,6 +33,8 @@ export function MaterialsPage() {
   const category = params.get('kategorie') ?? '';
   const location = params.get('lagerort') ?? '';
   const vehicle = params.get('fahrzeug') ?? '';
+  /** „offen“: nur Material, dessen Etikett noch nicht gedruckt ist. */
+  const label = params.get('etikett') ?? '';
   const [input, setInput] = useState(search);
   const { meta } = useSession();
   const staff = useCan('staff');
@@ -47,7 +50,7 @@ export function MaterialsPage() {
   if (location) query.set('location', location);
   if (vehicle) query.set('vehicle', vehicle);
   const { data, loading, error } = useApi<Material[]>(`/materials?${query.toString()}`);
-  const materials = useMemo(() => data ?? [], [data]);
+  const materials = useMemo(() => (data ?? []).filter((m) => label !== 'offen' || !m.labelPrintedAt), [data, label]);
   const categories = useMemo(() => new Map(meta.categories.map((c) => [c.id, c])), [meta.categories]);
   const locations = useMemo(() => new Map(meta.locations.map((l) => [l.id, l.name])), [meta.locations]);
   const vehicles = useMemo(() => new Map(meta.vehicles.map((v) => [v.id, v.name])), [meta.vehicles]);
@@ -75,6 +78,7 @@ export function MaterialsPage() {
       category && meta.categories.find((c) => String(c.id) === category)?.name,
       location && `Lagerort ${meta.locations.find((l) => String(l.id) === location)?.name ?? ''}`,
       vehicle && `Fahrzeug ${meta.vehicles.find((v) => String(v.id) === vehicle)?.name ?? ''}`,
+      label === 'offen' && 'Etikett nicht gedruckt',
       search && `Suche „${search}“`,
     ]
       .filter(Boolean)
@@ -168,7 +172,22 @@ export function MaterialsPage() {
             ))}
           </select>
         )}
+        <select value={label} onChange={(e) => setParam('etikett', e.target.value)} aria-label="Etikett">
+          <option value="">Alle Etiketten</option>
+          <option value="offen">Etikett nicht gedruckt</option>
+        </select>
       </div>
+
+      {label === 'offen' && materials.length > 0 && selected.size === 0 && (
+        <div className="selection-bar">
+          <strong>
+            {materials.length} {materials.length === 1 ? 'Material' : 'Materialien'} ohne gedrucktes Etikett
+          </strong>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate(`/etiketten/drucken?ids=${materials.map((m) => m.id).join(',')}`)}>
+            <Icon name="printer" /> Alle Etiketten drucken
+          </button>
+        </div>
+      )}
 
       {selected.size > 0 && (
         <div className="selection-bar">
@@ -194,7 +213,7 @@ export function MaterialsPage() {
       {error && <p className="error-box">{error}</p>}
       <div className="card flush">
         {!loading && materials.length === 0 ? (
-          <Empty title="Kein Material gefunden" text={search || status || category || location || vehicle ? 'Filter anpassen oder zurücksetzen.' : 'Legen Sie das erste Material an.'}>
+          <Empty title="Kein Material gefunden" text={search || status || category || location || vehicle || label ? 'Filter anpassen oder zurücksetzen.' : 'Legen Sie das erste Material an.'}>
             {staff && !search && (
               <Link to="/material/neu" className="btn btn-primary">
                 <Icon name="plus" /> Material anlegen
@@ -213,7 +232,7 @@ export function MaterialsPage() {
                     onChange={() => setSelected(allSelected ? new Set() : new Set(materials.map((m) => m.id)))}
                   />
                 </th>
-                <th>SN / VersNr</th>
+                <th>Kennung</th>
                 <th>Bezeichnung</th>
                 <th>Kategorie</th>
                 <th>Lagerort / Fahrzeug</th>
@@ -227,7 +246,9 @@ export function MaterialsPage() {
                   <td className="check-col" onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" checked={selected.has(m.id)} onChange={() => toggle(m.id)} aria-label={`${materialIdent(m)} auswählen`} />
                   </td>
-                  <td className="mono nowrap">{materialIdent(m)}</td>
+                  <td className="mono nowrap">
+                    <Ident m={m} />
+                  </td>
                   <td>
                     <div className="cell-main">
                       {m.name}
@@ -260,7 +281,7 @@ export function MaterialsPage() {
                   <td>
                     <AvailabilityBadge material={m} />
                   </td>
-                  <td className="muted small nowrap">{m.labelPrintedAt ? formatDate(m.labelPrintedAt.slice(0, 10)) : <span className="badge badge-warn">offen</span>}</td>
+                  <td className="muted small nowrap">{m.labelPrintedAt ? formatDate(m.labelPrintedAt.slice(0, 10)) : <span className="badge badge-warn">nicht gedruckt</span>}</td>
                 </tr>
               ))}
             </tbody>

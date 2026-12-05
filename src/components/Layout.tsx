@@ -101,8 +101,6 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
   const { portChoice, choosePort, cameraOpen, setCameraOpen } = useScanner();
   const theme = useTheme();
   const { issues, due, calendar, reservations } = useStatusIssues();
-  const dueTotal = due.soon + due.overdue;
-  const reservationsNow = reservations.overdue.length + reservations.today.length;
   const { pathname } = useLocation();
   const matches = (it: NavItem) => it.match?.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ?? false;
 
@@ -139,19 +137,6 @@ export function Layout({ children, offline }: { children: ReactNode; offline: st
                   <NavLink key={it.to} to={it.to} end={it.end} className={({ isActive }) => `nav-link${isActive || matches(it) ? ' active' : ''}`}>
                     <Icon name={it.icon} />
                     <span>{it.label}</span>
-                    {it.to === '/kalender' && calendar.today.length > 0 && (
-                      <span className="nav-badge info" title="Termine heute">
-                        {calendar.today.length}
-                      </span>
-                    )}
-                    {it.to === '/ausgaben' && dueTotal + reservationsNow > 0 && (
-                      <span
-                        className={`nav-badge ${due.overdue ? 'danger' : ''}`}
-                        title={[dueTotal && `${dueTotal} Fristen laufen ab`, reservationsNow && `${reservationsNow} Vormerkungen heute auszugeben`].filter(Boolean).join(', ')}
-                      >
-                        {dueTotal + reservationsNow}
-                      </span>
-                    )}
                   </NavLink>
                 ))}
               </div>

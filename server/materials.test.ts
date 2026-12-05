@@ -168,6 +168,22 @@ describe('Material mit Fahrzeug, Prüfungen und Zubehör', () => {
       expect(texts.some((x) => x.includes('{nummer}'))).toBe(false);
     }
   });
+
+  it('kennzeichnet eine mehrfach vergebene Versorgungsnummer und zeigt dann die Materialnummer', async () => {
+    const t = await setup();
+    const create = async (body: Record<string, unknown>) => (await call<Material[]>('POST', '/materials', body, t))[0]!;
+    const a = await create({ name: 'Stirnlampe', supplyNumber: '6230-12-333-4444' });
+    expect(a.identShared).toBe(false);
+    const b = await create({ name: 'Stirnlampe', supplyNumber: '6230-12-333-4444' });
+    // ein Gerät mit Seriennummer hat eine eigene Kennung und zählt nicht mit
+    const sn = await create({ name: 'Stirnlampe', serialNumber: 'SL-1', supplyNumber: '6230-12-333-4444' });
+    const list = await call<Material[]>('GET', '/materials?search=6230-12-333-4444', undefined, t);
+    const byId = new Map(list.map((m) => [m.id, m]));
+    expect([byId.get(a.id)?.identShared, byId.get(b.id)?.identShared, byId.get(sn.id)?.identShared]).toEqual([true, true, false]);
+    const ctx = await call<Meta>('GET', '/meta', undefined, t);
+    expect(labelValues(byId.get(b.id)!, ctx).kennung).toBe(`6230-12-333-4444 · ${b.number}`);
+    expect(labelValues(sn, ctx).kennung).toBe('SL-1');
+  });
 });
 
 describe('Umstellung einer Datenbank aus Version 0.4', () => {

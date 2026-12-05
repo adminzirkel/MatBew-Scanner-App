@@ -2,7 +2,7 @@
   "name": "matbew",
   "productName": "MatBew",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Materialbewirtschaftung mit QR-Etiketten und Scanner",
   "author": "MatBew",
   "main": "build/main.cjs",
