@@ -131,8 +131,8 @@ try {
   await page.getByLabel('Lagerort').selectOption({ label: 'Alle Lagerorte' });
   await page.getByRole('button', { name: 'Beginnen', exact: true }).click();
   const camera = await page.evaluate(() => window.matbew.api('GET', '/materials?search=W%C3%A4rmebild', undefined, sessionStorage.getItem('matbew-sitzung')));
-  await page.getByLabel('Nummer oder Code').fill(camera.body[0].number);
-  await page.getByLabel('Nummer oder Code').press('Enter');
+  await page.getByLabel('Material suchen').fill(camera.body[0].number);
+  await page.getByLabel('Material suchen').press('Enter');
   await page.locator('.scan-result-ok').getByText(/Wärmebildkamera erfasst/).waitFor();
   check(true, 'Inventur begonnen, Material erfasst');
   const printers = await page.evaluate(() => window.matbew.printers());

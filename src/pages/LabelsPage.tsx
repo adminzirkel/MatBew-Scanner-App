@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { LABEL_PRESETS } from '../../shared/labelLayout';
-import type { LabelLayout, Material } from '../../shared/types';
+import type { LabelLayout } from '../../shared/types';
 import { Icon } from '../components/Icons';
 import { ScaledLabel } from '../components/LabelView';
 import { Modal } from '../components/Modal';
@@ -24,10 +24,8 @@ export function LabelsPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const { data: layouts, reload } = useApi<LabelLayout[]>('/label-layouts');
-  const { data: materials } = useApi<Material[]>('/materials');
   const [creating, setCreating] = useState(false);
   const sample = useMemo(() => labelDataFor(sampleMaterial(meta), meta), [meta]);
-  const unprinted = (materials ?? []).filter((m) => !m.labelPrintedAt);
 
   const act = async (fn: () => Promise<unknown>, message: string) => {
     try {
@@ -42,13 +40,8 @@ export function LabelsPage() {
 
   const actions = (
     <>
-      {unprinted.length > 0 && (
-        <button type="button" className="btn" onClick={() => navigate(`/etiketten/drucken?ids=${unprinted.map((m) => m.id).join(',')}`)}>
-          <Icon name="printer" /> Noch nicht gedruckt ({unprinted.length})
-        </button>
-      )}
-      <Link to="/material" className="btn">
-        <Icon name="box" /> Material auswählen
+      <Link to="/material?etikett=offen" className="btn" title="Materialliste mit dem Filter „Etikett nicht gedruckt“">
+        <Icon name="printer" /> Etiketten drucken
       </Link>
       {staff && (
         <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>

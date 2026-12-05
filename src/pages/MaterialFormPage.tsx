@@ -5,6 +5,7 @@ import type { FieldDef, InspectionType, Material, MaterialDetail, MaterialInput,
 import { MATERIAL_STATUS_LABELS } from '../../shared/types';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
+import { confirmDialog } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import { apiGet, apiPost, apiPut, errorText } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -123,6 +124,26 @@ export function MaterialFormPage() {
       .catch((err) => setError(errorText(err)));
   }, [id]);
 
+  // Versorgungsnummer ohne Seriennummer schon vergeben? Dann ist die Kennung nicht eindeutig.
+  const [sameSupply, setSameSupply] = useState<Material[]>([]);
+  const supply = form.supplyNumber.trim();
+  const withoutSerial = form.kind === 'bulk' || !form.serialNumber.trim();
+  useEffect(() => {
+    if (!supply || !withoutSerial) return setSameSupply([]);
+    let cancelled = false;
+    const t = setTimeout(() => {
+      apiGet<Material[]>(`/materials?status=all&search=${encodeURIComponent(supply)}`)
+        .then((list) => !cancelled && setSameSupply(list.filter((m) => m.supplyNumber === supply && !m.serialNumber && String(m.id) !== id)))
+        .catch(() => undefined);
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [supply, withoutSerial, id]);
+  const sharedCopies = !editing && count > 1 && form.kind === 'single' && Boolean(supply) && withoutSerial;
+  const identWarning = sameSupply.length > 0 || sharedCopies;
+
   const set = <K extends keyof MaterialInput>(key: K, value: MaterialInput[K]) => setForm((f) => ({ ...f, [key]: value }));
   const num = (v: string): number | null => (v === '' ? null : Number(v.replace(',', '.')));
   const inspections = form.inspections ?? [];
@@ -143,6 +164,13 @@ export function MaterialFormPage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (
+      identWarning &&
+      !confirmDialog(
+        `Die Versorgungsnummer ${supply} ist ohne Seriennummer nicht eindeutig. In Listen und auf dem Etikett steht deshalb zusätzlich die Materialnummer.\n\nTrotzdem speichern?`,
+      )
+    )
+      return;
     setBusy(true);
     setError(null);
     try {
@@ -303,6 +331,21 @@ export function MaterialFormPage() {
               <input value={form.supplyNumber} onChange={(e) => set('supplyNumber', e.target.value)} />
             </Field>
           </div>
+          {identWarning && (
+            <div className="warn-box small" role="note" aria-label="Kennung nicht eindeutig">
+              <Icon name="alert" size={16} />
+              <div>
+                <strong>Kennung nicht eindeutig.</strong>{' '}
+                {sameSupply.length > 0
+                  ? `Die Versorgungsnummer ${supply} hat schon ${sameSupply
+                      .slice(0, 3)
+                      .map((m) => `${m.number} „${m.name}“`)
+                      .join(', ')}${sameSupply.length > 3 ? ` und ${sameSupply.length - 3} weitere` : ''} (ohne Seriennummer).`
+                  : `Alle ${count} Stück erhalten dieselbe Versorgungsnummer ${supply}.`}{' '}
+                {form.kind === 'single' ? 'Am besten die Seriennummer eintragen. Sonst' : 'Deshalb'} steht in Listen und auf dem Etikett zusätzlich die Materialnummer.
+              </div>
+            </div>
+          )}
         </section>
 
         {accessoryTypes.length > 0 && (

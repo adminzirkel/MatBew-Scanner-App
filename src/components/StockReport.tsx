@@ -91,7 +91,7 @@ export function StockSheet({
             <thead>
               <tr>
                 <th className="pos">Nr.</th>
-                <th className="sheet-nr">SN / VersNr</th>
+                <th className="sheet-nr">Kennung</th>
                 <th>Bezeichnung</th>
                 <th className="num">Menge</th>
                 <th>Zustand / Verbleib</th>

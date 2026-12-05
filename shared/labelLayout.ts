@@ -17,7 +17,7 @@ import type {
   TextElement,
   Vehicle,
 } from './types';
-import { accessoryCount, accessoryTypesFor, materialIdent } from './materialInfo';
+import { accessoryCount, accessoryTypesFor, materialIdentFull } from './materialInfo';
 import { formatCode } from './qrCode';
 
 /** Kleinste sinnvolle Kantenlänge eines QR-Codes (darunter lesen viele Scanner nicht mehr sicher). */
@@ -95,7 +95,7 @@ export interface LabelContext {
 export function labelValues(material: Material, ctx: LabelContext): Record<string, string> {
   const today = ctx.today ?? new Date().toISOString().slice(0, 10);
   const values: Record<string, string> = {
-    kennung: materialIdent(material),
+    kennung: materialIdentFull(material),
     nummer: material.number,
     bezeichnung: material.name,
     kategorie: ctx.categories.find((c) => c.id === material.categoryId)?.name ?? '',

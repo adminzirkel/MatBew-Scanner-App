@@ -32,7 +32,10 @@ regeln die MatBew-Benutzerkonten.
   Spalte „Versorgungsnummer“ = Seriennummer, sonst Versorgungsnummer (`sheetNumberFor`).
 - **Kennung statt M-Nr** (Vorgabe des Nutzers): Angezeigt und auf Etiketten gedruckt wird
   `materialIdent()` (`shared/materialInfo.ts`): Seriennummer, sonst Versorgungsnummer. Die interne
-  Materialnummer (`materials.number`) bleibt nur als Rückfall und für Exporte. Einzelstücke haben die
+  Materialnummer (`materials.number`) bleibt nur als Rückfall und für Exporte. Ist die Kennung nicht
+  eindeutig (`Material.identShared`: ohne Seriennummer, Versorgungsnummer bei einem anderen Material
+  ohne Seriennummer), steht die M-Nr dabei: `components/Ident.tsx` in Listen, `materialIdentFull()`
+  auf dem Etikett (`{kennung}`). Das Materialformular warnt vorher. Einzelstücke haben die
   Einheit „EA“, ein **Satz** ist ein Einzelstück mit Einheit „SE“ (`singleUnit`, `kindLabel`; Import
   erkennt „Satz“/„SE“). Kein Kaufdatum/Preis (Spalten `purchase_date`, `price`, `inspection_due`
   bleiben in der Datenbank, werden aber nicht mehr verwendet).
@@ -108,7 +111,11 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     `GET /inspections/records`.
   - `workshop.ts`: Werkstattaufträge (`workshop_orders`, `workshop_items`, `workshop_documents`),
     Nummer `W-JJJJ-0001` (Zähler `workshop-JJJJ`, erst nach der Prüfung aller Geräte vergeben).
-    Abgabe setzt `repair`, Rückkehr `repaired` → `active` oder `retired`. Ändert jemand den Zustand
+    Abgabe setzt `repair`, Rückkehr `repaired` → `active` oder `retired`. Oberfläche: Abgabe und
+    Rückkehr auf **einer** Seite (`WorkshopScanPage`, `#/werkstatt/erfassen`): Ein Gerät mit offenem
+    Werkstatteintrag kommt in die Rückkehr, sonst in die Abgabe; „Buchen“ bucht Rückkehr, dann
+    Abgabe. `?auftrag=` gibt zu einem Auftrag ab, `?rueckkehr=` belegt die Rückkehr eines Auftrags
+    vor, `?material=` übernimmt ein Gerät. `#/werkstatt/abgabe` und `#/werkstatt/rueckkehr` leiten um. Ändert jemand den Zustand
     von Hand, schließt `releaseWorkshopItems` offene Einträge. Belege liegen als BLOB in der Datenbank
     (nur PDF/JPEG/PNG/WebP mit Prüfung der Dateisignatur, höchstens 8 MB, 30 je Auftrag).
   - Leihe = Ausgabe mit `issues.kind = 'loan'`: eigener Zähler `loan-JJJJ` und Präfix `loanPrefix`,
@@ -120,7 +127,8 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     `?material=ID`, `?suche=`). Der Scan entscheidet (`routeMaterial`): im Lager → Ausgabeliste,
     ausgegeben → Rücknahme (`components/ReturnPanel.tsx`, `useReturns`); Mengenartikel teils/teils →
     Rückfrage „Ausgeben/Zurücknehmen“. „Buchen“ fragt zuerst alles ab, bucht dann die Rücknahme
-    (`POST /returns`) und danach die Ausgabe (Tausch eines Geräts in einem Vorgang).
+    (`POST /returns`) und danach die Ausgabe (Tausch eines Geräts in einem Vorgang). Beim Buchen hat
+    die Liste keine Datumsspalte (`SheetGrid` `hideDate`, Datum = Buchungstag, später änderbar).
   - `IssuePage` hat vier Modi: sofort buchen, vormerken („Ausgabe am“/„Leihe ab“ in der Zukunft oder
     `?vormerken=1`), Vormerkung ändern (`?vormerkung=ID&aendern=1`) und Vormerkung ausgeben
     (`?vormerkung=ID`: Scan bestätigt die Zeile, ein anderes Einzelstück derselben Kategorie ersetzt
@@ -170,6 +178,10 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
   - `lib/print.ts` und `components/PrintPortal.tsx`: Drucken über `.print-root`, Seitengröße per
     `@page`.
   - `domain/keyboardScan.ts`: Erkennung von Scannern im Tastatur-Modus anhand der Tippgeschwindigkeit.
+  - `components/MaterialSearch.tsx`: **ein** Feld „Scannen oder suchen“ auf allen Erfassungsseiten
+    (Ausgabe, Ausgabeliste ergänzen, Werkstatt, Prüfen, Inventur). Vorschläge per Klick, Enter wirkt
+    wie ein Scan (`emit(…, 'manual')`), Scanner-Eingaben im Feld gehen an die Seite
+    (`data-scan="global"`). Keine zusätzlichen Code-Eingabefelder bauen.
   - Webcam: `components/CameraPanel.tsx` (schwebendes Fenster, offen über Seitenwechsel,
     `cameraOpen` im Scanner-Kontext) und `domain/cameraDecode.ts` (ZXing, per `import()` erst beim
     Öffnen geladen). Scans laufen über `emit(…, 'camera')`. `desktop/main.ts` erlaubt `media` nur für
@@ -190,7 +202,15 @@ npm run icons           # desktop/icon.png aus public/favicon.svg
     Rosa (`--rose-*`, Türkis bleibt den Feiertagen).
   - Kopfleiste: **ein** Feld „Hinweise“ (`HintsMenu`/`buildHints` in `components/StatusIssues.tsx`,
     Daten aus `GET /status`): Datensicherung/Datenschutz, Fristen, Vormerkungen, Termine und
-    Erinnerungen, aufklappbar. Keine weiteren Einzelfelder dort einbauen.
+    Erinnerungen, aufklappbar. Keine weiteren Einzelfelder dort einbauen und keine Zahlen an
+    Menüpunkten (Vorgabe des Nutzers).
+  - Ansichten einer Seite sind Reiter (`.page-tabs`/`.page-tab`, `role="tab"`): Übersichten,
+    Prüfungen (Fällig / Prüfen (Scan) / Prüfprotokoll), Kalender (Monat / Liste). Filter und Optionen
+    bleiben `.segmented` oder Auswahllisten.
+  - Materialseite (`pages/MaterialDetailPage.tsx`): links Verbleib, Vormerkung, Kommentar, Angaben,
+    Prüfungen, Werkstatt, Verlauf; rechts kleines Etikett (Klick druckt) mit QR-Code und Foto.
+    Kopf: Ausgeben/Zurücknehmen, Bearbeiten und Menü „Weitere“ (`components/MoreMenu.tsx`) für
+    seltene Aktionen. Etiketten ohne Druck: Materialliste `?etikett=offen`.
   - Startseite (`pages/DashboardPage.tsx`): 5 Kennzahlen, „Heute zu tun“ (`TodoCard`: Fristen,
     Vormerkungen, fällige Prüfungen, heutige Termine, Mindestbestand), „Nächste Termine“ ab morgen,
     aktuell Ausgegebenes. Kennzahl „Ausgegeben / verliehen“ = `totals.out`, Filter `status=out`.

@@ -33,6 +33,7 @@ export function sampleMaterial(meta: Meta): Material {
     loanedQty: 0,
     reservation: null,
     reservedQty: 0,
+    identShared: false,
     labelPrintedAt: null,
     lastSeenAt: null,
     createdAt: now,

@@ -116,7 +116,7 @@ export function RecipientsPage() {
                   <tr>
                     <th>Liste</th>
                     <th>Material</th>
-                    <th>SN / VersNr</th>
+                    <th>Kennung</th>
                     <th className="num">Menge</th>
                     <th>Zubehör</th>
                     <th>Frist</th>

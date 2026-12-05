@@ -90,7 +90,7 @@ export function InspectionProtocolSheet({
         <thead>
           <tr>
             <th className="pos">Nr.</th>
-            <th className="sheet-nr">SN / VersNr</th>
+            <th className="sheet-nr">Kennung</th>
             <th>Bezeichnung</th>
             {types.length > 1 && <th>Prüfart</th>}
             <th>Geprüft</th>
@@ -169,11 +169,11 @@ export function InspectionChecklistSheet({
         <thead>
           <tr>
             <th className="pos">Nr.</th>
-            <th className="sheet-nr">SN / VersNr</th>
+            <th className="sheet-nr">Kennung</th>
             <th>Bezeichnung</th>
             {types.length > 1 && <th>Prüfart</th>}
             <th>Fällig</th>
-            <th>Standort</th>
+            <th>Lagerort / Fahrzeug</th>
             <th className="sheet-tick">i. O.</th>
             <th className="sheet-tick">Mangel</th>
             <th className="sheet-blank">Bemerkung</th>

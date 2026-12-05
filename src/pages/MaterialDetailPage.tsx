@@ -11,10 +11,13 @@ import {
   type MaterialInspection,
   type MaterialStatus,
   type Reservation,
+  type WorkshopOrder,
 } from '../../shared/types';
 import { AvailabilityBadge, CategoryBadge, Empty } from '../components/Badges';
 import { Icon } from '../components/Icons';
+import { Ident } from '../components/Ident';
 import { PageHeader } from '../components/Layout';
+import { MoreMenu, type MenuAction } from '../components/MoreMenu';
 import { MaterialWorkshopCard } from './WorkshopPage';
 import { ScaledLabel } from '../components/LabelView';
 import { Modal } from '../components/Modal';
@@ -29,6 +32,7 @@ import { useCan, useSession } from '../lib/session';
 export function MaterialDetailPage() {
   const { id } = useParams();
   const { data, error, reload } = useApi<MaterialDetail>(`/materials/${id}`);
+  const { data: shop, reload: reloadShop } = useApi<WorkshopOrder[]>(`/workshop/orders?materialId=${id}`);
   const { meta } = useSession();
   const staff = useCan('staff');
   const admin = useCan('admin');
@@ -104,10 +108,36 @@ export function MaterialDetailPage() {
       const v = m.custom[f.key] ?? '';
       return [f.label, (f.type === 'date' ? formatDate(v) : f.type === 'checkbox' ? (v === '1' ? 'Ja' : v ? 'Nein' : '') : v) || '–'] as [string, React.ReactNode];
     }),
-    ['QR-Code', <span className="mono">{formatCode(m.code)}</span>],
     ['Zuletzt bei Inventur', m.lastSeenAt ? formatDateTime(m.lastSeenAt) : '–'],
-    ['Etikett gedruckt', m.labelPrintedAt ? formatDateTime(m.labelPrintedAt) : <span className="badge badge-warn">noch nicht</span>],
     ['Angelegt', formatDateTime(m.createdAt)],
+  ];
+
+  const workshopOrders = shop ?? [];
+  const inWorkshop = workshopOrders.some((o) => o.items.some((i) => i.materialId === m.id && !i.returnedAt));
+  const newCode = () => {
+    if (window.confirm('Neuen QR-Code erzeugen? Das bisherige Etikett wird ungültig (beim Scannen erscheint „Alter QR-Code“). Danach neues Etikett drucken.')) {
+      void action(() => apiPost(`/materials/${m.id}/new-code`), 'Neuer QR-Code erzeugt – bitte neues Etikett drucken.');
+    }
+  };
+  const remove = () => {
+    if (!window.confirm(`${materialIdent(m)} „${m.name}“ endgültig löschen? (Nur möglich, wenn es nie ausgegeben wurde – sonst bitte ausmustern.)`)) return;
+    apiDelete(`/materials/${m.id}`)
+      .then(() => {
+        toast('Material gelöscht.');
+        navigate('/material');
+      })
+      .catch((err) => toast(errorText(err), 'error'));
+  };
+  // seltene Aktionen gesammelt im Menü „Weitere“
+  const more: (MenuAction | false)[] = [
+    { label: 'Etikett drucken', icon: 'printer', to: `/etiketten/drucken?ids=${m.id}` },
+    staff && m.status !== 'retired' && { label: 'Vormerken', icon: 'bookmark', to: `/ausgabe?material=${m.id}&vormerken=1`, title: 'Für einen späteren Tag vormerken' },
+    staff && { label: 'Zustand ändern', icon: 'edit', onClick: () => setDialog('status') },
+    staff && m.kind === 'bulk' && { label: 'Zugang / Inventur', icon: 'plus', onClick: () => setDialog('stock') },
+    staff && inWorkshop && { label: 'Rückkehr aus der Werkstatt', icon: 'return', to: `/werkstatt/erfassen?material=${m.id}` },
+    staff && !inWorkshop && m.kind === 'single' && m.status !== 'retired' && m.issuedQty === 0 && { label: 'An Werkstatt abgeben', icon: 'wrench', to: `/werkstatt/erfassen?material=${m.id}` },
+    staff && { label: 'Neuer QR-Code (Etikett verloren)', icon: 'qr', onClick: newCode },
+    admin && { label: 'Löschen', icon: 'trash', danger: true, onClick: remove },
   ];
 
   return (
@@ -121,7 +151,7 @@ export function MaterialDetailPage() {
         title={
           <>
             <span className="mono title-number" title={identLabel(m)}>
-              {materialIdent(m)}
+              <Ident m={m} />
             </span>{' '}
             {m.name}
           </>
@@ -129,22 +159,15 @@ export function MaterialDetailPage() {
         subtitle={<AvailabilityBadge material={m} />}
         actions={
           <>
-            <Link to={`/etiketten/drucken?ids=${m.id}`} className="btn">
-              <Icon name="printer" /> Etikett
-            </Link>
+            <MoreMenu actions={more} />
             {staff && (
               <Link to={`/material/${m.id}/bearbeiten`} className="btn">
                 <Icon name="edit" /> Bearbeiten
               </Link>
             )}
             {staff && m.issuedQty > 0 && (
-              <Link to={`/ausgabe?material=${m.id}`} className="btn">
+              <Link to={`/ausgabe?material=${m.id}`} className={`btn${avail.available > 0 ? '' : ' btn-primary'}`}>
                 <Icon name="return" /> Zurücknehmen
-              </Link>
-            )}
-            {staff && m.status !== 'retired' && (
-              <Link to={`/ausgabe?material=${m.id}&vormerken=1`} className="btn" title="Für einen späteren Tag vormerken">
-                <Icon name="bookmark" /> Vormerken
               </Link>
             )}
             {staff && avail.available > 0 && (
@@ -157,91 +180,37 @@ export function MaterialDetailPage() {
       />
 
       <div className="detail-grid">
-        <div className="detail-side">
-          {layout && (
-            <section className="card">
-              <h2>Etikett</h2>
-              <div className="label-preview">
-                <ScaledLabel
-                  scale={Math.min(1.6, 72 / layout.widthMm, 48 / layout.heightMm)}
-                  layout={layout}
-                  data={{ values: labelValues(m, { ...meta, settings: meta.settings }), code: m.code, photo }}
-                  logo={meta.settings.orgLogo}
-                  className="shadow"
-                />
-              </div>
-            </section>
-          )}
-          <section className="card">
-            <h2>Foto</h2>
-            {photo ? <img src={photo} alt={m.name} className="material-photo" /> : <p className="muted small">Kein Foto hinterlegt.</p>}
-            {staff && (
-              <div className="row">
-                <button type="button" className="btn btn-sm" onClick={() => fileRef.current?.click()}>
-                  <Icon name="camera" /> {photo ? 'Ersetzen' : 'Foto hinzufügen'}
-                </button>
-                {photo && (
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void action(() => apiPut(`/materials/${m.id}/photo`, { data: null }), 'Foto entfernt.')}>
-                    Entfernen
-                  </button>
-                )}
-                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void onPhoto(e.target.files?.[0])} />
-              </div>
-            )}
-          </section>
-          {staff && (
-            <section className="card">
-              <h2>Aktionen</h2>
-              <div className="action-list">
-                <button type="button" className="btn btn-block" onClick={() => setDialog('status')}>
-                  <Icon name="edit" /> Zustand ändern
-                </button>
-                {m.kind === 'single' && m.status !== 'retired' && m.issuedQty === 0 && (
-                  <Link to={`/werkstatt/abgabe?material=${m.id}`} className="btn btn-block">
-                    <Icon name="wrench" /> An Werkstatt abgeben
-                  </Link>
-                )}
-                {m.kind === 'bulk' && (
-                  <button type="button" className="btn btn-block" onClick={() => setDialog('stock')}>
-                    <Icon name="plus" /> Zugang / Inventur
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-block"
-                  onClick={() => {
-                    if (window.confirm('Neuen QR-Code erzeugen? Das bisherige Etikett wird ungültig (beim Scannen erscheint „Alter QR-Code“). Danach neues Etikett drucken.')) {
-                      void action(() => apiPost(`/materials/${m.id}/new-code`), 'Neuer QR-Code erzeugt – bitte neues Etikett drucken.');
-                    }
-                  }}
-                >
-                  <Icon name="qr" /> Neuer QR-Code (Etikett verloren)
-                </button>
-                {admin && (
-                  <button
-                    type="button"
-                    className="btn btn-block btn-danger-ghost"
-                    onClick={() => {
-                      if (window.confirm(`${materialIdent(m)} „${m.name}“ endgültig löschen? (Nur möglich, wenn es nie ausgegeben wurde – sonst bitte ausmustern.)`)) {
-                        apiDelete(`/materials/${m.id}`)
-                          .then(() => {
-                            toast('Material gelöscht.');
-                            navigate('/material');
-                          })
-                          .catch((err) => toast(errorText(err), 'error'));
-                      }
-                    }}
-                  >
-                    <Icon name="trash" /> Löschen
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-        </div>
-
         <div className="detail-main">
+          {data.openLines.length > 0 && (
+            <section className="card highlight">
+              <h2>{data.openLines.every((l) => l.issueKind === 'loan') ? 'Verliehen an' : 'Ausgegeben an'}</h2>
+              <table className="table">
+                <tbody>
+                  {data.openLines.map((l) => (
+                    <tr key={l.id}>
+                      <td>
+                        <Link to={`/ausgaben/${l.issueId}`} className="cell-main">
+                          {l.recipient || 'ohne Empfänger'}
+                        </Link>
+                        <div className="cell-sub">
+                          {l.issueKind === 'loan' && <span className="badge badge-loan">Leihe</span>}
+                          {l.issueNumber}
+                        </div>
+                      </td>
+                      <td>
+                        {formatQuantity(l.quantity - l.returnedQty)} {l.unit}
+                      </td>
+                      <td>seit {formatDate(l.issuedAt.slice(0, 10))} ({relativeDays(l.issuedAt)})</td>
+                      <td>{l.dueAt ? `bis ${formatDate(l.dueAt)}` : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
           {m.reservation && <MaterialReservations materialId={m.id} />}
+
           {(m.notes || staff) && (
             <section className={`card comment-card${m.notes ? ' has-comment' : ''}`}>
               <div className="card-head">
@@ -287,34 +256,6 @@ export function MaterialDetailPage() {
               ) : (
                 <p className="muted small">Kein Kommentar. Hier lassen sich Mängel oder Besonderheiten festhalten. Bei einer Rücknahme mit Mangel wird er automatisch ergänzt.</p>
               )}
-            </section>
-          )}
-
-          {data.openLines.length > 0 && (
-            <section className="card highlight">
-              <h2>{data.openLines.every((l) => l.issueKind === 'loan') ? 'Verliehen an' : 'Ausgegeben an'}</h2>
-              <table className="table">
-                <tbody>
-                  {data.openLines.map((l) => (
-                    <tr key={l.id}>
-                      <td>
-                        <Link to={`/ausgaben/${l.issueId}`} className="cell-main">
-                          {l.recipient || 'ohne Empfänger'}
-                        </Link>
-                        <div className="cell-sub">
-                          {l.issueKind === 'loan' && <span className="badge badge-loan">Leihe</span>}
-                          {l.issueNumber}
-                        </div>
-                      </td>
-                      <td>
-                        {formatQuantity(l.quantity - l.returnedQty)} {l.unit}
-                      </td>
-                      <td>seit {formatDate(l.issuedAt.slice(0, 10))} ({relativeDays(l.issuedAt)})</td>
-                      <td>{l.dueAt ? `bis ${formatDate(l.dueAt)}` : ''}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </section>
           )}
 
@@ -373,7 +314,7 @@ export function MaterialDetailPage() {
             </section>
           )}
 
-          <MaterialWorkshopCard materialId={m.id} />
+          <MaterialWorkshopCard materialId={m.id} orders={workshopOrders} onChanged={reloadShop} />
 
           <section className="card">
             <h2>Verlauf</h2>
@@ -406,24 +347,64 @@ export function MaterialDetailPage() {
               </ol>
             )}
           </section>
+        </div>
 
-          {data.codes.length > 1 && (
-            <section className="card">
-              <h2>QR-Codes</h2>
-              <table className="table compact">
-                <tbody>
-                  {data.codes.map((c) => (
-                    <tr key={c.code}>
-                      <td className="mono">{formatCode(c.code)}</td>
-                      <td>{c.retiredAt ? <span className="badge badge-muted">ersetzt am {formatDate(c.retiredAt.slice(0, 10))}</span> : <span className="badge badge-ok">aktuell</span>}</td>
-                      <td className="muted">vergeben {formatDateTime(c.createdAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <aside className="detail-side">
+          {layout && (
+            <section className="card" aria-label="Etikett">
+              <div className="card-head">
+                <h2>Etikett</h2>
+                {m.labelPrintedAt ? (
+                  <span className="muted small" title={formatDateTime(m.labelPrintedAt)}>
+                    gedruckt {formatDate(m.labelPrintedAt.slice(0, 10))}
+                  </span>
+                ) : (
+                  <span className="badge badge-warn">nicht gedruckt</span>
+                )}
+              </div>
+              <Link to={`/etiketten/drucken?ids=${m.id}`} className="label-preview small-preview" title="Etikett drucken">
+                <ScaledLabel
+                  scale={Math.min(1.1, 56 / layout.widthMm, 36 / layout.heightMm)}
+                  layout={layout}
+                  data={{ values: labelValues(m, { ...meta, settings: meta.settings }), code: m.code, photo }}
+                  logo={meta.settings.orgLogo}
+                  className="shadow"
+                />
+              </Link>
+              <p className="muted small">
+                QR-Code <span className="mono">{formatCode(m.code)}</span>
+              </p>
+              {data.codes.length > 1 && (
+                <ul className="code-history small">
+                  {data.codes
+                    .filter((c) => c.retiredAt)
+                    .map((c) => (
+                      <li key={c.code}>
+                        <span className="mono">{formatCode(c.code)}</span> <span className="muted">ersetzt am {formatDate(c.retiredAt!.slice(0, 10))}</span>
+                      </li>
+                    ))}
+                </ul>
+              )}
             </section>
           )}
-        </div>
+          <section className="card">
+            <h2>Foto</h2>
+            {photo ? <img src={photo} alt={m.name} className="material-photo" /> : <p className="muted small">Kein Foto hinterlegt.</p>}
+            {staff && (
+              <div className="row">
+                <button type="button" className="btn btn-sm" onClick={() => fileRef.current?.click()}>
+                  <Icon name="camera" /> {photo ? 'Ersetzen' : 'Foto hinzufügen'}
+                </button>
+                {photo && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => void action(() => apiPut(`/materials/${m.id}/photo`, { data: null }), 'Foto entfernt.')}>
+                    Entfernen
+                  </button>
+                )}
+                <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void onPhoto(e.target.files?.[0])} />
+              </div>
+            )}
+          </section>
+        </aside>
       </div>
 
       {dialog === 'status' && <StatusDialog material={m} onClose={() => setDialog(null)} onDone={(text) => void action(async () => undefined, text)} />}

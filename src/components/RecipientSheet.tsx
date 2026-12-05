@@ -51,7 +51,7 @@ export function RecipientSheet({ recipient, lines, settings }: { recipient: stri
             <th className="pos">Nr.</th>
             <th>Liste</th>
             <th>Bezeichnung</th>
-            <th>SN / VersNr</th>
+            <th>Kennung</th>
             <th className="num">Menge</th>
             <th>Zubehör</th>
             <th>Frist</th>

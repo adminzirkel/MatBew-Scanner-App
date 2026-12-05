@@ -52,14 +52,9 @@ export function ReservationsPage() {
         subtitle="Ausgaben und Leihen für einen späteren Tag. Das Material bleibt bis dahin verfügbar und ist als vorgemerkt gekennzeichnet; gebucht wird erst bei der Ausgabe."
         actions={
           staff && (
-            <>
-              <Link to="/ausgabe?vormerken=1&leihe=1" className="btn">
-                <Icon name="loan" /> Leihe vormerken
-              </Link>
-              <Link to="/ausgabe?vormerken=1" className="btn btn-primary">
-                <Icon name="bookmark" /> Ausgabe vormerken
-              </Link>
-            </>
+            <Link to="/ausgabe?vormerken=1" className="btn btn-primary" title="Leihe: auf der nächsten Seite den Schalter „Leihe“ setzen">
+              <Icon name="bookmark" /> Vormerken
+            </Link>
           )
         }
       />

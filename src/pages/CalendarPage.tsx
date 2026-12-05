@@ -150,21 +150,23 @@ export function CalendarPage() {
       />
       {error && <p className="error-box">{error}</p>}
 
+      <div className="page-tabs" role="tablist" aria-label="Ansicht">
+        {(['monat', 'liste'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="tab"
+            aria-selected={view === v}
+            className={`page-tab${view === v ? ' active' : ''}`}
+            onClick={() => update({ ansicht: v === 'monat' ? null : v, ab: null })}
+          >
+            <Icon name={v === 'monat' ? 'calendar' : 'list'} size={16} />
+            {v === 'monat' ? 'Monat' : 'Liste'}
+          </button>
+        ))}
+      </div>
+
       <div className="cal-toolbar">
-        <div className="segmented" role="tablist" aria-label="Ansicht">
-          {(['monat', 'liste'] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              role="tab"
-              aria-selected={view === v}
-              className={view === v ? 'active' : ''}
-              onClick={() => update({ ansicht: v === 'monat' ? null : v, ab: null })}
-            >
-              {v === 'monat' ? 'Monat' : 'Liste'}
-            </button>
-          ))}
-        </div>
         <div className="cal-nav">
           <button type="button" className="icon-btn" onClick={() => move(-1)} aria-label={view === 'monat' ? 'Vorheriger Monat' : 'Frühere Termine'}>
             <Icon name="chevronLeft" />

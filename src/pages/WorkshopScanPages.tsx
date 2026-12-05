@@ -1,12 +1,16 @@
 /**
- * Werkstatt per Scan: Abgabe (Geräte scannen, Übergabebeleg fotografieren oder als Datei wählen)
- * und Rückkehr (Geräte scannen, instand gesetzt oder nicht instandsetzbar).
+ * Werkstatt per Scan – Abgabe und Rückkehr auf einer Seite (`#/werkstatt/erfassen`).
+ * Der Scan entscheidet: Ein Gerät aus der Werkstatt kommt in die Rückkehr, jedes andere in die
+ * Abgabe (Übergabebeleg fotografieren oder als Datei wählen). „Buchen“ bucht zuerst die Rückkehr,
+ * dann die Abgabe.
+ *
+ * Parameter: `?auftrag=ID` gibt weitere Geräte zu diesem Auftrag ab, `?rueckkehr=ID` belegt die
+ * Rückkehr mit allen offenen Geräten des Auftrags vor, `?material=ID` übernimmt ein Gerät.
  */
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { materialIdent } from '../../shared/materialInfo';
 import type { Material, MaterialDetail, ScanLookup, WorkshopItem, WorkshopOrder } from '../../shared/types';
-import { Empty } from '../components/Badges';
 import { DocumentPicker } from '../components/Documents';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/Layout';
@@ -30,17 +34,6 @@ function useFeedback() {
   return { last, say };
 }
 
-function Feedback({ last, hint }: { last: { tone: Tone; text: string } | null; hint: string }) {
-  return last ? (
-    <p className={`scan-result scan-result-${last.tone}`} role="status">
-      <Icon name={last.tone === 'ok' ? 'check' : 'alert'} size={18} />
-      <span>{last.text}</span>
-    </p>
-  ) : (
-    <p className="muted small">{hint}</p>
-  );
-}
-
 /** Werkstatt-Eintrag eines Geräts; null, wenn es nicht in der Werkstatt ist. */
 async function findOpenItem(materialId: number): Promise<WorkshopItem | null> {
   try {
@@ -62,37 +55,67 @@ interface SendRow {
   defect: string;
 }
 
-export function WorkshopSendPage() {
+interface ReturnRow {
+  item: WorkshopItem;
+  outcome: 'repaired' | 'retired';
+  note: string;
+}
+
+const devices = (n: number) => `${n} ${n === 1 ? 'Gerät' : 'Geräte'}`;
+
+export function WorkshopScanPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const toast = useToast();
   const { last, say } = useFeedback();
   const addTo = params.get('auftrag');
+  const prefillOrder = params.get('rueckkehr');
   const { data: target } = useApi<WorkshopOrder>(addTo ? `/workshop/orders/${addTo}` : null);
   const { data: workshops } = useApi<string[]>('/workshop/workshops');
-  const [rows, setRows] = useState<SendRow[]>([]);
+  const { data: openOrders } = useApi<WorkshopOrder[]>('/workshop/orders?status=open');
+  const [sends, setSends] = useState<SendRow[]>([]);
+  const [returns, setReturns] = useState<ReturnRow[]>([]);
   const [workshop, setWorkshop] = useState('');
   const [orderNumber, setOrderNumber] = useState('');
   const [note, setNote] = useState('');
   const [docs, setDocs] = useState<PendingDocument[]>([]);
-  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
+  // aktuelle Listen auch für schnell aufeinanderfolgende Scans
+  const sendsRef = useRef(sends);
+  sendsRef.current = sends;
+  const returnsRef = useRef(returns);
+  returnsRef.current = returns;
+  const updateSends = (next: SendRow[]) => {
+    sendsRef.current = next;
+    setSends(next);
+  };
+  const updateReturns = (next: ReturnRow[]) => {
+    returnsRef.current = next;
+    setReturns(next);
+  };
+  const openItems = (openOrders ?? []).flatMap((o) => o.items.filter((i) => !i.returnedAt));
 
-  const add = async (m: Material) => {
+  const addReturn = (item: WorkshopItem, quiet = false) => {
+    if (returnsRef.current.some((r) => r.item.id === item.id)) {
+      if (!quiet) say('warn', `${item.materialIdent} ist schon in der Rückkehr.`);
+      return;
+    }
+    updateReturns([...returnsRef.current, { item, outcome: 'repaired', note: '' }]);
+    if (!quiet) say('ok', `Rückkehr: ${item.materialIdent} „${item.materialName}“ aus ${item.orderNumber}.`);
+  };
+
+  /** Der Scan entscheidet: in der Werkstatt → Rückkehr, sonst → Abgabe. */
+  const route = async (m: Material) => {
     const who = `${materialIdent(m)} „${m.name}“`;
-    if (rowsRef.current.some((r) => r.material.id === m.id)) return say('warn', `${who} ist schon in der Liste.`);
+    if (sendsRef.current.some((r) => r.material.id === m.id)) return say('warn', `${who} ist schon in der Abgabe.`);
+    const open = await findOpenItem(m.id);
+    if (open) return addReturn(open);
     if (m.status === 'retired') return say('error', `${who} ist ausgemustert.`);
     if (m.issuedQty > 0) return say('error', `${who} ist ausgegeben – bitte zuerst zurücknehmen.`);
-    const open = await findOpenItem(m.id);
-    if (open) return say('error', `${who} ist bereits in der Werkstatt (${open.orderNumber}).`);
     // bei Instandsetzung steht der Mangel meist schon im Kommentar
     const defect = m.status === 'repair' ? (m.notes.trim().split('\n').pop() ?? '').slice(0, 500) : '';
-    const next = [...rowsRef.current, { material: m, defect }];
-    rowsRef.current = next;
-    setRows(next);
-    say('ok', `${who} hinzugefügt.`);
+    updateSends([...sendsRef.current, { material: m, defect }]);
+    say('ok', `Abgabe: ${who} hinzugefügt.`);
   };
 
   const run = async (fn: () => Promise<void>) => {
@@ -103,79 +126,115 @@ export function WorkshopSendPage() {
     }
   };
 
-  useScanHandler((s) => void run(async () => add(await lookup(s.raw))));
+  useScanHandler((s) => void run(async () => route(await lookup(s.raw))));
 
   // von der Materialseite: Gerät schon eingetragen
   useEffect(() => {
     const id = params.get('material');
-    if (id) void run(async () => add((await apiGet<MaterialDetail>(`/materials/${id}`)).material));
+    if (id) void run(async () => route((await apiGet<MaterialDetail>(`/materials/${id}`)).material));
   }, []); // eslint-disable-line
 
-  const submitCode = (e: FormEvent) => {
-    e.preventDefault();
-    if (!code.trim()) return;
-    void run(async () => add(await lookup(code.trim())));
-    setCode('');
-  };
+  // vom Auftrag aus: alle offenen Geräte dieses Auftrags in die Rückkehr
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (!prefillOrder || prefilled.current || !openOrders) return;
+    prefilled.current = true;
+    openOrders
+      .find((o) => String(o.id) === prefillOrder)
+      ?.items.filter((i) => !i.returnedAt)
+      .forEach((i) => addReturn(i, true));
+  }, [openOrders]); // eslint-disable-line
 
   const submit = async () => {
     setBusy(true);
+    const done: string[] = [];
     try {
-      const items = rows.map((r) => ({ materialId: r.material.id, defect: r.defect }));
-      const order = addTo
-        ? await apiPost<WorkshopOrder>(`/workshop/orders/${addTo}/items`, { items })
-        : await apiPost<WorkshopOrder>('/workshop/orders', { workshop, orderNumber, note, items, documents: docs });
-      if (addTo) for (const d of docs) await apiPost(`/workshop/orders/${addTo}/documents`, { ...d, kind: 'handover' });
-      toast(`${order.number}: ${rows.length} ${rows.length === 1 ? 'Gerät' : 'Geräte'} an die Werkstatt übergeben.`);
-      navigate(`/werkstatt/${order.id}`);
+      const back = returnsRef.current;
+      if (back.length) {
+        await apiPost('/workshop/returns', { items: back.map((r) => ({ itemId: r.item.id, outcome: r.outcome, note: r.note })) });
+        const retired = back.filter((r) => r.outcome === 'retired').length;
+        done.push(`${devices(back.length)} aus der Werkstatt zurück${retired ? `, ${retired} ausgemustert` : ''}.`);
+        // gebucht: nicht noch einmal senden, falls die Abgabe scheitert
+        updateReturns([]);
+      }
+      const out = sendsRef.current;
+      if (out.length) {
+        const items = out.map((r) => ({ materialId: r.material.id, defect: r.defect }));
+        const order = addTo
+          ? await apiPost<WorkshopOrder>(`/workshop/orders/${addTo}/items`, { items })
+          : await apiPost<WorkshopOrder>('/workshop/orders', { workshop, orderNumber, note, items, documents: docs });
+        if (addTo) for (const d of docs) await apiPost(`/workshop/orders/${addTo}/documents`, { ...d, kind: 'handover' });
+        done.push(`${order.number}: ${devices(out.length)} an die Werkstatt übergeben.`);
+        toast(done.join(' '));
+        navigate(`/werkstatt/${order.id}`);
+        return;
+      }
+      toast(done.join(' '));
+      say('ok', 'Rückkehr gebucht.');
     } catch (err) {
+      if (done.length) toast(done.join(' '));
       toast(errorText(err), 'error');
     } finally {
       setBusy(false);
     }
   };
 
+  const listed = new Set(returns.map((r) => r.item.id));
+  const submitLabel = sends.length && returns.length ? 'Buchen' : returns.length ? 'Rückkehr buchen' : 'An Werkstatt übergeben';
+  const summary = [sends.length > 0 && `Abgabe: ${devices(sends.length)}`, docs.length > 0 && `${docs.length} ${docs.length === 1 ? 'Beleg' : 'Belege'}`, returns.length > 0 && `Rückkehr: ${devices(returns.length)}`].filter(Boolean);
+  const showReturns = !addTo || returns.length > 0;
+
   return (
-    <div className="page">
+    <div className="page counter-page">
       <PageHeader
         back={
-          <Link to={addTo ? `/werkstatt/${addTo}` : '/werkstatt'} className="back-link">
+          <Link to={addTo ? `/werkstatt/${addTo}` : prefillOrder ? `/werkstatt/${prefillOrder}` : '/werkstatt'} className="back-link">
             <Icon name="chevronLeft" size={16} /> {addTo ? (target?.number ?? 'Auftrag') : 'Werkstatt'}
           </Link>
         }
-        title={addTo ? `Weitere Geräte zu ${target?.number ?? '…'}` : 'An Werkstatt abgeben'}
-        subtitle="Geräte scannen – sie stehen danach auf „Instandsetzung“. Den Übergabebeleg der Werkstatt fotografieren oder als Datei hinterlegen."
+        title={addTo ? `Weitere Geräte zu ${target?.number ?? '…'}` : 'Werkstatt: Abgabe & Rückkehr'}
+        subtitle="Geräte scannen: Geräte aus der Werkstatt kommen in die Rückkehr, alle anderen in die Abgabe. Abgegebene stehen danach auf „Instandsetzung“."
       />
-      <div className="issue-grid">
-        <section className="card">
-          <div className="step-head">
-            <h2>1. Geräte scannen</h2>
-            <span className="scan-hint">
-              <Icon name="scan" size={16} /> QR-Code scannen
-            </span>
-          </div>
-          <form className="row" onSubmit={submitCode}>
-            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Oder Seriennummer bzw. Code eintippen" aria-label="Seriennummer oder Code" />
-            <button type="submit" className="btn" disabled={!code.trim()}>
-              Hinzufügen
-            </button>
-          </form>
-          <MaterialSearch placeholder="Gerät suchen" onPick={(m) => void run(() => add(m))} />
-          <Feedback last={last} hint="Alle Geräte scannen, die zur Werkstatt gehen." />
-          {rows.length === 0 ? (
-            <Empty title="Noch keine Geräte" text="Gescannte Geräte erscheinen hier." />
-          ) : (
+
+      <section className="card" aria-label="Scannen">
+        <div className="step-head">
+          <h2>Geräte scannen</h2>
+          <span className="scan-hint">
+            <Icon name="scan" size={16} /> QR-Code scannen
+          </span>
+        </div>
+        <MaterialSearch onPick={(m) => void run(() => route(m))} />
+        {last ? (
+          <p className={`scan-result scan-result-${last.tone}`} role="status">
+            <Icon name={last.tone === 'ok' ? 'check' : 'alert'} size={18} />
+            <span>{last.text}</span>
+          </p>
+        ) : (
+          <p className="muted small">Alle Geräte scannen, die zur Werkstatt gehen oder von dort zurückkommen.</p>
+        )}
+      </section>
+
+      <section className="card" aria-label="Abgabe">
+        <div className="step-head">
+          <h2>
+            <Icon name="wrench" size={18} /> An Werkstatt abgeben
+          </h2>
+        </div>
+        {sends.length === 0 ? (
+          <p className="muted small">Geräte aus dem Lager scannen – sie erscheinen hier und gehen mit „Buchen“ an die Werkstatt.</p>
+        ) : (
+          <>
             <table className="table compact">
               <thead>
                 <tr>
-                  <th>SN / VersNr</th>
+                  <th>Kennung</th>
                   <th>Bezeichnung</th>
                   <th>Mangel</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, n) => (
+                {sends.map((r, n) => (
                   <tr key={r.material.id}>
                     <td className="mono nowrap">{materialIdent(r.material)}</td>
                     <td>{r.material.name}</td>
@@ -185,14 +244,14 @@ export function WorkshopSendPage() {
                         maxLength={500}
                         placeholder="z. B. Display dunkel"
                         aria-label={`Mangel ${materialIdent(r.material)}`}
-                        onChange={(e) => setRows((list) => list.map((x, i) => (i === n ? { ...x, defect: e.target.value } : x)))}
+                        onChange={(e) => updateSends(sends.map((x, i) => (i === n ? { ...x, defect: e.target.value } : x)))}
                       />
                     </td>
                     <td className="right">
                       <button
                         type="button"
                         className="icon-btn"
-                        onClick={() => setRows((list) => list.filter((_, i) => i !== n))}
+                        onClick={() => updateSends(sends.filter((_, i) => i !== n))}
                         aria-label={`${materialIdent(r.material)} entfernen`}
                         title="Entfernen"
                       >
@@ -203,165 +262,53 @@ export function WorkshopSendPage() {
                 ))}
               </tbody>
             </table>
-          )}
-        </section>
+            <h3 className="section-title">Werkstatt und Übergabebeleg</h3>
+            {addTo ? (
+              <p className="small muted">
+                Auftrag {target?.number} · {target?.workshop || 'Werkstatt ohne Angabe'}
+                {target?.orderNumber ? ` · Auftrag ${target.orderNumber}` : ''}
+              </p>
+            ) : (
+              <div className="form-grid">
+                <label className="field">
+                  <span>Werkstatt</span>
+                  <input value={workshop} onChange={(e) => setWorkshop(e.target.value)} list="workshops" maxLength={200} placeholder="z. B. Instandsetzung Nord" />
+                  <datalist id="workshops">
+                    {(workshops ?? []).map((w) => (
+                      <option key={w} value={w} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="field">
+                  <span>Auftragsnummer der Werkstatt</span>
+                  <input value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} maxLength={100} placeholder="optional" />
+                </label>
+                <label className="field wide">
+                  <span>Bemerkung</span>
+                  <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} placeholder="optional" />
+                </label>
+              </div>
+            )}
+            <DocumentPicker value={docs} onChange={setDocs} />
+            {docs.length === 0 && <p className="hint small">Ohne Beleg möglich – er lässt sich später am Auftrag hinzufügen.</p>}
+          </>
+        )}
+      </section>
 
-        <section className="card">
+      {showReturns && (
+        <section className="card" aria-label="Rückkehr">
           <div className="step-head">
-            <h2>2. Werkstatt und Übergabebeleg</h2>
+            <h2>
+              <Icon name="return" size={18} /> Rückkehr aus der Werkstatt
+            </h2>
           </div>
-          {addTo ? (
-            <p className="small muted">
-              Auftrag {target?.number} · {target?.workshop || 'Werkstatt ohne Angabe'}
-              {target?.orderNumber ? ` · Auftrag ${target.orderNumber}` : ''}
-            </p>
-          ) : (
-            <div className="form-grid">
-              <label className="field">
-                <span>Werkstatt</span>
-                <input value={workshop} onChange={(e) => setWorkshop(e.target.value)} list="workshops" maxLength={200} placeholder="z. B. Instandsetzung Nord" />
-                <datalist id="workshops">
-                  {(workshops ?? []).map((w) => (
-                    <option key={w} value={w} />
-                  ))}
-                </datalist>
-              </label>
-              <label className="field">
-                <span>Auftragsnummer der Werkstatt</span>
-                <input value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} maxLength={100} placeholder="optional" />
-              </label>
-              <label className="field wide">
-                <span>Bemerkung</span>
-                <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} placeholder="optional" />
-              </label>
-            </div>
-          )}
-          <DocumentPicker value={docs} onChange={setDocs} />
-          <div className="issue-submit">
-            <div className="muted small">
-              {rows.length} {rows.length === 1 ? 'Gerät' : 'Geräte'} · {docs.length} {docs.length === 1 ? 'Beleg' : 'Belege'}
-            </div>
-            <button type="button" className="btn btn-primary btn-lg" disabled={busy || rows.length === 0} onClick={() => void submit()}>
-              <Icon name="wrench" /> An Werkstatt übergeben
-            </button>
-          </div>
-          {docs.length === 0 && rows.length > 0 && <p className="hint small">Ohne Beleg möglich – er lässt sich später am Auftrag hinzufügen.</p>}
-        </section>
-      </div>
-    </div>
-  );
-}
-
-interface ReturnRow {
-  item: WorkshopItem;
-  outcome: 'repaired' | 'retired';
-  note: string;
-}
-
-export function WorkshopReturnPage() {
-  const [params] = useSearchParams();
-  const toast = useToast();
-  const { last, say } = useFeedback();
-  const orderId = params.get('auftrag');
-  const { data: openOrders } = useApi<WorkshopOrder[]>('/workshop/orders?status=open');
-  const [rows, setRows] = useState<ReturnRow[]>([]);
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const rowsRef = useRef(rows);
-  rowsRef.current = rows;
-  const openItems = (openOrders ?? []).flatMap((o) => o.items.filter((i) => !i.returnedAt));
-
-  const addItem = (item: WorkshopItem, quiet = false) => {
-    if (rowsRef.current.some((r) => r.item.id === item.id)) {
-      if (!quiet) say('warn', `${item.materialIdent} ist schon in der Liste.`);
-      return;
-    }
-    const next = [...rowsRef.current, { item, outcome: 'repaired' as const, note: '' }];
-    rowsRef.current = next;
-    setRows(next);
-    if (!quiet) say('ok', `${item.materialIdent} „${item.materialName}“ aus ${item.orderNumber}.`);
-  };
-
-  const byMaterial = async (m: Material) => {
-    const item = await findOpenItem(m.id);
-    if (!item) return say('error', `${materialIdent(m)} „${m.name}“ ist nicht in der Werkstatt.`);
-    addItem(item);
-  };
-
-  const run = async (fn: () => Promise<void>) => {
-    try {
-      await fn();
-    } catch (err) {
-      say('error', errorText(err));
-    }
-  };
-
-  useScanHandler((s) => void run(async () => byMaterial(await lookup(s.raw))));
-
-  // vom Auftrag aus: alle offenen Geräte dieses Auftrags vorbelegen
-  const prefilled = useRef(false);
-  useEffect(() => {
-    if (!orderId || prefilled.current || !openOrders) return;
-    prefilled.current = true;
-    openOrders.find((o) => String(o.id) === orderId)?.items.filter((i) => !i.returnedAt).forEach((i) => addItem(i, true));
-  }, [openOrders]); // eslint-disable-line
-
-  const submitCode = (e: FormEvent) => {
-    e.preventDefault();
-    if (!code.trim()) return;
-    void run(async () => byMaterial(await lookup(code.trim())));
-    setCode('');
-  };
-
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await apiPost('/workshop/returns', { items: rows.map((r) => ({ itemId: r.item.id, outcome: r.outcome, note: r.note })) });
-      const retired = rows.filter((r) => r.outcome === 'retired').length;
-      toast(`${rows.length} ${rows.length === 1 ? 'Gerät' : 'Geräte'} aus der Werkstatt zurück${retired ? `, ${retired} ausgemustert` : ''}.`);
-      setRows([]);
-      say('ok', 'Rückkehr gebucht.');
-    } catch (err) {
-      toast(errorText(err), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const listed = new Set(rows.map((r) => r.item.id));
-  return (
-    <div className="page">
-      <PageHeader
-        back={
-          <Link to={orderId ? `/werkstatt/${orderId}` : '/werkstatt'} className="back-link">
-            <Icon name="chevronLeft" size={16} /> Werkstatt
-          </Link>
-        }
-        title="Rückkehr aus der Werkstatt"
-        subtitle="Zurückgekommene Geräte scannen. Instand gesetzte sind danach wieder verfügbar, nicht instandsetzbare werden ausgemustert."
-      />
-      <div className="issue-grid">
-        <section className="card">
-          <div className="step-head">
-            <h2>Zurückgekommene Geräte</h2>
-            <span className="scan-hint">
-              <Icon name="scan" size={16} /> QR-Code scannen
-            </span>
-          </div>
-          <form className="row" onSubmit={submitCode}>
-            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Oder Seriennummer bzw. Code eintippen" aria-label="Seriennummer oder Code" />
-            <button type="submit" className="btn" disabled={!code.trim()}>
-              Hinzufügen
-            </button>
-          </form>
-          <Feedback last={last} hint="Jedes zurückgekommene Gerät scannen." />
-          {rows.length === 0 ? (
-            <Empty title="Noch keine Geräte" text="Gescannte Geräte erscheinen hier." />
+          {returns.length === 0 ? (
+            <p className="muted small">Zurückgekommene Geräte scannen oder unten auswählen. Instand gesetzte sind danach wieder verfügbar, nicht instandsetzbare werden ausgemustert.</p>
           ) : (
             <table className="table compact">
               <thead>
                 <tr>
-                  <th>SN / VersNr</th>
+                  <th>Kennung</th>
                   <th>Bezeichnung</th>
                   <th>Ergebnis</th>
                   <th>Bemerkung</th>
@@ -369,7 +316,7 @@ export function WorkshopReturnPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, n) => (
+                {returns.map((r, n) => (
                   <tr key={r.item.id}>
                     <td className="mono nowrap">
                       {r.item.materialIdent}
@@ -384,7 +331,7 @@ export function WorkshopReturnPage() {
                         className="select-sm"
                         value={r.outcome}
                         aria-label={`Ergebnis ${r.item.materialIdent}`}
-                        onChange={(e) => setRows((list) => list.map((x, i) => (i === n ? { ...x, outcome: e.target.value as ReturnRow['outcome'] } : x)))}
+                        onChange={(e) => updateReturns(returns.map((x, i) => (i === n ? { ...x, outcome: e.target.value as ReturnRow['outcome'] } : x)))}
                       >
                         <option value="repaired">Instand gesetzt</option>
                         <option value="retired">Nicht instandsetzbar</option>
@@ -396,11 +343,17 @@ export function WorkshopReturnPage() {
                         maxLength={500}
                         placeholder="optional"
                         aria-label={`Bemerkung ${r.item.materialIdent}`}
-                        onChange={(e) => setRows((list) => list.map((x, i) => (i === n ? { ...x, note: e.target.value } : x)))}
+                        onChange={(e) => updateReturns(returns.map((x, i) => (i === n ? { ...x, note: e.target.value } : x)))}
                       />
                     </td>
                     <td className="right">
-                      <button type="button" className="icon-btn" onClick={() => setRows((list) => list.filter((_, i) => i !== n))} aria-label={`${r.item.materialIdent} entfernen`}>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => updateReturns(returns.filter((_, i) => i !== n))}
+                        aria-label={`${r.item.materialIdent} entfernen`}
+                        title="Entfernen"
+                      >
                         <Icon name="x" />
                       </button>
                     </td>
@@ -409,25 +362,9 @@ export function WorkshopReturnPage() {
               </tbody>
             </table>
           )}
-          {rows.length > 0 && (
-            <div className="issue-submit">
-              <div className="muted small">
-                {rows.length} {rows.length === 1 ? 'Gerät' : 'Geräte'}
-              </div>
-              <button type="button" className="btn btn-primary btn-lg" disabled={busy} onClick={() => void submit()}>
-                <Icon name="check" /> Rückkehr buchen
-              </button>
-            </div>
-          )}
-          <p className="hint small">Rückgabebelege oder Berichte der Werkstatt lassen sich am Auftrag hinterlegen.</p>
-        </section>
-
-        <section className="card">
-          <div className="step-head">
-            <h2>In der Werkstatt ({openItems.length})</h2>
-          </div>
+          <h3 className="section-title">In der Werkstatt ({openItems.length})</h3>
           {openItems.length === 0 ? (
-            <Empty title="Nichts in der Werkstatt" text="Alle Geräte sind zurück." />
+            <p className="muted small">Alle Geräte sind zurück.</p>
           ) : (
             <ul className="mini-list">
               {openItems.map((i) => (
@@ -442,14 +379,22 @@ export function WorkshopReturnPage() {
                       {` · seit ${formatDate((openOrders ?? []).find((o) => o.id === i.orderId)?.sentAt.slice(0, 10) ?? '')}`}
                     </span>
                   </div>
-                  <button type="button" className="btn btn-sm" disabled={listed.has(i.id)} onClick={() => addItem(i)}>
+                  <button type="button" className="btn btn-sm" disabled={listed.has(i.id)} onClick={() => addReturn(i)}>
                     {listed.has(i.id) ? 'In Liste' : 'Zurück'}
                   </button>
                 </li>
               ))}
             </ul>
           )}
+          <p className="hint small">Rückgabebelege oder Berichte der Werkstatt lassen sich am Auftrag hinterlegen.</p>
         </section>
+      )}
+
+      <div className="card submit-bar">
+        <div className="muted small">{summary.length ? summary.join(' · ') : 'Noch nichts gescannt.'}</div>
+        <button type="button" className="btn btn-primary btn-lg" disabled={busy || (!sends.length && !returns.length)} onClick={() => void submit()}>
+          <Icon name={returns.length && !sends.length ? 'check' : 'wrench'} /> {submitLabel}
+        </button>
       </div>
     </div>
   );

@@ -12,6 +12,14 @@ export function materialIdent(m: Pick<Material, 'serialNumber' | 'supplyNumber' 
   return m.serialNumber || m.supplyNumber || m.number;
 }
 
+/**
+ * Kennung mit Materialnummer, wenn die Kennung nicht eindeutig ist (`identShared`),
+ * z. B. „5820-12-345-6789 · M-00042“ für Etiketten.
+ */
+export function materialIdentFull(m: Pick<Material, 'serialNumber' | 'supplyNumber' | 'number'> & { identShared?: boolean }): string {
+  return m.identShared ? `${materialIdent(m)} · ${m.number}` : materialIdent(m);
+}
+
 /** Einheit eines Einzelstücks: Einzelstück (EA) oder Satz (SE). */
 export function singleUnit(unit: string): 'EA' | 'SE' {
   return /^(se|satz|sätze|saetze)$/i.test(unit.trim()) ? 'SE' : 'EA';
